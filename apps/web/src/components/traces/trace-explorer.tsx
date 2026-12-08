@@ -2,8 +2,19 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Search, Waypoints } from "lucide-react";
+import { Loader2, Search, Trash2, Waypoints } from "lucide-react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,10 +37,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { SeedDemoButton } from "@/components/overview/seed-demo-button";
+import { LiveTailToggle } from "@/components/states/live-tail-toggle";
 import { StatePanel } from "@/components/states/state-panel";
 import { RefreshButton } from "@/components/states/refresh-button";
+import { useProject } from "@/components/project-context";
 import { TraceTable } from "@/components/trace-table";
 import { TraceDetailView } from "@/components/traces/trace-detail-view";
+import { TraceDiffDialog } from "@/components/traces/trace-diff-dialog";
 import type { TraceListItem, TraceStatus } from "@/lib/queries/types";
 
 type StatusFilter = "all" | TraceStatus;
@@ -78,7 +93,11 @@ export function TraceExplorer({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { projectId, selected } = useProject();
   const [pending, startTransition] = useTransition();
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   const selectedTraceId = searchParams.get("trace");
   const query = searchParams.get("q") ?? "";
@@ -123,17 +142,47 @@ export function TraceExplorer({
     });
   };
 
+  async function handleClearTraces() {
+    setClearing(true);
+    setClearError(null);
+    try {
+      const response = await fetch("/api/traces/clear", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ projectId }),
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        setClearError(
+          body?.error?.message ?? "Could not clear traces. Try again.",
+        );
+        return;
+      }
+
+      setClearOpen(false);
+      if (selectedTraceId !== null) {
+        closeTrace();
+      }
+      router.refresh();
+    } catch {
+      setClearError("Could not reach the server. Check your connection.");
+    } finally {
+      setClearing(false);
+    }
+  }
+
   const emptyState = noProjects ? (
     <StatePanel
       icon={<Waypoints className="size-5" />}
       title="No projects yet"
-      description={
-        <>
-          Create a project and issue an API key, then send a trace to{" "}
-          <code className="font-mono">POST /api/v1/traces</code>. It will appear
-          here.
-        </>
-      }
+      description="Create a starter project and load sample traces with one click, or create your own project on the Projects page."
+      action={<SeedDemoButton variant="default" label="Load sample traces" />}
     />
   ) : query || status !== "all" ? (
     <StatePanel
@@ -150,12 +199,8 @@ export function TraceExplorer({
     <StatePanel
       icon={<Waypoints className="size-5" />}
       title="No traces yet"
-      description={
-        <>
-          Send one to <code className="font-mono">POST /api/v1/traces</code> with
-          a project API key and it will show up here.
-        </>
-      }
+      description="Send sample traces with one click below, or connect your agent from Settings."
+      action={<SeedDemoButton variant="default" label="Send demo traces" />}
     />
   );
 
@@ -163,15 +208,79 @@ export function TraceExplorer({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Exploration
-          </p>
           <h1 className="text-2xl font-semibold tracking-tight">Trace explorer</h1>
           <p className="text-sm text-muted-foreground">
             Search persisted executions, then open a trace to inspect its spans.
           </p>
         </div>
-        <RefreshButton />
+        <div className="flex flex-wrap items-center gap-2">
+          <LiveTailToggle />
+          <RefreshButton />
+          <TraceDiffDialog traces={traces} />
+          <AlertDialog
+            open={clearOpen}
+            onOpenChange={(open) => {
+              if (!clearing) {
+                setClearOpen(open);
+                if (open) setClearError(null);
+              }
+            }}
+          >
+            <AlertDialogTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={traces.length === 0}
+                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" />
+                Clear traces
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Clear traces?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {selected
+                    ? `This permanently deletes all traces and spans in ${selected.name}. This cannot be undone.`
+                    : "This permanently deletes all traces and spans across all of your projects. This cannot be undone."}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {clearError ? (
+                <p
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  {clearError}
+                </p>
+              ) : null}
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={clearing}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void handleClearTraces();
+                  }}
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                >
+                  {clearing ? (
+                    <>
+                      <Loader2
+                        aria-hidden="true"
+                        className="size-3.5 animate-spin"
+                      />
+                      Clearing…
+                    </>
+                  ) : (
+                    "Clear traces"
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       </div>
 
       <Card>

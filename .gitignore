@@ -20,6 +20,12 @@ pnpm-debug.log*
 # Packed tarballs must never be committed; they are release artifacts.
 *.tgz
 
+# Local SQLite database
+.hextrail/
+*.db
+*.db-wal
+*.db-shm
+
 # Verification scratch files.
 *.tmp.mjs
 *.tmp.cjs

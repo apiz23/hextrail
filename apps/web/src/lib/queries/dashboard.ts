@@ -17,6 +17,7 @@ import {
   type ListTracesParams,
 } from "@/lib/queries/traces";
 import type {
+  OverviewAnalytics,
   ProjectSummary,
   QueryError,
   TraceDetail,
@@ -185,4 +186,77 @@ export async function loadActivity(
 
   if (!result.ok) return { points: [], error: result.error };
   return { points: result.data, error: null };
+}
+
+/** Rich chart analytics (status donut, latency by agent, span kinds, tokens/cost, P95). */
+export async function loadOverviewAnalytics(
+  traces: readonly TraceListItem[],
+): Promise<OverviewAnalytics> {
+  const { getSpanAnalytics } = await import("@/lib/queries/traces");
+
+  const statusCounts = { ok: 0, error: 0, running: 0 };
+  const byAgent = new Map<string, { totalMs: number; count: number; errors: number }>();
+  const durations: number[] = [];
+  let totalSpans = 0;
+  let loopingTraceCount = 0;
+
+  for (const t of traces) {
+    statusCounts[t.status] += 1;
+    totalSpans += t.spanCount;
+    if (t.spanCount >= 20) loopingTraceCount += 1;
+    if (t.durationMs > 0) durations.push(t.durationMs);
+
+    const existing = byAgent.get(t.name) ?? { totalMs: 0, count: 0, errors: 0 };
+    existing.count += 1;
+    existing.totalMs += t.durationMs;
+    if (t.status === "error") existing.errors += 1;
+    byAgent.set(t.name, existing);
+  }
+
+  durations.sort((a, b) => a - b);
+  const p95Index =
+    durations.length > 0 ? Math.min(Math.floor(durations.length * 0.95), durations.length - 1) : -1;
+  const p95LatencyMs = p95Index >= 0 ? Math.round(durations[p95Index]) : 0;
+
+  const agentLatency = Array.from(byAgent.entries())
+    .map(([name, agg]) => ({
+      name,
+      avgMs: agg.count > 0 ? Math.round(agg.totalMs / agg.count) : 0,
+      count: agg.count,
+      errors: agg.errors,
+    }))
+    .sort((a, b) => b.avgMs - a.avgMs)
+    .slice(0, 6);
+
+  const spanResult = await getSpanAnalytics(traces.map((t) => t.id));
+  const spanData = spanResult.ok
+    ? spanResult.data
+    : {
+        spanKinds: [],
+        modelUsage: [],
+        toolLeaderboard: [],
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostUsd: 0,
+        todayCostUsd: 0,
+      };
+
+  return {
+    p95LatencyMs,
+    totalSpans,
+    totalInputTokens: spanData.totalInputTokens,
+    totalOutputTokens: spanData.totalOutputTokens,
+    totalCostUsd: spanData.totalCostUsd,
+    todayCostUsd: spanData.todayCostUsd,
+    loopingTraceCount,
+    statusBreakdown: [
+      { status: "ok", count: statusCounts.ok },
+      { status: "error", count: statusCounts.error },
+      { status: "running", count: statusCounts.running },
+    ],
+    agentLatency,
+    spanKinds: spanData.spanKinds,
+    modelUsage: spanData.modelUsage,
+    toolLeaderboard: spanData.toolLeaderboard,
+  };
 }

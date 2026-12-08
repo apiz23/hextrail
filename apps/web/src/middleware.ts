@@ -18,7 +18,7 @@ import { SESSION_COOKIE } from "@/lib/auth/cookie";
  * render the signed-out state instead of redirecting.
  */
 
-const PUBLIC_PATHS = ["/login"];
+const PUBLIC_PATHS = ["/login", "/signup", "/landing"];
 
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -29,6 +29,10 @@ export function middleware(request: NextRequest) {
 
   const hasCookie = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
   if (hasCookie) return NextResponse.next();
+
+  if (pathname === "/") {
+    return NextResponse.redirect(new URL("/landing", request.url));
+  }
 
   const loginUrl = new URL("/login", request.url);
   // Preserve the destination so sign-in returns the user where they intended.
@@ -42,9 +46,9 @@ export const config = {
      * Everything except:
      *   - /api/*        (routes do their own auth and must return JSON, not HTML)
      *   - /_next/*      (build assets)
-     *   - /login        (the sign-in page itself)
+     *   - /login, /signup, /landing (public pages)
      *   - static files with an extension
      */
-    "/((?!api|_next/static|_next/image|login|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!api|_next/static|_next/image|login|signup|landing|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

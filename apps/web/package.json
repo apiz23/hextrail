@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "seed:user": "node scripts/seed-demo-user.mjs"
+    "seed:user": "node scripts/seed-demo-user.mjs",
+    "seed:traces": "node scripts/seed-demo-traces.mjs"
   },
   "dependencies": {
     "@hextrail/sdk": "workspace:*",

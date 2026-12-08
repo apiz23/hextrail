@@ -178,9 +178,67 @@ export async function signOut(rawToken: string): Promise<void> {
     .is("revoked_at", null);
 }
 
+export type SignUpResult =
+  | { ok: true; token: string; expiresAt: Date; user: SessionUser }
+  | { ok: false; reason: "email_taken" };
+
 /**
- * Creates a user with a hashed password. Used by the seed script and tests —
- * there is no public sign-up route.
+ * Registers a new user and immediately creates a session.
+ * Returns `{ ok: false, reason: "email_taken" }` on duplicate email (23505).
+ */
+export async function signUp(
+  email: string,
+  password: string,
+  displayName?: string,
+): Promise<SignUpResult> {
+  const supabase = getServiceClient();
+  const normalizedEmail = email.trim().toLowerCase();
+  const passwordHash = await hashPassword(password);
+
+  const { data: user, error } = await supabase
+    .from("hx_users")
+    .insert({
+      email: normalizedEmail,
+      password_hash: passwordHash,
+      display_name: displayName?.trim() || null,
+    })
+    .select("id, email, display_name")
+    .single<{ id: string; email: string; display_name: string | null }>();
+
+  if (error) {
+    if (error.code === "23505") {
+      return { ok: false, reason: "email_taken" };
+    }
+    throw new Error(`user creation failed: ${error.message}`);
+  }
+
+  const token = generateSessionToken();
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  const { error: sessionError } = await supabase.from("hx_sessions").insert({
+    user_id: user.id,
+    token_hash: hashSessionToken(token),
+    expires_at: expiresAt.toISOString(),
+  });
+
+  if (sessionError) {
+    throw new Error(`session creation failed: ${sessionError.message}`);
+  }
+
+  return {
+    ok: true,
+    token,
+    expiresAt,
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.display_name,
+    },
+  };
+}
+
+/**
+ * Creates a user with a hashed password. Used by the seed script and tests.
  */
 export async function createUser(
   email: string,

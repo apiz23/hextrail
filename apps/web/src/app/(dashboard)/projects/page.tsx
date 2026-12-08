@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { FolderKanban } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { StatePanel } from "@/components/states/state-panel";
+import { CreateProjectDialog } from "@/components/projects/create-project-dialog";
 import { formatRelativeTime } from "@/lib/format";
 import { loadDashboardContext } from "@/lib/queries/dashboard";
 import type { DashboardSearchParams } from "@/lib/queries/dashboard";
@@ -25,6 +27,10 @@ import type { DashboardSearchParams } from "@/lib/queries/dashboard";
  */
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Projects",
+};
 
 export default async function ProjectsPage({
   searchParams,
@@ -50,26 +56,12 @@ export default async function ProjectsPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Workspace
-          </p>
           <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
           <p className="text-sm text-muted-foreground">
             Projects you own and the traces recorded against them.
           </p>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <Button
-            disabled
-            aria-disabled="true"
-            title="Requires a project-creation endpoint"
-          >
-            Create project — coming soon
-          </Button>
-          <p className="text-right text-xs text-muted-foreground">
-            Project creation needs a write endpoint, which is not built yet.
-          </p>
-        </div>
+        <CreateProjectDialog />
       </div>
 
       {projects.length === 0 ? (
@@ -78,8 +70,11 @@ export default async function ProjectsPage({
           title="No projects yet"
           description={
             <>
-              Projects are created with SQL today. See the README for the insert
-              statement, then issue an API key for it.
+              Create your first project above, then generate an API key in{" "}
+              <Link href="/settings" className="font-medium text-foreground underline underline-offset-4">
+                Settings
+              </Link>{" "}
+              to start sending traces.
             </>
           }
         />
@@ -116,11 +111,16 @@ export default async function ProjectsPage({
                 <p className="break-all text-xs text-muted-foreground">
                   id <span className="font-mono">{project.id}</span>
                 </p>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href={`/traces?project=${project.id}`}>
-                    View traces
-                  </Link>
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href={`/traces?project=${project.id}`}>
+                      View traces
+                    </Link>
+                  </Button>
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href="/settings">API keys</Link>
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           ))}

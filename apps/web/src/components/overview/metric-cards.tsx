@@ -1,41 +1,60 @@
-import { CircleAlert, Clock, FolderKanban, ListTree } from "lucide-react";
+import { CircleAlert, Clock, Coins, ListTree } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDuration, formatPercent } from "@/lib/format";
+import { formatUsd } from "@/lib/queries/pricing";
 import { cn } from "@/lib/utils";
 import type { OverviewStats } from "@/lib/queries/types";
 
 interface MetricCardsProps {
   stats: OverviewStats;
+  p95LatencyMs?: number;
+  totalSpans?: number;
+  totalTokens?: number;
+  totalCostUsd?: number;
 }
 
-export function MetricCards({ stats }: MetricCardsProps) {
+export function MetricCards({
+  stats,
+  p95LatencyMs = 0,
+  totalSpans = 0,
+  totalTokens = 0,
+  totalCostUsd = 0,
+}: MetricCardsProps) {
   const cards = [
     {
       label: "Total traces",
       value: stats.totalTraces.toLocaleString("en-US"),
-      hint: "Completed and in-flight traces in range",
+      hint: `${totalSpans.toLocaleString("en-US")} spans across ${stats.activeProjects} active project${stats.activeProjects === 1 ? "" : "s"}`,
+      badge: totalSpans > 0 ? `${totalSpans} spans` : null,
       icon: ListTree,
       tone: "text-foreground",
     },
     {
       label: "Error rate",
       value: formatPercent(stats.errorRate),
-      hint: "Share of traces with a failed span",
+      hint: `${stats.errorCount.toLocaleString("en-US")} failed trace${stats.errorCount === 1 ? "" : "s"} in range`,
+      badge: stats.errorCount > 0 ? `${stats.errorCount} failed` : "Healthy",
       icon: CircleAlert,
       tone: stats.errorRate > 0 ? "text-destructive" : "text-foreground",
     },
     {
       label: "Avg. latency",
       value: formatDuration(stats.avgLatencyMs),
-      hint: "Mean trace duration in range",
+      hint: p95LatencyMs > 0 ? `P95 latency ${formatDuration(p95LatencyMs)}` : "Mean trace duration in range",
+      badge: p95LatencyMs > 0 ? `P95 ${formatDuration(p95LatencyMs)}` : null,
       icon: Clock,
       tone: "text-foreground",
     },
     {
-      label: "Active projects",
-      value: stats.activeProjects.toLocaleString("en-US"),
-      hint: "Projects with at least one trace in range",
-      icon: FolderKanban,
+      label: "Tokens & est. cost",
+      value: formatUsd(totalCostUsd),
+      hint:
+        totalTokens > 0
+          ? `${totalTokens.toLocaleString("en-US")} total tokens in range`
+          : "Send model + token attributes to track spend",
+      badge: totalTokens > 0 ? `${totalTokens.toLocaleString("en-US")} tok` : null,
+      icon: Coins,
       tone: "text-foreground",
     },
   ];
@@ -53,13 +72,20 @@ export function MetricCards({ stats }: MetricCardsProps) {
               <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div
-                className={cn(
-                  "text-2xl font-semibold tracking-tight tabular-nums",
-                  card.tone,
-                )}
-              >
-                {card.value}
+              <div className="flex items-baseline justify-between gap-2">
+                <div
+                  className={cn(
+                    "text-2xl font-semibold tracking-tight tabular-nums",
+                    card.tone,
+                  )}
+                >
+                  {card.value}
+                </div>
+                {card.badge ? (
+                  <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+                    {card.badge}
+                  </Badge>
+                ) : null}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">{card.hint}</p>
             </CardContent>

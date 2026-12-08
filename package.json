@@ -10,6 +10,8 @@
     "lint": "pnpm --filter @hextrail/web lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "seed:traces": "node apps/web/scripts/seed-demo-traces.mjs",
+    "sync:watch": "node apps/web/scripts/sync-watch.mjs",
     "release:check": "node scripts/release-check.mjs",
     "release:check:quick": "node scripts/release-check.mjs --skip-install",
     "release:preview": "pnpm --filter @hextrail/sdk exec npm pack --dry-run"

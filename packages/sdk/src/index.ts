@@ -23,6 +23,12 @@ export {
   type HextrailErrorKind,
   type HextrailErrorInit,
 } from "./errors.js";
+export {
+  traceAgent,
+  type SpanOptions,
+  type TraceAgentOptions,
+  type TraceContext,
+} from "./trace.js";
 
 /** Trace and span outcome. `running` is accepted for in-flight traces. */
 export type TraceStatus = "ok" | "error" | "running";

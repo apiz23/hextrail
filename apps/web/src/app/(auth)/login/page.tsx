@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Hexagon } from "lucide-react";
 
@@ -11,6 +12,10 @@ import {
 import { LoginForm } from "@/app/(auth)/login/login-form";
 import { getSession } from "@/lib/auth/session";
 import { safeNext } from "@/lib/auth/next-path";
+
+export const metadata: Metadata = {
+  title: "Sign in",
+};
 
 export default async function LoginPage({
   searchParams,

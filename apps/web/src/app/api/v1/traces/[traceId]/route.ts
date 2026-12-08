@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getSession } from "@/lib/auth/session";
-import { getTrace } from "@/lib/queries/traces";
+import { deleteTrace, getTrace } from "@/lib/queries/traces";
 
 /**
  * Trace detail for the dashboard.
@@ -57,4 +57,35 @@ export async function GET(
     { trace: result.data },
     { headers: { "Cache-Control": "no-store" } },
   );
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  { params }: { params: Promise<{ traceId: string }> },
+) {
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json(
+      { error: { code: "unauthorized", message: "Sign in to delete traces." } },
+      { status: 401 },
+    );
+  }
+
+  const { traceId } = await params;
+  const result = await deleteTrace(session.user, traceId);
+
+  if (!result.ok) {
+    const status =
+      result.error.kind === "unauthorized"
+        ? 401
+        : result.error.kind === "not_found"
+          ? 404
+          : 500;
+    return NextResponse.json(
+      { error: { code: result.error.kind, message: result.error.message } },
+      { status },
+    );
+  }
+
+  return NextResponse.json({ deleted: true, id: result.data.id });
 }

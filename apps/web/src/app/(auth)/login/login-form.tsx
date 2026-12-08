@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -90,6 +91,16 @@ export function LoginForm({ next }: { next: string }) {
       <Button type="submit" className="w-full" disabled={pending}>
         {pending ? "Signing in…" : "Sign in"}
       </Button>
+
+      <p className="text-center text-xs text-muted-foreground">
+        New to Hextrail?{" "}
+        <Link
+          href={next !== "/" ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
+          className="font-medium text-foreground underline underline-offset-4"
+        >
+          Create an account
+        </Link>
+      </p>
     </form>
   );
 }
