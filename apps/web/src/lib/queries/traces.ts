@@ -9,12 +9,17 @@ import {
   type SpanRow,
   type TraceRow,
 } from "@/lib/queries/mappers";
+import { estimateSpanCostUsd } from "@/lib/queries/pricing";
 import type {
   ActivityPoint,
+  ModelUsagePoint,
   OverviewStats,
   Page,
   ProjectSummary,
   QueryResult,
+  SpanKind,
+  SpanKindPoint,
+  ToolLeaderboardPoint,
   TraceDetail,
   TraceListItem,
 } from "@/lib/queries/types";
@@ -161,8 +166,60 @@ export async function listProjects(
     return { ok: false, error: { kind: "unauthorized", message: "Not signed in." } };
   }
 
-  const supabase = getServiceClient();
-  const { data, error } = await supabase
+  const supabase = getServiceClient() as unknown as {
+    rawDb?: {
+      prepare: (sql: string) => {
+        all: (...args: unknown[]) => unknown[];
+      };
+    };
+    from: ReturnType<typeof getServiceClient>["from"];
+  };
+
+  // Fast SQLite path: single GROUP BY aggregate instead of loading every trace row.
+  if (supabase.rawDb) {
+    try {
+      const rows = supabase.rawDb
+        .prepare(
+          `SELECT
+             p.id,
+             p.name,
+             p.description,
+             p.created_at,
+             COUNT(t.id) AS trace_count,
+             MAX(t.started_at) AS last_trace_at
+           FROM hx_projects p
+           LEFT JOIN hx_traces t ON t.project_id = p.id
+           WHERE p.owner_id = ?
+           GROUP BY p.id
+           ORDER BY p.created_at ASC`,
+        )
+        .all(user.id) as {
+          id: string;
+          name: string;
+          description: string | null;
+          created_at: string;
+          trace_count: number;
+          last_trace_at: string | null;
+        }[];
+
+      return {
+        ok: true,
+        data: rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          createdAt: row.created_at,
+          traceCount: Number(row.trace_count ?? 0),
+          lastTraceAt: row.last_trace_at ?? null,
+        })),
+      };
+    } catch {
+      return databaseError("Could not load projects.");
+    }
+  }
+
+  const client = getServiceClient();
+  const { data, error } = await client
     .from("hx_projects")
     .select(
       "id, name, description, created_at, hx_traces(id, started_at)",
@@ -202,6 +259,46 @@ export async function listProjects(
         lastTraceAt: latest,
       };
     }),
+  };
+}
+
+/** Creates a project owned by the signed-in user. */
+export async function createProject(
+  user: SessionUser,
+  input: { name: string; description?: string | null },
+): Promise<QueryResult<ProjectSummary>> {
+  if (!user?.id) {
+    return { ok: false, error: { kind: "unauthorized", message: "Not signed in." } };
+  }
+
+  const supabase = getServiceClient();
+  const { data, error } = await supabase
+    .from("hx_projects")
+    .insert({
+      owner_id: user.id,
+      name: input.name.trim(),
+      description: input.description?.trim() || null,
+    })
+    .select("id, name, description, created_at")
+    .single<{
+      id: string;
+      name: string;
+      description: string | null;
+      created_at: string;
+    }>();
+
+  if (error || !data) return databaseError("Could not create project.");
+
+  return {
+    ok: true,
+    data: {
+      id: data.id,
+      name: data.name,
+      description: data.description,
+      createdAt: data.created_at,
+      traceCount: 0,
+      lastTraceAt: null,
+    },
   };
 }
 
@@ -431,4 +528,268 @@ export async function getActivity(
   }
 
   return { ok: true, data: points };
+}
+
+function readNumber(obj: Record<string, unknown>, keys: readonly string[]): number {
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
+  }
+  return 0;
+}
+
+export interface SpanAnalyticsResult {
+  spanKinds: SpanKindPoint[];
+  modelUsage: ModelUsagePoint[];
+  toolLeaderboard: ToolLeaderboardPoint[];
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  todayCostUsd: number;
+}
+
+/** Span kind + LLM token/cost + tool/skill breakdown across authorized trace ids. */
+export async function getSpanAnalytics(
+  traceIds: readonly string[],
+): Promise<QueryResult<SpanAnalyticsResult>> {
+  if (traceIds.length === 0) {
+    return {
+      ok: true,
+      data: {
+        spanKinds: [],
+        modelUsage: [],
+        toolLeaderboard: [],
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostUsd: 0,
+        todayCostUsd: 0,
+      },
+    };
+  }
+
+  const supabase = getServiceClient();
+  const { data, error } = await supabase
+    .from("hx_spans")
+    .select("name, kind, status, started_at, ended_at, attributes")
+    .in("trace_id", [...traceIds]);
+
+  if (error) return databaseError("Could not load span analytics.");
+
+  const kindBuckets = new Map<SpanKind, { count: number; totalMs: number; timed: number }>();
+  const modelBuckets = new Map<
+    string,
+    { calls: number; inputTokens: number; outputTokens: number; costUsd: number }
+  >();
+  const toolBuckets = new Map<
+    string,
+    { calls: number; errors: number; totalMs: number; timed: number }
+  >();
+
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCostUsd = 0;
+  let todayCostUsd = 0;
+
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayStartMs = startOfToday.getTime();
+
+  for (const row of (data ?? []) as {
+    name?: string;
+    kind: SpanKind;
+    status?: string;
+    started_at: string;
+    ended_at: string | null;
+    attributes: Record<string, unknown> | null;
+  }[]) {
+    const entry = kindBuckets.get(row.kind) ?? { count: 0, totalMs: 0, timed: 0 };
+    entry.count += 1;
+    let durMs = -1;
+    if (row.ended_at) {
+      const dur = Date.parse(row.ended_at) - Date.parse(row.started_at);
+      if (Number.isFinite(dur) && dur >= 0) {
+        durMs = dur;
+        entry.totalMs += dur;
+        entry.timed += 1;
+      }
+    }
+    kindBuckets.set(row.kind, entry);
+
+    const attrs =
+      row.attributes && typeof row.attributes === "object" ? row.attributes : {};
+
+    // Tool & skill leaderboard (tracks tool/retriever spans or explicit skill/tool tags).
+    const explicitSkill = typeof attrs.skill === "string" && attrs.skill.trim() ? attrs.skill.trim() : null;
+    const explicitTool = typeof attrs.tool === "string" && attrs.tool.trim() ? attrs.tool.trim() : null;
+    if (explicitSkill || explicitTool || row.kind === "tool" || row.kind === "retriever") {
+      const label =
+        explicitSkill
+          ? `skill:${explicitSkill}`
+          : explicitTool ?? (row.name ? row.name.replace(/^tool\./, "") : "tool");
+      const tb = toolBuckets.get(label) ?? { calls: 0, errors: 0, totalMs: 0, timed: 0 };
+      tb.calls += 1;
+      if (row.status === "error") tb.errors += 1;
+      if (durMs >= 0) {
+        tb.totalMs += durMs;
+        tb.timed += 1;
+      }
+      toolBuckets.set(label, tb);
+    }
+
+    const rawModel = attrs.model;
+    const model =
+      typeof rawModel === "string" && rawModel.trim() ? rawModel.trim() : null;
+    const inputTokens = readNumber(attrs, [
+      "inputTokens",
+      "input_tokens",
+      "promptTokens",
+      "prompt_tokens",
+    ]);
+    const outputTokens = readNumber(attrs, [
+      "outputTokens",
+      "output_tokens",
+      "completionTokens",
+      "completion_tokens",
+    ]);
+    const explicitCost =
+      typeof attrs.costUsd === "number"
+        ? attrs.costUsd
+        : typeof attrs.cost_usd === "number"
+          ? attrs.cost_usd
+          : null;
+
+    if (model || inputTokens > 0 || outputTokens > 0 || explicitCost !== null) {
+      const cost = estimateSpanCostUsd(model, inputTokens, outputTokens, explicitCost);
+      totalInputTokens += inputTokens;
+      totalOutputTokens += outputTokens;
+      totalCostUsd += cost;
+      if (Date.parse(row.started_at) >= todayStartMs) {
+        todayCostUsd += cost;
+      }
+
+      const label = model ?? "unknown";
+      const m = modelBuckets.get(label) ?? {
+        calls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      };
+      m.calls += 1;
+      m.inputTokens += inputTokens;
+      m.outputTokens += outputTokens;
+      m.costUsd += cost;
+      modelBuckets.set(label, m);
+    }
+  }
+
+  const spanKinds: SpanKindPoint[] = Array.from(kindBuckets.entries())
+    .map(([kind, b]) => ({
+      kind,
+      count: b.count,
+      avgMs: b.timed > 0 ? Math.round(b.totalMs / b.timed) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const modelUsage: ModelUsagePoint[] = Array.from(modelBuckets.entries())
+    .map(([model, m]) => ({
+      model,
+      calls: m.calls,
+      inputTokens: m.inputTokens,
+      outputTokens: m.outputTokens,
+      totalTokens: m.inputTokens + m.outputTokens,
+      costUsd: m.costUsd,
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens)
+    .slice(0, 6);
+
+  const toolLeaderboard: ToolLeaderboardPoint[] = Array.from(toolBuckets.entries())
+    .map(([name, t]) => ({
+      name,
+      calls: t.calls,
+      errors: t.errors,
+      avgMs: t.timed > 0 ? Math.round(t.totalMs / t.timed) : 0,
+    }))
+    .sort((a, b) => b.calls - a.calls)
+    .slice(0, 8);
+
+  return {
+    ok: true,
+    data: {
+      spanKinds,
+      modelUsage,
+      toolLeaderboard,
+      totalInputTokens,
+      totalOutputTokens,
+      totalCostUsd,
+      todayCostUsd,
+    },
+  };
+}
+
+/** Deletes a single trace owned by the user (cascades to spans). */
+export async function deleteTrace(
+  user: SessionUser,
+  traceId: string,
+): Promise<QueryResult<{ id: string }>> {
+  if (!user?.id) {
+    return { ok: false, error: { kind: "unauthorized", message: "Not signed in." } };
+  }
+  if (!isUuid(traceId)) {
+    return { ok: false, error: { kind: "not_found", message: "Trace not found." } };
+  }
+
+  const supabase = getServiceClient();
+  const { data: trace, error } = await supabase
+    .from("hx_traces")
+    .select("id, hx_projects(owner_id)")
+    .eq("id", traceId)
+    .maybeSingle<{ id: string; hx_projects: { owner_id: string } | null }>();
+
+  if (error) return databaseError("Could not delete trace.");
+  if (!trace || trace.hx_projects?.owner_id !== user.id) {
+    return { ok: false, error: { kind: "not_found", message: "Trace not found." } };
+  }
+
+  const { error: deleteError } = await supabase
+    .from("hx_traces")
+    .delete()
+    .eq("id", trace.id);
+
+  if (deleteError) return databaseError("Could not delete trace.");
+  return { ok: true, data: { id: trace.id } };
+}
+
+/** Clears all traces in an owned project (or across all owned projects). */
+export async function clearProjectTraces(
+  user: SessionUser,
+  projectId: string | null,
+): Promise<QueryResult<{ cleared: boolean }>> {
+  if (!user?.id) {
+    return { ok: false, error: { kind: "unauthorized", message: "Not signed in." } };
+  }
+
+  let scope: string[];
+  if (projectId) {
+    const owned = await ownedProject(user, projectId);
+    if (!owned.ok) return owned;
+    if (!owned.data) {
+      return { ok: false, error: { kind: "not_found", message: "Project not found." } };
+    }
+    scope = [owned.data.id];
+  } else {
+    const ids = await ownedProjectIds(user);
+    if (!ids.ok) return ids;
+    scope = ids.data;
+  }
+
+  if (scope.length === 0) return { ok: true, data: { cleared: true } };
+
+  const supabase = getServiceClient();
+  const { error } = await supabase
+    .from("hx_traces")
+    .delete()
+    .in("project_id", scope);
+
+  if (error) return databaseError("Could not clear traces.");
+  return { ok: true, data: { cleared: true } };
 }

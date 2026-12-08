@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { StatePanel } from "@/components/states/state-panel";
@@ -18,6 +19,24 @@ import {
 
 // Traces change as agents run, so this route must not be cached.
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<DashboardSearchParams>;
+}): Promise<Metadata> {
+  const params = await searchParams;
+  const trace = typeof params.trace === "string" ? params.trace.trim() : "";
+  const query = typeof params.q === "string" ? params.q.trim() : "";
+
+  if (trace) {
+    return { title: `Trace ${trace.slice(0, 8)}` };
+  }
+  if (query) {
+    return { title: `Traces: ${query}` };
+  }
+  return { title: "Traces" };
+}
 
 export default async function TracesPage({
   searchParams,

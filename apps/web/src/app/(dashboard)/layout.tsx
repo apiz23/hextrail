@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { requireSession } from "@/lib/auth/require-session";
 import { listProjects } from "@/lib/queries/traces";
+import { getStorageMode } from "@/lib/supabase/service";
 
 /**
  * Authenticated dashboard layout.
@@ -49,6 +50,7 @@ export default async function DashboardLayout({
         email: session.user.email,
         displayName: session.user.displayName,
       }}
+      storageMode={getStorageMode()}
       projects={projects.map((project) => ({
         id: project.id,
         name: project.name,

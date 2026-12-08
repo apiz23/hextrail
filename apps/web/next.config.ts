@@ -9,5 +9,17 @@ const nextConfig: NextConfig = {
   //
   // `packages/sdk` must therefore be built before `next build`. The root
   // `build` script handles that ordering.
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
+  },
 };
 export default nextConfig;

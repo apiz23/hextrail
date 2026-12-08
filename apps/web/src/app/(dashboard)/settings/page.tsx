@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import {
@@ -9,12 +10,14 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { ApiKeysCard } from "@/components/api-keys/api-keys-card";
+import { QuickConnectCard } from "@/components/settings/quick-connect-card";
 import { StatePanel } from "@/components/states/state-panel";
 import { listApiKeys } from "@/lib/api-keys/keys";
 import {
   loadDashboardContext,
   type DashboardSearchParams,
 } from "@/lib/queries/dashboard";
+import { getStorageMode } from "@/lib/supabase/service";
 
 /**
  * Settings.
@@ -25,6 +28,10 @@ import {
  */
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Settings",
+};
 
 export default async function SettingsPage({
   searchParams,
@@ -46,28 +53,37 @@ export default async function SettingsPage({
 
   const { session, projects } = loaded.context;
 
-  // Server-rendered first paint: the list is already authorized and scoped by
-  // `listApiKeys`. The card takes over from here for create and revoke.
   const keyResult = await listApiKeys(session.user);
   const keys = keyResult.ok ? keyResult.data : [];
+  const storageMode = getStorageMode();
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <div className="space-y-1">
-        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          Configuration
-        </p>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Your account and the ingestion keys issued to your projects.
+          Manage your local account, API keys, and SDK connection.
         </p>
       </div>
 
+      <ApiKeysCard
+        initialKeys={keys}
+        projects={projects.map((project) => ({
+          id: project.id,
+          name: project.name,
+        }))}
+        initialError={keyResult.ok ? null : "Could not load API keys."}
+      />
+
+      <QuickConnectCard />
+
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Account</CardTitle>
+          <CardTitle className="text-base">Account &amp; Storage</CardTitle>
           <CardDescription>
-            Authenticated with a custom session — not Supabase Auth.
+            {storageMode === "sqlite"
+              ? "Running locally on SQLite (.hextrail/hextrail.db). Your traces stay on your machine."
+              : "Connected to Supabase PostgreSQL."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
@@ -76,48 +92,22 @@ export default async function SettingsPage({
             <span className="truncate">{session.user.email}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-muted-foreground">Display name</span>
+            <span className="text-muted-foreground">Name</span>
             <span>{session.user.displayName ?? "—"}</span>
           </div>
           <div className="flex justify-between gap-4">
-            <span className="text-muted-foreground">User ID</span>
-            <span className="break-all font-mono text-xs">
-              {session.user.id}
+            <span className="text-muted-foreground">Storage</span>
+            <span className="font-mono text-xs">
+              {storageMode === "sqlite" ? "Local SQLite" : "Supabase Postgres"}
             </span>
           </div>
         </CardContent>
       </Card>
 
-      <ApiKeysCard
-        initialKeys={keys}
-        projects={projects.map((project) => ({
-          id: project.id,
-          name: project.name,
-        }))}
-        // A failed server render still yields a usable page: the card shows
-        // its own error state and offers a retry.
-        initialError={keyResult.ok ? null : "Could not load API keys."}
-      />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Appearance</CardTitle>
-          <CardDescription>
-            Hextrail ships dark-only. A theme switcher will land with persisted
-            user preferences.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Current theme: <span className="text-foreground">Dark</span>
-          </p>
-        </CardContent>
-      </Card>
-
       <Separator />
       <p className="text-xs text-muted-foreground">
-        Keys are shown once at creation and only a hash is stored. To rotate a
-        key, create a new one, deploy it, then revoke the old one.
+        API keys are shown once at creation and stored as SHA-256 hashes. To
+        rotate a key, create a new one and revoke the old one.
       </p>
     </div>
   );

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <rect width="32" height="32" fill="#171513" />
+  <rect x="0.5" y="0.5" width="31" height="31" stroke="#f59e0b" stroke-opacity="0.35" />
+  <path
+    d="M16 6L24.66 11V21L16 26L7.34 21V11L16 6Z"
+    stroke="#f59e0b"
+    stroke-width="2.2"
+    stroke-linejoin="miter"
+  />
+  <path
+    d="M16 11.5L19.9 13.75V18.25L16 20.5L12.1 18.25V13.75L16 11.5Z"
+    fill="#f59e0b"
+  />
+</svg>

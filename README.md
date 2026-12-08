@@ -23,24 +23,28 @@ authentication, and a dashboard that reads persisted traces from PostgreSQL.
 - Node.js 22+
 - pnpm 10+
 
-## Quick start
+## Quick start (Zero-config Local SQLite)
+
+No Supabase account, no Docker, and no `.env` file required:
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-Open http://localhost:3000. You will be redirected to `/login`.
+Hextrail automatically creates a local SQLite database at `.hextrail/hextrail.db` (using Node 22+'s built-in `node:sqlite`).
 
-The dashboard needs Supabase configured **and** a user to sign in as:
+Then open http://localhost:3000:
+
+1. Click **Create an account** (`/signup`).
+2. Click **Load sample traces** on the Overview dashboard (or create a project on `/projects` and mint an API key in `/settings`).
+3. To send traces from your terminal or agent:
 
 ```bash
-cp .env.example apps/web/.env.local   # then fill in the Supabase values
-pnpm --filter @hextrail/web seed:user -- --email you@example.com --password 'choose-a-password'
+pnpm seed:traces -- --key hx_live_your_key_here
 ```
 
-Sign in with those credentials. The dashboard shows the projects that user
-owns and the traces recorded against them.
+*(Optional cloud mode: set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/web/.env.local` and apply `supabase/migrations/0002`–`0004` to use Supabase Postgres instead.)*
 
 ## Authentication
 

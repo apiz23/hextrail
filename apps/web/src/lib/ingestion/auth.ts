@@ -18,7 +18,11 @@ interface ApiKeyRow {
   id: string;
   project_id: string;
   key_hash: string;
+  last_used_at?: string | null;
 }
+
+/** Avoid write amplification: update `last_used_at` at most once per 5 minutes. */
+const LAST_USED_DEBOUNCE_MS = 5 * 60 * 1000;
 
 /**
  * Resolves a bearer token to the project it is allowed to write to.
@@ -38,7 +42,7 @@ export async function authenticateApiKey(
 
   const { data, error } = await supabase
     .from("hx_api_keys")
-    .select("id, project_id, key_hash")
+    .select("id, project_id, key_hash, last_used_at")
     .eq("key_hash", providedHash)
     .is("revoked_at", null)
     .maybeSingle<ApiKeyRow>();
@@ -51,11 +55,14 @@ export async function authenticateApiKey(
   const b = Buffer.from(providedHash, "utf8");
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
 
-  // Best-effort telemetry; never fail authentication because this write failed.
-  await supabase
-    .from("hx_api_keys")
-    .update({ last_used_at: new Date().toISOString() })
-    .eq("id", data.id);
+  // Best-effort debounced telemetry; skip write if updated recently.
+  const lastUsedMs = data.last_used_at ? Date.parse(data.last_used_at) : NaN;
+  if (!Number.isFinite(lastUsedMs) || Date.now() - lastUsedMs >= LAST_USED_DEBOUNCE_MS) {
+    await supabase
+      .from("hx_api_keys")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("id", data.id);
+  }
 
   return { projectId: data.project_id, apiKeyId: data.id };
 }

@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "description": "Official TypeScript SDK for Hextrail — send AI agent execution traces to your Hextrail project.",
   "license": "MIT",
-  "homepage": "https://hextrail.ai",
+  "homepage": "https://github.com/apiz23/hextrail",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hextrail/hextrail.git",
+    "url": "git+https://github.com/apiz23/hextrail.git",
     "directory": "packages/sdk"
   },
   "bugs": {
-    "url": "https://github.com/hextrail/hextrail/issues"
+    "url": "https://github.com/apiz23/hextrail/issues"
   },
   "keywords": [
     "hextrail",

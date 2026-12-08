@@ -1,8 +1,20 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Download, Loader2, Trash2 } from "lucide-react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { StatePanel } from "@/components/states/state-panel";
@@ -36,12 +48,18 @@ export function TraceDetailView({
   traceId: string;
   onClose: () => void;
 }) {
+  const router = useRouter();
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
+    setDeleteOpen(false);
+    setDeleteError(null);
 
     async function load() {
       try {
@@ -151,8 +169,129 @@ export function TraceDetailView({
 
   const metadataEntries = Object.entries(trace.metadata);
 
+  function handleExportJson() {
+    const json = JSON.stringify(trace, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hextrail-${trace.externalId || trace.id}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleDelete() {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/v1/traces/${trace.id}`, {
+        method: "DELETE",
+        headers: { Accept: "application/json" },
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        setDeleteError(
+          body?.error?.message ?? "Could not delete this trace. Try again.",
+        );
+        return;
+      }
+
+      setDeleteOpen(false);
+      onClose();
+      router.refresh();
+    } catch {
+      setDeleteError("Could not reach the server. Check your connection.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
+        <StatusBadge status={trace.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExportJson}
+          >
+            <Download aria-hidden="true" className="size-3.5" />
+            Export JSON
+          </Button>
+          <AlertDialog
+            open={deleteOpen}
+            onOpenChange={(open) => {
+              if (!deleting) {
+                setDeleteOpen(open);
+                if (open) setDeleteError(null);
+              }
+            }}
+          >
+            <AlertDialogTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" />
+                Delete trace
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete this trace?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This permanently removes{" "}
+                  <span className="font-mono">{trace.name}</span> and all{" "}
+                  {trace.spans.length} span
+                  {trace.spans.length === 1 ? "" : "s"} recorded under it. This
+                  cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {deleteError ? (
+                <p
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  {deleteError}
+                </p>
+              ) : null}
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={deleting}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void handleDelete();
+                  }}
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                >
+                  {deleting ? (
+                    <>
+                      <Loader2
+                        aria-hidden="true"
+                        className="size-3.5 animate-spin"
+                      />
+                      Deleting…
+                    </>
+                  ) : (
+                    "Delete trace"
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </div>
+
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         {metadata.map((item) => (
           <div key={item.label}>

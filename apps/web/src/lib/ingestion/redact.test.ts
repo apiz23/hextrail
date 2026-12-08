@@ -53,10 +53,10 @@ describe("redactStringValue", () => {
     expect(result).not.toContain("abc123DEF456ghi789");
   });
 
-  it("masks an hextrail key", () => {
-    const result = redactStringValue("key=hx_live_1234567890abcdefghijklmnop");
+  it("masks an hextrail key including base64url dashes and underscores", () => {
+    const result = redactStringValue("key=hx_live_1234-5678_90ab-cdef_ghijklmnop");
     expect(result).toContain(REDACTED);
-    expect(result).not.toContain("hx_live_1234567890abcdefghijklmnop");
+    expect(result).not.toContain("hx_live_");
   });
 
   it("masks a JWT", () => {
@@ -73,8 +73,10 @@ describe("redactStringValue", () => {
     expect(redactStringValue("ghp_" + "a".repeat(36))).toBe(REDACTED);
   });
 
-  it("masks an OpenAI-style key", () => {
+  it("masks an OpenAI-style key (legacy and sk-proj/sk-ant)", () => {
     expect(redactStringValue("sk-" + "a".repeat(24))).toBe(REDACTED);
+    expect(redactStringValue("sk-proj-abc_123-DEF456_7890123456")).toBe(REDACTED);
+    expect(redactStringValue("sk-ant-api03-abc_123-DEF456_789012")).toBe(REDACTED);
   });
 
   it("masks a private key header", () => {

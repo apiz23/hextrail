@@ -90,9 +90,22 @@ export async function POST(request: NextRequest) {
   }
 
   // --- Parse + validate ---------------------------------------------------
+  // Read raw text first so chunked requests (no Content-Length) still enforce
+  // the 1 MB limit before JSON parsing.
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return jsonError(400, "invalid_json", "Request body must be valid JSON.");
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+    return jsonError(413, "payload_too_large", "Payload exceeds the 1 MB limit.");
+  }
+
   let raw: unknown;
   try {
-    raw = await request.json();
+    raw = JSON.parse(rawText);
   } catch {
     return jsonError(400, "invalid_json", "Request body must be valid JSON.");
   }
@@ -151,7 +164,7 @@ export async function POST(request: NextRequest) {
         startedAt: span.startedAt,
         endedAt: span.endedAt ?? null,
         attributes: redactRecord(span.attributes ?? {}),
-        ...(span.error ? { error: span.error } : {}),
+        ...(span.error ? { error: redactRecord(span.error) } : {}),
       })),
     });
 

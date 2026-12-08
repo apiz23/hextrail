@@ -11,6 +11,7 @@ import {
   Hexagon,
   LogOut,
   Menu,
+  Puzzle,
   Settings,
   Waypoints,
 } from "lucide-react";
@@ -47,6 +48,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ProjectProvider, useProject } from "@/components/project-context";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { TimeRangeProvider, useTimeRange } from "@/components/time-range-context";
 import { TIME_RANGES, type TimeRangeKey } from "@/lib/data/time-ranges";
 import { cn } from "@/lib/utils";
@@ -60,6 +62,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Gauge },
   { href: "/traces", label: "Traces", icon: Waypoints },
   { href: "/projects", label: "Projects", icon: FolderKanban },
+  { href: "/skills", label: "Skills", icon: Puzzle },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -173,7 +176,8 @@ function ProjectSelect() {
   );
 }
 
-function SignedInBadge() {
+function SignedInBadge({ storageMode }: { storageMode: "sqlite" | "supabase" }) {
+  const isSqlite = storageMode === "sqlite";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -181,11 +185,13 @@ function SignedInBadge() {
           variant="outline"
           className="hidden border-success/30 bg-success/10 text-success sm:inline-flex"
         >
-          Live
+          {isSqlite ? "Local SQLite" : "Supabase Live"}
         </Badge>
       </TooltipTrigger>
       <TooltipContent>
-        Connected to your database. Data below is persisted.
+        {isSqlite
+          ? "Running locally on SQLite (.hextrail/hextrail.db). Data stays on your machine."
+          : "Connected to Supabase Postgres. Data below is persisted."}
       </TooltipContent>
     </Tooltip>
   );
@@ -252,7 +258,13 @@ function AccountMenu({ user }: { user: ShellUser }) {
   );
 }
 
-function TopBar({ user }: { user: ShellUser }) {
+function TopBar({
+  user,
+  storageMode,
+}: {
+  user: ShellUser;
+  storageMode: "sqlite" | "supabase";
+}) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -291,9 +303,10 @@ function TopBar({ user }: { user: ShellUser }) {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <SignedInBadge />
+        <SignedInBadge storageMode={storageMode} />
         <ProjectSelect />
         <TimeRangeSelect />
+        <ThemeSwitcher />
         <AccountMenu user={user} />
       </div>
     </header>
@@ -303,10 +316,12 @@ function TopBar({ user }: { user: ShellUser }) {
 export function AppShell({
   user,
   projects,
+  storageMode = "sqlite",
   children,
 }: {
   user: ShellUser;
   projects: readonly { id: string; name: string }[];
+  storageMode?: "sqlite" | "supabase";
   children: ReactNode;
 }) {
   return (
@@ -336,7 +351,7 @@ export function AppShell({
             </aside>
 
             <div className="flex min-w-0 flex-1 flex-col">
-              <TopBar user={user} />
+              <TopBar user={user} storageMode={storageMode} />
               <main
                 id="main"
                 className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-6"

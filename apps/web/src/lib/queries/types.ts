@@ -101,6 +101,55 @@ export interface ActivityPoint {
   errors: number;
 }
 
+export interface StatusBreakdownPoint {
+  status: TraceStatus;
+  count: number;
+}
+
+export interface AgentLatencyPoint {
+  name: string;
+  avgMs: number;
+  count: number;
+  errors: number;
+}
+
+export interface SpanKindPoint {
+  kind: SpanKind;
+  count: number;
+  avgMs: number;
+}
+
+export interface ModelUsagePoint {
+  model: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface ToolLeaderboardPoint {
+  name: string;
+  calls: number;
+  errors: number;
+  avgMs: number;
+}
+
+export interface OverviewAnalytics {
+  p95LatencyMs: number;
+  totalSpans: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  todayCostUsd: number;
+  loopingTraceCount: number;
+  statusBreakdown: StatusBreakdownPoint[];
+  agentLatency: AgentLatencyPoint[];
+  spanKinds: SpanKindPoint[];
+  modelUsage: ModelUsagePoint[];
+  toolLeaderboard: ToolLeaderboardPoint[];
+}
+
 /** Every query result is either data or a reason it could not be loaded. */
 export type QueryResult<T> =
   | { ok: true; data: T }

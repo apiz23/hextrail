@@ -11,8 +11,14 @@ const dmMono = DM_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Hextrail — Agent Observability",
-  description: "Inspect AI agent execution traces and debug failures.",
+  title: {
+    default: "Hextrail",
+    template: "%s | Hextrail",
+  },
+  description: "Local-first AI agent observability and debugging.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 /**
