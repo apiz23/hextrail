@@ -37,6 +37,7 @@ export default function MarketingLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     const saved =
@@ -46,6 +47,15 @@ export default function MarketingLayout({
       saved === "light" || saved === "dark" ? saved : "light";
     setMode(initialMode);
     applyThemeMode(initialMode);
+  }, []);
+
+  useEffect(() => {
+    function onScroll() {
+      setScrolled(window.scrollY > 8);
+    }
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   function toggleMode() {
@@ -65,7 +75,11 @@ export default function MarketingLayout({
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-md">
+      <header
+        className={`fixed inset-x-0 top-0 z-40 transition-colors duration-200 ${
+          scrolled || mobileMenuOpen ? "bg-background" : "bg-transparent"
+        }`}
+      >
         <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between gap-4 px-4 md:px-6">
           <Link
             href="/landing"
@@ -82,13 +96,13 @@ export default function MarketingLayout({
 
           <nav
             aria-label="Primary"
-            className="hidden items-center gap-1 text-sm text-muted-foreground md:flex"
+            className="hidden items-center gap-7 text-sm text-muted-foreground md:flex"
           >
             {NAV_LINKS.map((item) => (
               <a
                 key={item.href}
                 href={item.href}
-                className="rounded-full px-3 py-1.5 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="relative py-1 text-foreground/70 transition-colors after:absolute after:-bottom-0.5 after:left-0 after:h-px after:w-0 after:bg-foreground after:transition-all after:duration-200 hover:text-foreground hover:after:w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {item.label}
               </a>
@@ -109,7 +123,7 @@ export default function MarketingLayout({
                   ? "Switch to light mode"
                   : "Switch to dark mode"
               }
-              className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-card text-muted-foreground btn-step hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {mode === "dark" ? (
                 <Sun aria-hidden="true" className="size-4" />
@@ -120,7 +134,7 @@ export default function MarketingLayout({
 
             <Link
               href="/"
-              className="hidden h-10 items-center justify-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
+              className="hidden h-10 items-center justify-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm btn-step hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
             >
               Open Dashboard
             </Link>
@@ -131,7 +145,7 @@ export default function MarketingLayout({
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-marketing-nav"
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
-              className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+              className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-card text-foreground btn-step hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
             >
               {mobileMenuOpen ? (
                 <X aria-hidden="true" className="size-4" />
@@ -198,6 +212,12 @@ export default function MarketingLayout({
             </span>
             <span className="font-mono text-xs text-muted-foreground">
               100% Local · Zero Outbound Telemetry
+            </span>
+            <span aria-hidden="true" className="text-border">
+              /
+            </span>
+            <span className="font-mono text-xs text-muted-foreground">
+              Sample figures shown
             </span>
           </div>
 

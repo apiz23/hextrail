@@ -4,6 +4,8 @@ out
 dist
 coverage
 .turbo
+.taste-skill
+.impeccable
 *.tsbuildinfo
 .env
 .env.local

@@ -2,9 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
-  ArrowUpRight,
   Check,
-  ChevronDown,
   Coins,
   Database,
   GitCompare,
@@ -20,9 +18,22 @@ import {
 import { TracePreviewFrame } from "@/components/landing/trace-preview-frame";
 
 export const metadata: Metadata = {
-  title: "See every agent step and token — Hextrail",
+  title: "See every agent step and token",
   description:
     "100% local-first AI agent observability on SQLite. Track Claude Code, Codex, Antigravity, Gemini CLI, and custom SDK runs with zero cloud telemetry.",
+  openGraph: {
+    title: "See every agent step and token",
+    description:
+      "Local-first AI agent observability on SQLite. Traces, token spend, cache, and SKILL.md drift stay on your machine.",
+    type: "website",
+    siteName: "Hextrail",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "See every agent step and token",
+    description:
+      "Local-first AI agent observability on SQLite. Traces, token spend, cache, and SKILL.md drift stay on your machine.",
+  },
 };
 
 const PROVIDERS = [
@@ -39,13 +50,6 @@ const PROVIDER_ROLLUP = [
   { provider: "Codex", tokens: "790K", cache: "52%", width: "48%" },
   { provider: "Antigravity", tokens: "610K", cache: "61%", width: "38%" },
   { provider: "SDK / OTLP", tokens: "920K", cache: "39%", width: "55%" },
-] as const;
-
-const PREVIEW_SPANS = [
-  { name: "agent.run", meta: "claude-code · root", ms: "2,140ms", kind: "root" },
-  { name: "llm.claude-sonnet-4", meta: "5,432 tok · 70% cache", ms: "1,340ms", kind: "llm" },
-  { name: "tool.read_file", meta: "src/lib/db/sqlite.ts", ms: "260ms", kind: "tool" },
-  { name: "tool.run_tests", meta: "vitest · 14 passed", ms: "420ms", kind: "tool" },
 ] as const;
 
 const SKILLS_DRIFT = [
@@ -177,12 +181,6 @@ const FAQS = [
   },
 ] as const;
 
-const SPAN_TONE: Record<string, string> = {
-  root: "bg-primary",
-  llm: "bg-primary",
-  tool: "bg-success",
-};
-
 const DRIFT_TONE: Record<string, string> = {
   synced: "text-success",
   drift: "text-warning",
@@ -193,14 +191,14 @@ export default function LandingPage() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden">
+      <section className="relative overflow-hidden pt-24 sm:pt-32">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-70 blur-3xl"
         />
 
-        <div className="relative mx-auto max-w-6xl px-4 pb-14 pt-16 sm:pt-24 md:px-6">
-          <div className="mx-auto max-w-3xl text-center">
+        <div className="relative mx-auto flex min-h-[calc(100svh-6rem)] max-w-6xl flex-col px-4 pb-10 sm:min-h-[calc(100svh-8rem)] sm:pb-12 md:px-6">
+          <div className="hero-enter mx-auto max-w-3xl text-center">
             <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
               See every agent step and token.
             </h1>
@@ -228,7 +226,7 @@ export default function LandingPage() {
                   <CopyCommandButton command="npx hextrail" />
                   <Link
                     href="/"
-                    className="inline-flex h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground transition-all hover:-translate-y-0.5 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card sm:flex-none"
+                    className="inline-flex h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground btn-step hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card sm:flex-none"
                   >
                     Open Dashboard
                     <ArrowRight aria-hidden="true" className="size-4" />
@@ -236,7 +234,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-1 pt-3 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-1 pt-3 text-[13px] text-muted-foreground">
                 <span>
                   Node 22.5+ · binds 127.0.0.1:3737 · MIT licensed
                 </span>
@@ -250,14 +248,14 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <p className="mt-7 text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
+            <p className="mt-7 text-[13px] font-medium text-muted-foreground">
               Reads sessions from
             </p>
             <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
               {PROVIDERS.map((provider) => (
                 <li
                   key={provider}
-                  className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground"
+                  className="rounded-full border border-border bg-card px-3 py-1 text-[13px] font-medium text-muted-foreground"
                 >
                   {provider}
                 </li>
@@ -265,82 +263,68 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <div className="mt-12 sm:mt-16">
+          <dl className="mx-auto mt-auto hidden w-full max-w-3xl grid-cols-3 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid">
+            <div className="bg-background px-4 py-3 text-left">
+              <dt className="text-[13px] font-medium text-foreground">
+                Local SQLite
+              </dt>
+              <dd className="mt-1 text-sm text-muted-foreground">
+                One file you can copy or delete.
+              </dd>
+            </div>
+            <div className="bg-background px-4 py-3 text-left">
+              <dt className="text-[13px] font-medium text-foreground">
+                No accounts
+              </dt>
+              <dd className="mt-1 text-sm text-muted-foreground">
+                Opens on localhost with zero login.
+              </dd>
+            </div>
+            <div className="bg-background px-4 py-3 text-left">
+              <dt className="text-[13px] font-medium text-foreground">
+                SDK and OTLP
+              </dt>
+              <dd className="mt-1 text-sm text-muted-foreground">
+                Bring any agent runtime you already run.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      {/* Product frame */}
+      <section id="product">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              The whole run, one screen.
+            </h2>
+            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+              Span waterfalls, attributes, cache, and cost — the exact view the
+              local server opens.
+            </p>
+          </div>
+
+          <div className="mt-8">
             <TracePreviewFrame />
           </div>
         </div>
       </section>
 
       {/* Product artifacts */}
-      <section id="features" className="border-t border-border">
+      <section id="features">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-              The runs that never stop, recorded.
+              Spend and skills, kept in one ledger.
             </h2>
-            <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-              Every span, retry, and cache miss lands in one local ledger you can
+            <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
+              Every span, retry, and cache miss lands in one local file you can
               open, query, and prune.
             </p>
           </div>
 
           <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Live run artifact */}
-            <article className="rounded-xl border border-border bg-card p-5 shadow-md lg:col-span-7">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="size-2 rounded-full bg-success"
-                  />
-                  <h3 className="font-mono text-sm font-medium text-foreground">
-                    agent.run
-                  </h3>
-                </div>
-                <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                  live session
-                </span>
-              </div>
-
-              <ol className="mt-4 divide-y divide-border">
-                {PREVIEW_SPANS.map((span, index) => (
-                  <li
-                    key={span.name}
-                    className="flex items-center justify-between gap-3 py-2.5"
-                    style={{ paddingLeft: `${index === 0 ? 0 : 14}px` }}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden="true"
-                        className={`size-1.5 shrink-0 rounded-full ${SPAN_TONE[span.kind]}`}
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-xs font-medium text-foreground">
-                          {span.name}
-                        </p>
-                        <p className="truncate font-mono text-[11px] text-muted-foreground">
-                          {span.meta}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                      {span.ms}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md bg-accent px-3 py-2.5">
-                <span className="inline-flex items-center gap-2 text-xs font-medium text-accent-foreground">
-                  <GitCompare aria-hidden="true" className="size-3.5" />
-                  2 repeated tool calls detected
-                </span>
-                <span className="font-mono text-[11px] text-accent-foreground/80">
-                  5,432 tok · $0.0114
-                </span>
-              </div>
-            </article>
-
             {/* Spend artifact */}
             <article className="rounded-xl border border-border bg-card p-5 shadow-md lg:col-span-5">
               <div className="flex items-center justify-between gap-3">
@@ -358,7 +342,7 @@ export default function LandingPage() {
               <div className="mt-4 space-y-3">
                 {PROVIDER_ROLLUP.map((row) => (
                   <div key={row.provider}>
-                    <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center justify-between gap-3 text-[13px]">
                       <span className="font-medium text-foreground">
                         {row.provider}
                       </span>
@@ -377,7 +361,7 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-5 flex items-baseline justify-between gap-3 border-t border-border pt-4">
-                <span className="text-xs text-muted-foreground">
+                <span className="text-[13px] text-muted-foreground">
                   All providers
                 </span>
                 <span className="font-mono text-lg font-medium tabular-nums text-foreground">
@@ -387,7 +371,7 @@ export default function LandingPage() {
             </article>
 
             {/* Skills artifact */}
-            <article className="rounded-xl border border-border bg-card p-5 shadow-md lg:col-span-12">
+            <article className="rounded-xl border border-border bg-card p-5 shadow-md lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <GitCompare aria-hidden="true" className="size-4 text-primary" />
@@ -401,7 +385,7 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                <table className="w-full min-w-[520px] border-collapse text-left text-[13px]">
                   <thead>
                     <tr className="border-b border-border text-[11px] text-muted-foreground">
                       <th className="py-2 pr-4 font-medium">Skill</th>
@@ -440,16 +424,11 @@ export default function LandingPage() {
               </div>
             </article>
           </div>
-
-          <p className="mt-4 font-mono text-[11px] text-muted-foreground">
-            Illustrative data from a local sample run. Your dashboard reads your
-            own SQLite file.
-          </p>
         </div>
       </section>
 
       {/* Three steps */}
-      <section className="border-t border-border bg-card/40">
+      <section className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             Up to speed in three steps.
@@ -467,7 +446,7 @@ export default function LandingPage() {
                 <h3 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
                   {step.title}
                 </h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                <p className="mt-2 text-base leading-relaxed text-muted-foreground">
                   {step.body}
                 </p>
               </li>
@@ -477,14 +456,14 @@ export default function LandingPage() {
       </section>
 
       {/* Privacy */}
-      <section className="border-t border-border">
+      <section>
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
             <div className="lg:col-span-5">
               <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Your prompts stay yours.
               </h2>
-              <p className="mt-4 text-sm leading-relaxed text-muted-foreground sm:text-base">
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Hextrail records the shape of an agent run, not the text inside
                 it. Prompts, file contents, and tool arguments never reach the
                 database, and credential patterns are stripped before write.
@@ -500,7 +479,7 @@ export default function LandingPage() {
                       <h3 className="text-sm font-semibold text-foreground">
                         {promise.title}
                       </h3>
-                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                      <p className="mt-1 text-base leading-relaxed text-muted-foreground">
                         {promise.body}
                       </p>
                     </div>
@@ -524,7 +503,7 @@ export default function LandingPage() {
                 <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                   <div className="p-5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">
+                      <span className="text-[13px] font-semibold text-foreground">
                         Never stored
                       </span>
                       <Lock
@@ -536,10 +515,10 @@ export default function LandingPage() {
                       {NEVER_STORED.map((item) => (
                         <li
                           key={item}
-                          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+                          className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
                         >
                           <span>{item}</span>
-                          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[13px] text-muted-foreground">
                             excluded
                           </span>
                         </li>
@@ -549,7 +528,7 @@ export default function LandingPage() {
 
                   <div className="p-5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">
+                      <span className="text-[13px] font-semibold text-foreground">
                         Redacted before write
                       </span>
                       <ShieldCheck
@@ -561,10 +540,10 @@ export default function LandingPage() {
                       {REDACTED_BEFORE_WRITE.map((item) => (
                         <li
                           key={item}
-                          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+                          className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
                         >
                           <span>{item}</span>
-                          <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[10px] font-medium text-accent-foreground">
+                          <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[13px] font-medium text-accent-foreground">
                             [redacted]
                           </span>
                         </li>
@@ -584,13 +563,13 @@ export default function LandingPage() {
       </section>
 
       {/* Agent sources */}
-      <section id="agents" className="border-t border-border bg-card/40">
+      <section id="agents" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
               Works with the agents you already run.
             </h2>
-            <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
+            <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
               No wrappers, no new IDE, no per-seat license. Hextrail reads what
               is already on disk.
             </p>
@@ -603,10 +582,10 @@ export default function LandingPage() {
                 className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
               >
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold text-foreground">
+                  <h3 className="text-lg font-semibold text-foreground">
                     {agent.name}
                   </h3>
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p className="mt-1 text-base text-muted-foreground">
                     {agent.detail}
                   </p>
                 </div>
@@ -616,18 +595,81 @@ export default function LandingPage() {
               </li>
             ))}
           </ul>
+
+          <div className="mt-8 grid grid-cols-1 items-center gap-6 rounded-xl border border-border bg-background p-5 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:p-6">
+            <div>
+              <p className="text-[13px] font-medium text-foreground">
+                Your agents
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Sessions already on disk
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {PROVIDERS.slice(0, 4).map((provider) => (
+                  <span
+                    key={provider}
+                    className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground"
+                  >
+                    {provider}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div
+              aria-hidden="true"
+              className="hidden items-center gap-1 text-muted-foreground sm:flex"
+            >
+              <span className="h-px w-6 bg-border lg:w-10" />
+              <ArrowRight className="flow-pulse size-4" />
+            </div>
+
+            <div>
+              <p className="text-[13px] font-medium text-foreground">
+                ~/.hextrail/hextrail.db
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                node:sqlite · WAL mode
+              </p>
+              <span className="mt-3 inline-flex rounded-full bg-primary px-2.5 py-1 font-mono text-[11px] text-primary-foreground">
+                stays local
+              </span>
+            </div>
+
+            <div
+              aria-hidden="true"
+              className="hidden items-center gap-1 text-muted-foreground sm:flex"
+            >
+              <span className="h-px w-6 bg-border lg:w-10" />
+              <ArrowRight className="flow-pulse size-4" />
+            </div>
+
+            <div>
+              <p className="text-[13px] font-medium text-foreground">Dashboard</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                127.0.0.1:3737
+              </p>
+              <p className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-success">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-success"
+                />
+                zero outbound calls
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Connect */}
-      <section id="connect" className="border-t border-border">
+      <section id="connect">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-4">
               <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Connect any runtime in one file.
               </h2>
-              <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Start with{" "}
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   npx hextrail
@@ -640,7 +682,7 @@ export default function LandingPage() {
                 (project, traceId).
               </p>
 
-              <ul className="mt-6 space-y-3 border-t border-border pt-5 text-sm text-muted-foreground">
+              <ul className="mt-6 space-y-3 border-t border-border pt-5 text-base text-muted-foreground">
                 <li className="flex items-start gap-2.5">
                   <Check
                     aria-hidden="true"
@@ -673,13 +715,13 @@ export default function LandingPage() {
       </section>
 
       {/* Deploy */}
-      <section id="deploy" className="border-t border-border bg-card/40">
+      <section id="deploy" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="max-w-2xl">
             <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
               Run solo on localhost, or self-host for a team.
             </h2>
-            <p className="mt-4 text-sm leading-relaxed text-muted-foreground sm:text-base">
+            <p className="mt-4 text-base leading-relaxed text-muted-foreground">
               Same MIT-licensed codebase and SQLite engine. Start with zero
               authentication on your laptop, or lock the dashboard behind
               HEXTRAIL_PASSWORD in Docker.
@@ -698,7 +740,7 @@ export default function LandingPage() {
                   </span>
                 </div>
 
-                <ul className="mt-5 space-y-3 text-sm text-muted-foreground">
+                <ul className="mt-5 space-y-3 text-base text-muted-foreground">
                   {SOLO_FEATURES.map((item) => (
                     <li key={item} className="flex items-start gap-2.5">
                       <Check
@@ -714,7 +756,7 @@ export default function LandingPage() {
               <div className="mt-8">
                 <Link
                   href="/"
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground transition-all hover:-translate-y-0.5 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground btn-step hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Open Dashboard
                   <ArrowRight aria-hidden="true" className="size-4" />
@@ -733,7 +775,7 @@ export default function LandingPage() {
                   </span>
                 </div>
 
-                <ul className="mt-5 space-y-3 text-sm text-muted-foreground">
+                <ul className="mt-5 space-y-3 text-base text-muted-foreground">
                   {SELF_HOSTED_FEATURES.map((item) => (
                     <li key={item} className="flex items-start gap-2.5">
                       <Check
@@ -760,26 +802,22 @@ export default function LandingPage() {
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="border-t border-border">
-        <div className="mx-auto max-w-3xl px-4 py-16 sm:py-24 md:px-6">
+      <section id="faq">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             Questions before you boot it.
           </h2>
 
-          <div className="mt-8 divide-y divide-border border-y border-border">
+          <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-2">
             {FAQS.map((item) => (
-              <details key={item.q} className="group py-4">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-foreground marker:content-none [&::-webkit-details-marker]:hidden">
+              <div key={item.q} className="border-t border-border pt-4">
+                <h3 className="text-base font-medium text-foreground">
                   {item.q}
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-                  />
-                </summary>
-                <p className="mt-3 max-w-[68ch] text-sm leading-relaxed text-muted-foreground">
+                </h3>
+                <p className="mt-2 max-w-[62ch] text-base leading-relaxed text-muted-foreground">
                   {item.a}
                 </p>
-              </details>
+              </div>
             ))}
           </div>
         </div>
@@ -787,39 +825,34 @@ export default function LandingPage() {
 
       {/* Final CTA */}
       <section className="px-4 pb-16 pt-4 md:px-6">
-        <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 text-center shadow-sm sm:px-12 sm:py-20">
+        <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
           />
-          <h2 className="relative text-balance text-3xl font-semibold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
-            Give Hextrail a run. It stays on your machine.
-          </h2>
-          <p className="relative mx-auto mt-4 max-w-xl text-sm leading-relaxed text-primary-foreground/85 sm:text-base">
-            One command, one SQLite file, zero accounts. Inspect the first trace
-            in under a minute.
-          </p>
+          <div className="relative max-w-2xl">
+            <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
+              Give Hextrail a run. It stays on your machine.
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-primary-foreground/85">
+              One command, one SQLite file, zero accounts. Inspect the first
+              trace in under a minute.
+            </p>
 
-          <div className="relative mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-            <Link
-              href="/"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-card px-6 text-sm font-medium text-foreground transition-all hover:-translate-y-0.5 hover:bg-card/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary sm:w-auto"
-            >
-              Open Dashboard
-              <ArrowRight aria-hidden="true" className="size-4" />
-            </Link>
-            <Link
-              href="/landing#connect"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full border border-white/35 px-6 text-sm font-medium text-primary-foreground transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:w-auto"
-            >
-              See the SDK
-              <ArrowUpRight aria-hidden="true" className="size-4" />
-            </Link>
+            <div className="mt-8">
+              <Link
+                href="/"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-card px-6 text-sm font-medium text-foreground btn-step hover:bg-card/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary sm:w-auto"
+              >
+                Open Dashboard
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </Link>
+            </div>
+
+            <p className="mt-5 font-mono text-xs text-primary-foreground/75">
+              $ npx hextrail
+            </p>
           </div>
-
-          <p className="relative mt-5 font-mono text-xs text-primary-foreground/75">
-            $ npx hextrail
-          </p>
         </div>
       </section>
     </>
