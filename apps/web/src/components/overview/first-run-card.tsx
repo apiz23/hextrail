@@ -43,18 +43,18 @@ export function FirstRunCard({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
-          <div className="flex items-center gap-2 rounded-md border bg-background/70 px-3 py-2">
+          <div className="flex items-center gap-2 rounded-lg border bg-background/70 px-3 py-2">
             <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
             <span>Local SQLite active (zero cloud)</span>
           </div>
-          <div className="flex items-center gap-2 rounded-md border bg-background/70 px-3 py-2">
+          <div className="flex items-center gap-2 rounded-lg border bg-background/70 px-3 py-2">
             <Puzzle aria-hidden="true" className="size-4 shrink-0 text-primary" />
             <span>
               <strong>{detectedProviders}</strong> providers ·{" "}
               <strong>{totalSkills}</strong> skills found
             </span>
           </div>
-          <div className="flex items-center gap-2 rounded-md border bg-background/70 px-3 py-2">
+          <div className="flex items-center gap-2 rounded-lg border bg-background/70 px-3 py-2">
             <Settings aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span>Mint a key in Settings to trace agents</span>
           </div>

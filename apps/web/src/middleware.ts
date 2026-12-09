@@ -1,26 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 // Import from the dependency-free module on purpose: middleware runs on the
-// edge runtime and must not pull in Node crypto or the Supabase client.
-import { SESSION_COOKIE } from "@/lib/auth/cookie";
+// Edge runtime and must not pull in Node built-ins (`node:crypto`, `node:sqlite`).
+import { SESSION_COOKIE, isAuthRequired } from "@/lib/auth/cookie";
 
 /**
  * Route protection.
  *
- * This is a COOKIE-PRESENCE check only — middleware runs on the edge runtime
- * and cannot reach the database, so it cannot validate the session. It exists
- * to avoid rendering an authenticated shell for a visitor with no cookie at
- * all, and to bounce them to the login page with a `next` target.
+ * LOCAL MODE (default, `!isAuthRequired()`):
+ *   Allows direct access to `/` and all dashboard routes without forcing a
+ *   login redirect. `/landing`, `/login`, and `/signup` remain accessible if
+ *   visited directly.
  *
- * The real authorization happens server-side in every page and query, which
- * calls `getSession()` and scopes all reads by ownership. If this middleware
- * were removed, the pages would still refuse to leak data — they would just
- * render the signed-out state instead of redirecting.
+ * SELF-HOSTED LOCK MODE (`HEXTRAIL_AUTH_MODE=required` or `HEXTRAIL_PASSWORD`):
+ *   Performs a fast Edge cookie-presence check and redirects unauthenticated
+ *   visitors to `/landing` (for `/`) or `/login?next=...`. Real session
+ *   validation always happens server-side in `getSession()`.
  */
 
 const PUBLIC_PATHS = ["/login", "/signup", "/landing"];
 
 export function middleware(request: NextRequest) {
+  if (!isAuthRequired()) {
+    return NextResponse.next();
+  }
+
   const { pathname, search } = request.nextUrl;
 
   if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) {
@@ -35,7 +39,6 @@ export function middleware(request: NextRequest) {
   }
 
   const loginUrl = new URL("/login", request.url);
-  // Preserve the destination so sign-in returns the user where they intended.
   loginUrl.searchParams.set("next", `${pathname}${search}`);
   return NextResponse.redirect(loginUrl);
 }

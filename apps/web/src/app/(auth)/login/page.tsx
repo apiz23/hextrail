@@ -36,7 +36,7 @@ export default async function LoginPage({
         <CardHeader className="space-y-2">
           <span
             aria-hidden="true"
-            className="grid size-9 place-items-center rounded-md bg-primary text-primary-foreground"
+            className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground"
           >
             <Hexagon className="size-5" />
           </span>

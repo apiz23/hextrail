@@ -34,7 +34,7 @@ export function StatusBadge({
       className={cn(style.className, className)}
       data-status={status}
     >
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      <span aria-hidden="true" className="size-1.5 rounded-lg bg-current" />
       {style.label}
     </Badge>
   );

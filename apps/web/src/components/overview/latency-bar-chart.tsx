@@ -61,8 +61,11 @@ export function LatencyBarChart({
                 dataKey="name"
                 tickLine={false}
                 axisLine={false}
-                width={118}
+                width={92}
                 fontSize={11}
+                tickFormatter={(value: string) =>
+                  value.length > 13 ? `${value.slice(0, 12)}…` : value
+                }
               />
               <ChartTooltip
                 cursor={{ fill: "var(--muted)", opacity: 0.35 }}

@@ -1,34 +1,40 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-/**
- * Tests for API key authentication.
- *
- * The Supabase client is mocked so these run without a database. They cover
- * key-shape rejection, unknown keys, revoked keys, and the project scoping
- * that the route handler depends on.
- */
-
-const maybeSingle = vi.fn();
-const updateEq = vi.fn();
-const update = vi.fn(() => ({ eq: updateEq }));
-const select = vi.fn(() => ({ eq: vi.fn(() => ({ is: vi.fn(() => ({ maybeSingle })) })) }));
-const from = vi.fn(() => ({ select, update }));
-
-vi.mock("@/lib/supabase/service", () => ({
-  getServiceClient: () => ({ from }),
-}));
-
-vi.mock("server-only", () => ({}));
-
-const { authenticateApiKey, hashApiKey, readBearerToken } = await import("./auth");
+import { getDb, resetSqliteClient } from "@/lib/db";
+import { authenticateApiKey, hashApiKey, readBearerToken } from "./auth";
 
 const VALID_KEY = "hx_live_1234567890abcdefghijklmnopqrstuv";
 
+function seedKey(rawKey: string, revokedAt: string | null = null) {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const userId = randomUUID();
+  const projectId = randomUUID();
+  const keyId = randomUUID();
+
+  db.prepare(
+    `INSERT INTO hx_users (id, email, password_hash, created_at, updated_at)
+     VALUES (?, ?, 'hash', ?, ?)`,
+  ).run(userId, `${userId}@example.test`, now, now);
+  db.prepare(
+    `INSERT INTO hx_projects (id, owner_id, name, created_at, updated_at)
+     VALUES (?, ?, 'Project 1', ?, ?)`,
+  ).run(projectId, userId, now, now);
+  db.prepare(
+    `INSERT INTO hx_api_keys (id, project_id, name, key_hash, key_prefix, revoked_at, created_at)
+     VALUES (?, ?, 'default', ?, ?, ?, ?)`,
+  ).run(keyId, projectId, hashApiKey(rawKey), rawKey.slice(0, 12), revokedAt, now);
+
+  return { userId, projectId, keyId };
+}
+
 beforeEach(() => {
-  maybeSingle.mockReset();
-  update.mockClear();
-  updateEq.mockReset();
-  updateEq.mockResolvedValue({ error: null });
+  resetSqliteClient();
+});
+
+afterEach(() => {
+  resetSqliteClient();
 });
 
 describe("readBearerToken", () => {
@@ -72,81 +78,31 @@ describe("authenticateApiKey", () => {
   it("rejects a key without the expected prefix", async () => {
     const result = await authenticateApiKey("wrongprefix_1234567890abcdefghijklmnop");
     expect(result).toBeNull();
-    expect(from).not.toHaveBeenCalled();
   });
 
   it("rejects a key that is too short", async () => {
     const result = await authenticateApiKey("hx_live_short");
     expect(result).toBeNull();
-    expect(from).not.toHaveBeenCalled();
   });
 
-  it("returns the project for a valid key", async () => {
-    maybeSingle.mockResolvedValue({
-      data: {
-        id: "key-1",
-        project_id: "project-1",
-        key_hash: hashApiKey(VALID_KEY),
-      },
-      error: null,
-    });
+  it("returns the project and updates last_used_at for a valid key", async () => {
+    const { projectId, keyId } = seedKey(VALID_KEY);
 
     const result = await authenticateApiKey(VALID_KEY);
-    expect(result).toEqual({ projectId: "project-1", apiKeyId: "key-1" });
+    expect(result).toEqual({ projectId, apiKeyId: keyId });
+
+    const row = getDb()
+      .prepare(`SELECT last_used_at FROM hx_api_keys WHERE id = ?`)
+      .get(keyId) as { last_used_at: string | null };
+    expect(row.last_used_at).not.toBeNull();
   });
 
   it("returns null when the key is unknown", async () => {
-    maybeSingle.mockResolvedValue({ data: null, error: null });
     expect(await authenticateApiKey(VALID_KEY)).toBeNull();
   });
 
-  it("returns null when the database errors", async () => {
-    maybeSingle.mockResolvedValue({
-      data: null,
-      error: { code: "500", message: "boom" },
-    });
+  it("returns null when the key is revoked", async () => {
+    seedKey(VALID_KEY, new Date().toISOString());
     expect(await authenticateApiKey(VALID_KEY)).toBeNull();
-  });
-
-  it("returns null on a hash mismatch", async () => {
-    maybeSingle.mockResolvedValue({
-      data: {
-        id: "key-1",
-        project_id: "project-1",
-        key_hash: "0".repeat(64),
-      },
-      error: null,
-    });
-    expect(await authenticateApiKey(VALID_KEY)).toBeNull();
-  });
-
-  it("records last_used_at on success", async () => {
-    maybeSingle.mockResolvedValue({
-      data: {
-        id: "key-1",
-        project_id: "project-1",
-        key_hash: hashApiKey(VALID_KEY),
-      },
-      error: null,
-    });
-
-    await authenticateApiKey(VALID_KEY);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ last_used_at: expect.any(String) }),
-    );
-  });
-
-  it("still authenticates when the last_used_at write fails", async () => {
-    maybeSingle.mockResolvedValue({
-      data: {
-        id: "key-1",
-        project_id: "project-1",
-        key_hash: hashApiKey(VALID_KEY),
-      },
-      error: null,
-    });
-    updateEq.mockRejectedValue(new Error("network"));
-
-    await expect(authenticateApiKey(VALID_KEY)).rejects.toThrow();
   });
 });

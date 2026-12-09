@@ -34,7 +34,7 @@ export function StatePanel({
         <span
           aria-hidden="true"
           className={cn(
-            "grid size-10 place-items-center rounded-full",
+            "grid size-10 place-items-center rounded-lg",
             tone === "error"
               ? "bg-destructive/10 text-destructive"
               : "bg-muted text-muted-foreground",

@@ -3,14 +3,14 @@ import { redirect } from "next/navigation";
 
 import { StatePanel } from "@/components/states/state-panel";
 import { OverviewView } from "@/components/overview/overview-view";
+import { getAllSettings } from "@/lib/db";
 import {
   loadActivity,
   loadDashboardContext,
-  loadOverviewAnalytics,
+  loadOverviewSummary,
   loadTraceList,
   type DashboardSearchParams,
 } from "@/lib/queries/dashboard";
-import { computeOverviewStats } from "@/lib/queries/mappers";
 import { discoverLocalSkills } from "@/lib/skills/discover";
 
 /**
@@ -46,12 +46,14 @@ export default async function OverviewPage({
     );
   }
 
-  const [list, activity] = await Promise.all([
+  const [list, activity, summary] = await Promise.all([
     loadTraceList(loaded.context, params),
     loadActivity(loaded.context),
+    loadOverviewSummary(loaded.context),
   ]);
 
-  const analytics = await loadOverviewAnalytics(list.traces);
+  const settings = getAllSettings();
+
   const localEnv =
     loaded.context.projects.length === 0 || list.traces.length === 0
       ? discoverLocalSkills().summary
@@ -60,15 +62,17 @@ export default async function OverviewPage({
   return (
     <OverviewView
       traces={list.traces}
-      stats={computeOverviewStats(list.traces)}
+      totalCount={list.total ?? list.traces.length}
+      stats={summary.stats}
       activity={activity.points}
-      analytics={analytics}
+      analytics={summary.analytics}
       rangeLabel={loaded.context.range}
       scopedToProject={loaded.context.projectId !== null}
       loadError={list.error ? "The trace query failed." : null}
       noProjects={loaded.context.projects.length === 0}
       detectedProviders={localEnv?.detectedProviders ?? 0}
       totalLocalSkills={localEnv?.totalUniqueSkills ?? 0}
+      initialDailyCapUsd={settings.dailyBudgetUsd}
     />
   );
 }

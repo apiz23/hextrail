@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { isSignupAllowed, shouldUseSecureCookie } from "@/lib/auth/cookie";
 import { SESSION_COOKIE, signUp } from "@/lib/auth/session";
-import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-postgres";
+import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-store";
 
 const SIGNUP_RATE_LIMIT = 10;
 const SIGNUP_RATE_WINDOW_SECONDS = 60;
@@ -21,6 +22,18 @@ const signupSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  if (!isSignupAllowed()) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "signup_disabled",
+          message: "Sign-up is disabled on this self-hosted instance.",
+        },
+      },
+      { status: 403 },
+    );
+  }
+
   let raw: unknown;
   try {
     raw = await request.json();
@@ -113,7 +126,7 @@ export async function POST(request: NextRequest) {
   response.cookies.set(SESSION_COOKIE, result.token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookie(request),
     path: "/",
     expires: result.expiresAt,
   });

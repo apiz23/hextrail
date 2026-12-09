@@ -2,11 +2,6 @@ import { TIME_RANGES, type TimeRangeKey } from "@/lib/data/time-ranges";
 
 /**
  * Shared parsing of dashboard URL state.
- *
- * Next.js passes `searchParams` as `string | string[] | undefined`, so every
- * value is untrusted and may be an array (from a repeated query key). These
- * helpers normalise that into something a query can use without each page
- * repeating the same defensive dance.
  */
 
 export function firstValue(
@@ -44,6 +39,30 @@ export function parseQuery(
 ): string | undefined {
   const raw = firstValue(value)?.trim();
   return raw ? raw.slice(0, 100) : undefined;
+}
+
+/** Optional provider filter (e.g. claude, codex, antigravity). */
+export function parseProvider(
+  value: string | string[] | undefined,
+): string | undefined {
+  const raw = firstValue(value)?.trim();
+  return raw ? raw.slice(0, 64) : undefined;
+}
+
+/** Optional model filter substring. */
+export function parseModel(
+  value: string | string[] | undefined,
+): string | undefined {
+  const raw = firstValue(value)?.trim();
+  return raw ? raw.slice(0, 100) : undefined;
+}
+
+/** Boolean flag for filtering runaway traces (`>= 20` spans). */
+export function parseLoopsOnly(
+  value: string | string[] | undefined,
+): boolean {
+  const raw = firstValue(value)?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
 }
 
 /** A project id from the URL, constrained to a plausible uuid. */

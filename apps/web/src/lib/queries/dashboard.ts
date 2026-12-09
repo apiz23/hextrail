@@ -3,13 +3,19 @@ import "server-only";
 import { getSession, type Session } from "@/lib/auth/session";
 import {
   firstValue,
+  parseLoopsOnly,
+  parseModel,
   parseProjectId,
+  parseProvider,
   parseQuery,
   parseRange,
   parseStatus,
   rangeSince,
 } from "@/lib/queries/page-params";
 import {
+  getActivity,
+  getOverviewAggregates,
+  getSpanAnalytics,
   getTrace,
   listProjects,
   listTraces,
@@ -18,6 +24,7 @@ import {
 } from "@/lib/queries/traces";
 import type {
   OverviewAnalytics,
+  OverviewStats,
   ProjectSummary,
   QueryError,
   TraceDetail,
@@ -27,10 +34,6 @@ import type { TimeRangeKey } from "@/lib/data/time-ranges";
 
 /**
  * Shared data loading for the dashboard routes.
- *
- * Every route funnels through `loadDashboardData`, so there is exactly one
- * place where a session is resolved and one place where a project scope is
- * authorized. A new page cannot accidentally skip the ownership check.
  */
 
 export interface DashboardSearchParams {
@@ -49,13 +52,6 @@ export type DashboardLoad =
   | { ok: true; context: DashboardContext }
   | { ok: false; reason: "unauthorized" | "database"; message: string };
 
-/**
- * Resolves the session, the user's projects, and the authorized project scope.
- *
- * A `?project=` id the user does not own is *dropped*, not rejected: the page
- * falls back to "all projects" rather than erroring, and no query is ever
- * issued with the unowned id.
- */
 export async function loadDashboardContext(
   searchParams: DashboardSearchParams,
 ): Promise<DashboardLoad> {
@@ -79,7 +75,6 @@ export async function loadDashboardContext(
 
   const requested = parseProjectId(firstValue(searchParams.project));
 
-  // authorize: the id must belong to the session user.
   let projectId: string | null = null;
   if (requested) {
     const owned = await ownedProject(session.user, requested);
@@ -109,14 +104,6 @@ export interface TraceListData {
   error: QueryError | null;
 }
 
-/**
- * Trace list for the explorer.
- *
- * `params` is built from the URL, then handed to `listTraces`, which applies
- * the ownership scope. A database failure is returned as data (`error`) rather
- * than thrown, so the page can render an error state with a retry instead of
- * blowing up the route.
- */
 export async function loadTraceList(
   context: DashboardContext,
   searchParams: DashboardSearchParams,
@@ -127,6 +114,9 @@ export async function loadTraceList(
     cursor: firstValue(searchParams.cursor),
     status: parseStatus(firstValue(searchParams.status)),
     query: parseQuery(firstValue(searchParams.q)),
+    provider: parseProvider(firstValue(searchParams.provider)),
+    model: parseModel(firstValue(searchParams.model)),
+    loopsOnly: parseLoopsOnly(firstValue(searchParams.loops)),
     since: rangeSince(context.range),
   };
 
@@ -146,9 +136,7 @@ export async function loadTraceList(
   return {
     traces: result.data.items,
     shown: result.data.items.length,
-    // An exact total would need a second count query; the "Load more" button
-    // already communicates that more rows exist, so no figure is invented.
-    total: null,
+    total: result.data.total,
     nextCursor: result.data.nextCursor,
     hasMore: result.data.hasMore,
     error: null,
@@ -159,7 +147,6 @@ export type TraceDetailLoad =
   | { ok: true; trace: TraceDetail }
   | { ok: false; error: QueryError };
 
-/** Detail for a deep-linked trace (`?trace=<uuid>`). */
 export async function loadTraceDetail(
   context: DashboardContext,
   searchParams: DashboardSearchParams,
@@ -168,16 +155,20 @@ export async function loadTraceDetail(
   if (!traceId) return null;
 
   const result = await getTrace(context.session.user, traceId);
-  return result.ok ? { ok: true, trace: result.data } : { ok: false, error: result.error };
+  return result.ok
+    ? { ok: true, trace: result.data }
+    : { ok: false, error: result.error };
 }
 
-/** Activity series for the overview chart. */
+/** Activity series for the overview chart (full-window SQL aggregation). */
 export async function loadActivity(
   context: DashboardContext,
-): Promise<{ points: { label: string; traces: number; errors: number }[]; error: QueryError | null }> {
-  const { getActivity } = await import("@/lib/queries/traces");
-
-  const buckets = context.range === "1h" ? 12 : context.range === "24h" ? 12 : 14;
+): Promise<{
+  points: { label: string; traces: number; errors: number }[];
+  error: QueryError | null;
+}> {
+  const buckets =
+    context.range === "1h" ? 12 : context.range === "24h" ? 12 : 14;
   const result = await getActivity(context.session.user, {
     projectId: context.projectId,
     since: rangeSince(context.range),
@@ -188,14 +179,103 @@ export async function loadActivity(
   return { points: result.data, error: null };
 }
 
-/** Rich chart analytics (status donut, latency by agent, span kinds, tokens/cost, P95). */
-export async function loadOverviewAnalytics(
-  traces: readonly TraceListItem[],
-): Promise<OverviewAnalytics> {
-  const { getSpanAnalytics } = await import("@/lib/queries/traces");
+/** Full-window overview stats + analytics computed via direct SQLite aggregates. */
+export async function loadOverviewSummary(
+  context: DashboardContext,
+): Promise<{ stats: OverviewStats; analytics: OverviewAnalytics }> {
+  const since = rangeSince(context.range);
 
+  const [aggResult, spanResult] = await Promise.all([
+    getOverviewAggregates(context.session.user, {
+      projectId: context.projectId,
+      since,
+    }),
+    getSpanAnalytics(context.session.user, {
+      projectId: context.projectId,
+      since,
+    }),
+  ]);
+
+  const agg = aggResult.ok
+    ? aggResult.data
+    : {
+        stats: {
+          totalTraces: 0,
+          errorCount: 0,
+          errorRate: 0,
+          avgLatencyMs: 0,
+          activeProjects: 0,
+        },
+        p95LatencyMs: 0,
+        totalSpans: 0,
+        loopingTraceCount: 0,
+        statusBreakdown: [
+          { status: "ok" as const, count: 0 },
+          { status: "error" as const, count: 0 },
+          { status: "running" as const, count: 0 },
+        ],
+        agentLatency: [],
+      };
+
+  const spanData = spanResult.ok
+    ? spanResult.data
+    : {
+        spanKinds: [],
+        modelUsage: [],
+        providerUsage: [],
+        toolLeaderboard: [],
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCacheReadTokens: 0,
+        totalCacheWriteTokens: 0,
+        totalCostUsd: 0,
+        todayCostUsd: 0,
+      };
+
+  return {
+    stats: agg.stats,
+    analytics: {
+      p95LatencyMs: agg.p95LatencyMs,
+      totalSpans: agg.totalSpans,
+      totalInputTokens: spanData.totalInputTokens,
+      totalOutputTokens: spanData.totalOutputTokens,
+      totalCacheReadTokens: spanData.totalCacheReadTokens,
+      totalCacheWriteTokens: spanData.totalCacheWriteTokens,
+      totalCostUsd: spanData.totalCostUsd,
+      todayCostUsd: spanData.todayCostUsd,
+      loopingTraceCount: agg.loopingTraceCount,
+      statusBreakdown: agg.statusBreakdown,
+      agentLatency: agg.agentLatency,
+      spanKinds: spanData.spanKinds,
+      modelUsage: spanData.modelUsage,
+      providerUsage: spanData.providerUsage,
+      toolLeaderboard: spanData.toolLeaderboard,
+    },
+  };
+}
+
+/**
+ * Rich chart analytics.
+ *
+ * Prefer passing `context` (full-window SQL aggregates). Passing a trace array
+ * directly remains supported for backward compatibility.
+ */
+export async function loadOverviewAnalytics(
+  tracesOrContext: readonly TraceListItem[] | DashboardContext,
+): Promise<OverviewAnalytics> {
+  if (!Array.isArray(tracesOrContext)) {
+    const summary = await loadOverviewSummary(
+      tracesOrContext as DashboardContext,
+    );
+    return summary.analytics;
+  }
+
+  const traces = tracesOrContext as readonly TraceListItem[];
   const statusCounts = { ok: 0, error: 0, running: 0 };
-  const byAgent = new Map<string, { totalMs: number; count: number; errors: number }>();
+  const byAgent = new Map<
+    string,
+    { totalMs: number; count: number; errors: number }
+  >();
   const durations: number[] = [];
   let totalSpans = 0;
   let loopingTraceCount = 0;
@@ -215,7 +295,9 @@ export async function loadOverviewAnalytics(
 
   durations.sort((a, b) => a - b);
   const p95Index =
-    durations.length > 0 ? Math.min(Math.floor(durations.length * 0.95), durations.length - 1) : -1;
+    durations.length > 0
+      ? Math.min(Math.floor(durations.length * 0.95), durations.length - 1)
+      : -1;
   const p95LatencyMs = p95Index >= 0 ? Math.round(durations[p95Index]) : 0;
 
   const agentLatency = Array.from(byAgent.entries())
@@ -234,9 +316,12 @@ export async function loadOverviewAnalytics(
     : {
         spanKinds: [],
         modelUsage: [],
+        providerUsage: [],
         toolLeaderboard: [],
         totalInputTokens: 0,
         totalOutputTokens: 0,
+        totalCacheReadTokens: 0,
+        totalCacheWriteTokens: 0,
         totalCostUsd: 0,
         todayCostUsd: 0,
       };
@@ -246,6 +331,8 @@ export async function loadOverviewAnalytics(
     totalSpans,
     totalInputTokens: spanData.totalInputTokens,
     totalOutputTokens: spanData.totalOutputTokens,
+    totalCacheReadTokens: spanData.totalCacheReadTokens,
+    totalCacheWriteTokens: spanData.totalCacheWriteTokens,
     totalCostUsd: spanData.totalCostUsd,
     todayCostUsd: spanData.todayCostUsd,
     loopingTraceCount,
@@ -257,6 +344,7 @@ export async function loadOverviewAnalytics(
     agentLatency,
     spanKinds: spanData.spanKinds,
     modelUsage: spanData.modelUsage,
+    providerUsage: spanData.providerUsage,
     toolLeaderboard: spanData.toolLeaderboard,
   };
 }

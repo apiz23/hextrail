@@ -74,6 +74,9 @@ export function ModelUsageChart({
                   axisLine={false}
                   tickMargin={8}
                   fontSize={11}
+                  tickFormatter={(value: string) =>
+                    value.length > 14 ? `${value.slice(0, 13)}…` : value
+                  }
                 />
                 <YAxis
                   tickLine={false}
@@ -108,7 +111,7 @@ export function ModelUsageChart({
               {data.map((m) => (
                 <div
                   key={m.model}
-                  className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1 text-xs"
+                  className="flex items-center gap-2 rounded-lg border bg-muted/30 px-2.5 py-1 text-xs"
                 >
                   <span className="font-mono font-medium text-foreground">
                     {m.model}

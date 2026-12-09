@@ -297,6 +297,7 @@ export function ApiKeysCard({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={revoking}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               disabled={revoking}
               onClick={(event) => {
                 // Keep the dialog open while the request is in flight so the
@@ -304,7 +305,6 @@ export function ApiKeysCard({
                 event.preventDefault();
                 if (pendingRevoke) void revoke(pendingRevoke);
               }}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {revoking ? "Revoking…" : "Revoke key"}
             </AlertDialogAction>

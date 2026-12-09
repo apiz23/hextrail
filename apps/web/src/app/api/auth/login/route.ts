@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { shouldUseSecureCookie } from "@/lib/auth/cookie";
 import { SESSION_COOKIE, signIn } from "@/lib/auth/session";
-import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-postgres";
+import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-store";
 
 const LOGIN_RATE_LIMIT = 15;
 const LOGIN_RATE_WINDOW_SECONDS = 60;
@@ -109,7 +110,7 @@ export async function POST(request: NextRequest) {
   response.cookies.set(SESSION_COOKIE, result.token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookie(request),
     path: "/",
     expires: result.expiresAt,
   });

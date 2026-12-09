@@ -12,9 +12,9 @@ import { getSession, type Session } from "@/lib/auth/session";
  *
  * WHY THIS IS SERVER-ONLY
  *   It delegates to `getSession`, which reads the cookie via `next/headers`
- *   and validates the token against `hx_sessions` with the service-role
- *   client. Marking the module `server-only` makes a client import a build
- *   error rather than a silent bundling of the service client into the
+ *   and validates the token against `hx_sessions` in the local SQLite
+ *   database. Marking the module `server-only` makes a client import a build
+ *   error rather than a silent bundling of the database layer into the
  *   browser bundle.
  *
  * WHY THE FAILURE MODE IS `null`, NOT A THROW

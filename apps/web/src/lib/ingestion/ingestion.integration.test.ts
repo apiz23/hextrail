@@ -1,295 +1,421 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+import { getDb, ingestTrace, resetSqliteClient } from "@/lib/db";
+import { createApiKey } from "@/lib/api-keys/keys";
+import { createProject, getTrace } from "@/lib/queries/traces";
+import { redactRecord } from "./redact";
 
 /**
- * Real HTTP-to-Postgres integration tests.
- *
- * THESE ARE SKIPPED BY DEFAULT.
- *
- * They run only when an *isolated* test database is configured:
- *
- *   TEST_SUPABASE_URL=https://<test-project>.supabase.co
- *   TEST_SUPABASE_SERVICE_ROLE_KEY=<test project service role key>
- *
- * They write rows and delete them afterwards. Pointing them at a database with
- * real data is destructive to that data. The guard below requires the URL to
- * differ from NEXT_PUBLIC_SUPABASE_URL, so a misconfigured environment cannot
- * silently target the development project.
- *
- * These tests currently exercise the database layer directly (RPC + tables).
- * Driving the real route handler requires a running Next.js server; see the
- * README for the curl-based manual check.
+ * Real local SQLite end-to-end integration tests covering:
+ *  - Atomic trace/span ingestion, rollback, idempotency, and running->final updates
+ *  - HTTP route handlers (`POST /api/v1/traces`, `POST /api/v1/otlp/v1/traces`,
+ *    `GET /api/health`, `GET/PATCH /api/settings`, `POST /api/settings/prune`,
+ *    `PATCH/DELETE /api/projects/[projectId]`)
  */
 
-const TEST_URL = process.env.TEST_SUPABASE_URL;
-const TEST_KEY = process.env.TEST_SUPABASE_SERVICE_ROLE_KEY;
-const DEV_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: () => undefined,
+  }),
+}));
 
-const sameAsDev = Boolean(TEST_URL && DEV_URL && TEST_URL === DEV_URL);
-const enabled = Boolean(TEST_URL && TEST_KEY) && !sameAsDev;
+const { ensureLocalUser } = await import("@/lib/auth/session");
+const { POST: postTraces } = await import("@/app/api/v1/traces/route");
+const { POST: postOtlp } = await import("@/app/api/v1/otlp/v1/traces/route");
+const { POST: postSignup } = await import("@/app/api/auth/signup/route");
+const { GET: getHealth } = await import("@/app/api/health/route");
+const { GET: getSettings, PATCH: patchSettings } = await import(
+  "@/app/api/settings/route"
+);
+const { POST: postPrune } = await import("@/app/api/settings/prune/route");
+const { PATCH: patchProject, DELETE: deleteProjectRoute } = await import(
+  "@/app/api/projects/[projectId]/route"
+);
 
-// Every row these tests create is namespaced so cleanup can never touch
-// anything a human made.
-const NS = `itest_${Date.now()}`;
+let projectId: string;
+let otherProjectId: string;
+let apiKey: string;
 
-describe.skipIf(!enabled)("ingestion: real database integration", () => {
-  let supabase: SupabaseClient;
-  let projectId: string;
-  let otherProjectId: string;
+beforeEach(async () => {
+  resetSqliteClient();
+  delete process.env.HEXTRAIL_AUTH_MODE;
+  delete process.env.HEXTRAIL_PASSWORD;
 
-  beforeAll(async () => {
-    supabase = createClient(TEST_URL!, TEST_KEY!, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+  const localUser = ensureLocalUser();
+  const db = getDb();
+  const existing = db
+    .prepare(`SELECT id FROM hx_projects WHERE owner_id = ?`)
+    .get(localUser.id) as { id: string };
+  projectId = existing.id;
 
-    // Two throwaway users/projects, so cross-project isolation is testable.
-    const { data: users, error: userError } = await supabase
-      .from("hx_users")
-      .insert([
-        { email: `${NS}_a@example.test`, password_hash: "x".repeat(60) },
-        { email: `${NS}_b@example.test`, password_hash: "x".repeat(60) },
-      ])
-      .select("id");
-    if (userError) throw userError;
+  const secondProj = await createProject(localUser, { name: "Second Project" });
+  if (!secondProj.ok) throw new Error("Failed to seed second project");
+  otherProjectId = secondProj.data.id;
 
-    const { data: projects, error: projectError } = await supabase
-      .from("hx_projects")
-      .insert([
-        { owner_id: users![0].id, name: `${NS}_project_a` },
-        { owner_id: users![1].id, name: `${NS}_project_b` },
-      ])
-      .select("id");
-    if (projectError) throw projectError;
-
-    projectId = projects![0].id;
-    otherProjectId = projects![1].id;
+  const createdKey = await createApiKey(localUser, {
+    projectId,
+    name: "itest-key",
   });
+  if (!createdKey.ok) throw new Error("Failed to create test key");
+  apiKey = createdKey.data.rawKey;
+});
 
-  afterAll(async () => {
-    // Scoped to the test project name. Deleting the projects cascades to
-    // traces and spans; the users are removed last.
-    if (!supabase) return;
-    const { data: projects } = await supabase
-      .from("hx_projects")
-      .select("id, owner_id")
-      .like("name", `${NS}%`);
+afterEach(() => {
+  resetSqliteClient();
+  delete process.env.HEXTRAIL_AUTH_MODE;
+  delete process.env.HEXTRAIL_PASSWORD;
+  delete process.env.HEXTRAIL_ALLOW_SIGNUP;
+});
 
-    if (projects?.length) {
-      await supabase
-        .from("hx_projects")
-        .delete()
-        .in("id", projects.map((p) => p.id));
-      await supabase
-        .from("hx_users")
-        .delete()
-        .in("id", projects.map((p) => p.owner_id));
-    }
-  });
-
-  async function ingest(
-    targetProject: string,
-    traceId: string,
-    spans: unknown[] = [],
-  ) {
-    return supabase.rpc("hx_ingest_trace", {
-      p_project_id: targetProject,
-      p_external_trace_id: traceId,
-      p_name: "integration-test-agent",
-      p_status: "ok",
-      p_started_at: new Date(Date.now() - 1000).toISOString(),
-      p_ended_at: new Date().toISOString(),
-      p_environment: "test",
-      p_metadata: { region: "test" },
-      p_spans: spans,
-    });
-  }
-
-  it("writes a trace and its spans", async () => {
-    const traceId = `${NS}_write`;
-    const { data, error } = await ingest(projectId, traceId, [
-      {
-        externalSpanId: "spn_1",
-        name: "llm.plan",
-        kind: "llm",
+describe("ingestion & HTTP routes: real SQLite integration", () => {
+  it("ingests a trace via POST /api/v1/traces, enforces idempotency, and redacts secrets", async () => {
+    const startedAt = new Date(Date.now() - 1000).toISOString();
+    const endedAt = new Date().toISOString();
+    const payload = {
+      schemaVersion: 1,
+      trace: {
+        traceId: "trc_http_1",
+        name: "integration-agent",
         status: "ok",
-        startedAt: new Date(Date.now() - 900).toISOString(),
-        endedAt: new Date(Date.now() - 500).toISOString(),
-        attributes: { model: "local" },
+        startedAt,
+        endedAt,
+        environment: "local",
+        metadata: {
+          region: "localhost",
+          access_token: "super-secret-value",
+          nested: { password: "also-secret" },
+        },
       },
-    ]);
+      spans: [
+        {
+          spanId: "spn_1",
+          name: "llm.plan",
+          kind: "llm",
+          status: "ok",
+          startedAt,
+          endedAt,
+          attributes: { model: "gpt-4o-mini", inputTokens: 320, outputTokens: 80 },
+        },
+      ],
+    };
 
-    expect(error).toBeNull();
-    expect(data![0].inserted).toBe(true);
-
-    const { data: trace } = await supabase
-      .from("hx_traces")
-      .select("id, name, status")
-      .eq("external_trace_id", traceId)
-      .single();
-    expect(trace!.name).toBe("integration-test-agent");
-
-    const { data: spans } = await supabase
-      .from("hx_spans")
-      .select("name, kind")
-      .eq("trace_id", trace!.id);
-    expect(spans).toHaveLength(1);
-    expect(spans![0].kind).toBe("llm");
-  });
-
-  it("treats a duplicate submission as a no-op", async () => {
-    const traceId = `${NS}_dup`;
-    const first = await ingest(projectId, traceId, [
-      {
-        externalSpanId: "spn_1",
-        name: "llm.plan",
-        kind: "llm",
-        status: "ok",
-        startedAt: new Date(Date.now() - 900).toISOString(),
+    const req1 = new NextRequest("http://localhost:3000/api/v1/traces", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
       },
-    ]);
-    expect(first.data![0].inserted).toBe(true);
-
-    // Same trace id, different span set. The original must win.
-    const second = await ingest(projectId, traceId, []);
-    expect(second.error).toBeNull();
-    expect(second.data![0].inserted).toBe(false);
-    expect(second.data![0].trace_id).toBe(first.data![0].trace_id);
-
-    const { data: spans } = await supabase
-      .from("hx_spans")
-      .select("id")
-      .eq("trace_id", first.data![0].trace_id);
-    expect(spans).toHaveLength(1);
-  });
-
-  it("isolates traces between projects", async () => {
-    const sharedId = `${NS}_shared`;
-    await ingest(projectId, sharedId);
-    await ingest(otherProjectId, sharedId);
-
-    const { data } = await supabase
-      .from("hx_traces")
-      .select("project_id")
-      .eq("external_trace_id", sharedId);
-
-    // The same external id in two projects produces two independent rows.
-    expect(data).toHaveLength(2);
-    const projectIds = data!.map((r) => r.project_id).sort();
-    expect(projectIds).toEqual([projectId, otherProjectId].sort());
-  });
-
-  it("rolls back the whole insert when a span is invalid", async () => {
-    const traceId = `${NS}_atomic`;
-
-    // Second span has an ended_at before started_at, violating a check
-    // constraint. Neither the trace nor the first span may survive.
-    const { error } = await ingest(projectId, traceId, [
-      {
-        externalSpanId: "spn_ok",
-        name: "llm.plan",
-        kind: "llm",
-        status: "ok",
-        startedAt: new Date(Date.now() - 900).toISOString(),
-      },
-      {
-        externalSpanId: "spn_bad",
-        name: "tool.bad",
-        kind: "tool",
-        status: "ok",
-        startedAt: new Date().toISOString(),
-        endedAt: new Date(Date.now() - 5000).toISOString(),
-      },
-    ]);
-
-    expect(error).not.toBeNull();
-
-    const { data: traces } = await supabase
-      .from("hx_traces")
-      .select("id")
-      .eq("external_trace_id", traceId);
-    expect(traces).toHaveLength(0);
-
-    const { data: spans } = await supabase
-      .from("hx_spans")
-      .select("id")
-      .eq("external_span_id", "spn_ok");
-    expect(spans).toHaveLength(0);
-  });
-
-  it("rejects a trace whose ended_at precedes started_at", async () => {
-    const { error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: projectId,
-      p_external_trace_id: `${NS}_badtrace`,
-      p_name: "bad",
-      p_status: "ok",
-      p_started_at: new Date().toISOString(),
-      p_ended_at: new Date(Date.now() - 10_000).toISOString(),
-      p_environment: null,
-      p_metadata: {},
-      p_spans: [],
+      body: JSON.stringify(payload),
     });
-    expect(error).not.toBeNull();
-  });
 
-  it("rejects an unknown status value", async () => {
-    const { error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: projectId,
-      p_external_trace_id: `${NS}_badstatus`,
-      p_name: "bad",
-      p_status: "not-a-status",
-      p_started_at: new Date().toISOString(),
-      p_ended_at: null,
-      p_environment: null,
-      p_metadata: {},
-      p_spans: [],
+    const res1 = await postTraces(req1);
+    expect(res1.status).toBe(201);
+    const body1 = await res1.json();
+    expect(body1.duplicate).toBe(false);
+    expect(body1.spansAccepted).toBe(1);
+
+    // Duplicate final submission is a 200 no-op.
+    const req2 = new NextRequest("http://localhost:3000/api/v1/traces", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ ...payload, spans: [] }),
     });
-    expect(error).not.toBeNull();
+    const res2 = await postTraces(req2);
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.duplicate).toBe(true);
+    expect(body2.traceId).toBe(body1.traceId);
+
+    // Verify stored trace is redacted and keeps original span.
+    const localUser = ensureLocalUser();
+    const loaded = await getTrace(localUser, body1.traceId);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.spans).toHaveLength(1);
+    const metaJson = JSON.stringify(loaded.data.metadata);
+    expect(metaJson).not.toContain("super-secret-value");
+    expect(metaJson).not.toContain("also-secret");
+    expect(loaded.data.metadata).toMatchObject({ region: "localhost" });
+
+    // Default provider on POST /api/v1/traces is "sdk" when metadata.provider is unset.
+    const traceRow = getDb()
+      .prepare(`SELECT provider FROM hx_traces WHERE id = ?`)
+      .get(body1.traceId) as { provider: string | null };
+    expect(traceRow.provider).toBe("sdk");
   });
 
-  it("rejects a trace for a project that does not exist", async () => {
-    const { error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: "00000000-0000-0000-0000-000000000000",
-      p_external_trace_id: `${NS}_orphan`,
-      p_name: "orphan",
-      p_status: "ok",
-      p_started_at: new Date().toISOString(),
-      p_ended_at: null,
-      p_environment: null,
-      p_metadata: {},
-      p_spans: [],
+  it("isolates external trace ids between projects and rolls back invalid spans atomically", () => {
+    const now = new Date().toISOString();
+    ingestTrace({
+      projectId,
+      externalTraceId: "shared_ext_1",
+      name: "agent-a",
+      status: "ok",
+      startedAt: now,
+      endedAt: now,
+      spans: [],
     });
-    expect(error).not.toBeNull();
-  });
+    ingestTrace({
+      projectId: otherProjectId,
+      externalTraceId: "shared_ext_1",
+      name: "agent-b",
+      status: "ok",
+      startedAt: now,
+      endedAt: now,
+      spans: [],
+    });
 
-  it("stores redacted metadata when the caller redacts first", async () => {
-    const traceId = `${NS}_redact`;
-    const { redactRecord } = await import("./redact");
+    const rows = getDb()
+      .prepare(`SELECT project_id FROM hx_traces WHERE external_trace_id = ?`)
+      .all("shared_ext_1") as { project_id: string }[];
+    expect(rows).toHaveLength(2);
 
-    await supabase.rpc("hx_ingest_trace", {
-      p_project_id: projectId,
-      p_external_trace_id: traceId,
-      p_name: "redaction-test",
-      p_status: "ok",
-      p_started_at: new Date().toISOString(),
-      p_ended_at: null,
-      p_environment: null,
-      p_metadata: redactRecord({
-        region: "eu-west-1",
-        access_token: "this-should-not-be-stored",
-        nested: { password: "also-not-stored" },
+    // Second span violates ended_at >= started_at: entire transaction must roll back.
+    expect(() =>
+      ingestTrace({
+        projectId,
+        externalTraceId: "atomic_rollback_1",
+        name: "atomic-agent",
+        status: "ok",
+        startedAt: new Date(Date.now() - 1000).toISOString(),
+        endedAt: now,
+        metadata: redactRecord({ ok: true }),
+        spans: [
+          {
+            externalSpanId: "spn_ok",
+            name: "llm.ok",
+            kind: "llm",
+            status: "ok",
+            startedAt: new Date(Date.now() - 900).toISOString(),
+          },
+          {
+            externalSpanId: "spn_bad",
+            name: "tool.bad",
+            kind: "tool",
+            status: "ok",
+            startedAt: now,
+            endedAt: new Date(Date.now() - 5000).toISOString(),
+          },
+        ],
       }),
-      p_spans: [],
+    ).toThrow();
+
+    const rolledBack = getDb()
+      .prepare(`SELECT id FROM hx_traces WHERE external_trace_id = ?`)
+      .all("atomic_rollback_1");
+    expect(rolledBack).toHaveLength(0);
+  });
+
+  it("accepts OTLP JSON via POST /api/v1/otlp/v1/traces and reports partialSuccess accurately", async () => {
+    const startNano = String((Date.now() - 2000) * 1_000_000);
+    const endNano = String((Date.now() - 500) * 1_000_000);
+
+    const req = new NextRequest("http://localhost:3000/api/v1/otlp/v1/traces", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "claude-code" } },
+              ],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId: "abcd1234abcd1234abcd1234abcd1234",
+                    spanId: "1234567890abcdef",
+                    name: "llm.completion",
+                    startTimeUnixNano: startNano,
+                    endTimeUnixNano: endNano,
+                    attributes: [
+                      {
+                        key: "gen_ai.request.model",
+                        value: { stringValue: "claude-sonnet" },
+                      },
+                      {
+                        key: "gen_ai.usage.input_tokens",
+                        value: { intValue: "500" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
     });
 
-    const { data } = await supabase
-      .from("hx_traces")
-      .select("metadata")
-      .eq("external_trace_id", traceId)
-      .single();
+    const res = await postOtlp(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.tracesAccepted).toBe(1);
+    expect(body.spansAccepted).toBe(1);
+    expect(body.partialSuccess).toEqual({});
+  });
 
-    const stored = JSON.stringify(data!.metadata);
-    expect(stored).not.toContain("this-should-not-be-stored");
-    expect(stored).not.toContain("also-not-stored");
-    expect(data!.metadata).toMatchObject({ region: "eu-west-1" });
+  it("exposes /api/health, /api/settings, /api/settings/prune, and /api/projects/[projectId]", async () => {
+    // Health
+    const healthRes = await getHealth();
+    expect(healthRes.status).toBe(200);
+    const health = await healthRes.json();
+    expect(health.status).toBe("ok");
+    expect(health.storage).toBe("sqlite");
+
+    // Settings GET & PATCH
+    const settingsRes1 = await getSettings();
+    expect(settingsRes1.status).toBe(200);
+    const s1 = await settingsRes1.json();
+    expect(s1.settings.dailyBudgetUsd).toBe(5);
+    expect(s1.authRequired).toBe(false);
+
+    const patchRes = await patchSettings(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dailyBudgetUsd: 25, retentionDays: 7 }),
+      }),
+    );
+    expect(patchRes.status).toBe(200);
+    const patched = await patchRes.json();
+    expect(patched.settings.dailyBudgetUsd).toBe(25);
+    expect(patched.settings.retentionDays).toBe(7);
+
+    // Prune old trace
+    const oldStart = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    ingestTrace({
+      projectId,
+      externalTraceId: "old_prune_me",
+      name: "old",
+      status: "ok",
+      startedAt: oldStart,
+      endedAt: oldStart,
+      spans: [],
+    });
+    const pruneRes = await postPrune(
+      new NextRequest("http://localhost:3000/api/settings/prune", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ retentionDays: 7 }),
+      }),
+    );
+    expect(pruneRes.status).toBe(200);
+    const pruned = await pruneRes.json();
+    expect(pruned.deletedTraces).toBe(1);
+
+    // Rename & delete project
+    const renameRes = await patchProject(
+      new NextRequest(`http://localhost:3000/api/projects/${otherProjectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Renamed Agent", description: "Updated" }),
+      }),
+      { params: Promise.resolve({ projectId: otherProjectId }) },
+    );
+    expect(renameRes.status).toBe(200);
+    const renamed = await renameRes.json();
+    expect(renamed.project.name).toBe("Renamed Agent");
+
+    const delRes = await deleteProjectRoute(
+      new NextRequest(`http://localhost:3000/api/projects/${otherProjectId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ projectId: otherProjectId }) },
+    );
+    expect(delRes.status).toBe(200);
+    const deleted = await delRes.json();
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("blocks POST /api/auth/signup with 403 and hides /api/health internals when HEXTRAIL_PASSWORD is set", async () => {
+    process.env.HEXTRAIL_PASSWORD = "correct-horse-battery-staple";
+
+    const signupRes = await postSignup(
+      new NextRequest("http://localhost:3000/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "attacker@example.test",
+          password: "password1234",
+        }),
+      }),
+    );
+    expect(signupRes.status).toBe(403);
+    const signupBody = await signupRes.json();
+    expect(signupBody.error.code).toBe("signup_disabled");
+
+    // Unauthenticated health probe must omit dbPath and counts
+    const healthRes = await getHealth();
+    expect(healthRes.status).toBe(200);
+    const healthBody = await healthRes.json();
+    expect(healthBody).toEqual({ status: "ok", storage: "sqlite" });
+    expect(healthBody.dbPath).toBeUndefined();
+    expect(healthBody.traceCount).toBeUndefined();
+
+    // Also blocks signup under HEXTRAIL_AUTH_MODE=required unless HEXTRAIL_ALLOW_SIGNUP=true
+    delete process.env.HEXTRAIL_PASSWORD;
+    process.env.HEXTRAIL_AUTH_MODE = "required";
+    const blockedReq = await postSignup(
+      new NextRequest("http://localhost:3000/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "blocked@example.test",
+          password: "password1234",
+        }),
+      }),
+    );
+    expect(blockedReq.status).toBe(403);
+  });
+
+  it("defaults provider to otlp on POST /api/v1/otlp/v1/traces when metadata.provider is unset", async () => {
+    const startNano = String((Date.now() - 2000) * 1_000_000);
+    const endNano = String((Date.now() - 500) * 1_000_000);
+
+    const req = new NextRequest("http://localhost:3000/api/v1/otlp/v1/traces", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        resourceSpans: [
+          {
+            resource: { attributes: [] },
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId: "99991234999912349999123499991234",
+                    spanId: "abcdef1234567890",
+                    name: "agent.step",
+                    startTimeUnixNano: startNano,
+                    endTimeUnixNano: endNano,
+                    attributes: [],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const res = await postOtlp(req);
+    expect(res.status).toBe(200);
+    const row = getDb()
+      .prepare(`SELECT provider FROM hx_traces WHERE external_trace_id = ?`)
+      .get("otlp_99991234999912349999123499991234") as { provider: string | null } | undefined;
+    expect(row?.provider).toBe("otlp");
   });
 });

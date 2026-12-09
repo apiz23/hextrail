@@ -4,7 +4,7 @@ import { getSession } from "@/lib/auth/session";
 import { revokeApiKey } from "@/lib/api-keys/keys";
 import type { QueryError } from "@/lib/queries/types";
 
-/** Matches the uuid column type so a malformed id cannot reach Postgres. */
+/** Matches the canonical UUID format so a malformed id is rejected early. */
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -51,8 +51,8 @@ export async function DELETE(
 
   const { keyId } = await params;
 
-  // A malformed id cannot match a row. Rejecting it here keeps Postgres from
-  // raising a uuid type error that would surface as a misleading 500.
+  // A malformed id cannot match a row. Rejecting it here avoids an unnecessary
+  // database lookup and returns a clean 404.
   if (!UUID_PATTERN.test(keyId)) {
     return NextResponse.json(
       { error: { code: "not_found", message: "API key not found." } },

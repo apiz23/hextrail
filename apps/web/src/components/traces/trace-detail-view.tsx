@@ -259,7 +259,7 @@ export function TraceDetailView({
               {deleteError ? (
                 <p
                   role="alert"
-                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
                 >
                   {deleteError}
                 </p>
@@ -267,12 +267,12 @@ export function TraceDetailView({
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
                 <AlertDialogAction
+                  variant="destructive"
                   disabled={deleting}
                   onClick={(event) => {
                     event.preventDefault();
                     void handleDelete();
                   }}
-                  className="bg-destructive text-white hover:bg-destructive/90"
                 >
                   {deleting ? (
                     <>
@@ -314,7 +314,7 @@ export function TraceDetailView({
               Credential-shaped fields are masked at ingestion; anything under an
               unrecognised key is stored as sent.
             </p>
-            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 text-xs">
+            <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs">
               {JSON.stringify(trace.metadata, null, 2)}
             </pre>
           </div>

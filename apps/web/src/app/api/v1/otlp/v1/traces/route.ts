@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { ingestTrace } from "@/lib/db";
 import { authenticateApiKey, readBearerToken } from "@/lib/ingestion/auth";
 import { convertOtlpToEnvelopes, type OtlpExportRequest } from "@/lib/ingestion/otlp";
 import { rateLimitOptionsFromEnv } from "@/lib/ingestion/rate-limit";
-import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-postgres";
+import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-store";
 import { redactRecord } from "@/lib/ingestion/redact";
-import { getServiceClient } from "@/lib/supabase/service";
 
 const MAX_BODY_BYTES = 2_000_000; // 2 MB for batched OTLP exports
 const rateLimitStore = resolveRateLimitStore();
@@ -96,41 +96,61 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ partialSuccess: {}, tracesAccepted: 0, spansAccepted: 0 });
   }
 
-  const supabase = getServiceClient();
   let tracesAccepted = 0;
   let spansAccepted = 0;
+  let rejectedSpans = 0;
+  const errorMessages: string[] = [];
 
   for (const { trace, spans } of envelopes) {
-    const { error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: project.projectId,
-      p_external_trace_id: trace.traceId,
-      p_name: trace.name,
-      p_status: trace.status,
-      p_started_at: trace.startedAt,
-      p_ended_at: trace.endedAt ?? null,
-      p_environment: trace.environment ?? null,
-      p_metadata: redactRecord(trace.metadata ?? {}),
-      p_spans: spans.map((span) => ({
-        externalSpanId: span.spanId,
-        parentExternalSpanId: span.parentSpanId ?? null,
-        name: span.name,
-        kind: span.kind,
-        status: span.status,
-        startedAt: span.startedAt,
-        endedAt: span.endedAt ?? null,
-        attributes: redactRecord(span.attributes ?? {}),
-        ...(span.error ? { error: redactRecord(span.error) } : {}),
-      })),
-    });
+    const provider =
+      typeof trace.metadata?.provider === "string" && trace.metadata.provider.trim()
+        ? trace.metadata.provider.trim()
+        : "otlp";
+    try {
+      ingestTrace({
+        projectId: project.projectId,
+        externalTraceId: trace.traceId,
+        name: trace.name,
+        status: trace.status,
+        startedAt: trace.startedAt,
+        endedAt: trace.endedAt ?? null,
+        environment: trace.environment ?? null,
+        provider,
+        metadata: redactRecord(trace.metadata ?? {}),
+        spans: spans.map((span) => ({
+          externalSpanId: span.spanId,
+          parentExternalSpanId: span.parentSpanId ?? null,
+          name: span.name,
+          kind: span.kind,
+          status: span.status,
+          startedAt: span.startedAt,
+          endedAt: span.endedAt ?? null,
+          attributes: redactRecord(span.attributes ?? {}),
+          ...(span.error ? { error: redactRecord(span.error) } : {}),
+        })),
+        allowUpdate: false,
+      });
 
-    if (!error) {
       tracesAccepted += 1;
       spansAccepted += spans.length;
+    } catch (err) {
+      rejectedSpans += spans.length;
+      if (errorMessages.length < 3) {
+        errorMessages.push(
+          err instanceof Error ? err.message : "Failed to persist trace envelope.",
+        );
+      }
     }
   }
 
   return NextResponse.json({
-    partialSuccess: {},
+    partialSuccess:
+      rejectedSpans > 0
+        ? {
+            rejectedSpans,
+            errorMessage: errorMessages.join("; "),
+          }
+        : {},
     tracesAccepted,
     spansAccepted,
   });

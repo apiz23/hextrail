@@ -28,12 +28,26 @@ export async function generateMetadata({
   const params = await searchParams;
   const trace = typeof params.trace === "string" ? params.trace.trim() : "";
   const query = typeof params.q === "string" ? params.q.trim() : "";
+  const provider =
+    typeof params.provider === "string" ? params.provider.trim() : "";
+  const model = typeof params.model === "string" ? params.model.trim() : "";
+  const loops =
+    typeof params.loops === "string" &&
+    ["1", "true", "yes"].includes(params.loops.trim().toLowerCase());
 
   if (trace) {
     return { title: `Trace ${trace.slice(0, 8)}` };
   }
   if (query) {
     return { title: `Traces: ${query}` };
+  }
+  if (provider || model || loops) {
+    const parts = [
+      provider ? provider : null,
+      model ? model : null,
+      loops ? "loops" : null,
+    ].filter(Boolean);
+    return { title: `Traces (${parts.join(" · ")})` };
   }
   return { title: "Traces" };
 }

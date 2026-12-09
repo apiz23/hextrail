@@ -41,11 +41,11 @@ export function LiveTailToggle({ intervalMs = 3000 }: { intervalMs?: number }) {
     >
       <span className="relative flex size-2">
         {live ? (
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-75" />
+          <span className="absolute inline-flex size-full animate-ping rounded-lg bg-success opacity-75 motion-reduce:animate-none" />
         ) : null}
         <span
           className={cn(
-            "relative inline-flex size-2 rounded-full",
+            "relative inline-flex size-2 rounded-lg",
             live ? "bg-success" : "bg-muted-foreground/50",
           )}
         />

@@ -17,14 +17,14 @@ const isoDateTime = z
   });
 
 /**
- * Matches the Postgres `uuid` type by shape.
+ * Matches the canonical 36-character UUID shape.
  *
  * NOT `z.string().uuid()`. Zod additionally enforces an RFC 4122 version nibble
- * (`[1-8]`) and variant (`[89ab]`), so ids Postgres accepts — `1111...`,
- * `9999...`, an all-zero uuid — are rejected here first. That is not academic:
- * the ownership check exists to answer `403 projectId does not match your key`
- * for a *well-formed-but-foreign* id, and a stricter validator turned those
- * into `400 invalid_payload` before the check ever ran.
+ * (`[1-8]`) and variant (`[89ab]`), so synthetic UUIDs accepted by the database
+ * — `1111...`, `9999...`, an all-zero uuid — are rejected here first. That is
+ * not academic: the ownership check exists to answer `403 projectId does not
+ * match your key` for a *well-formed-but-foreign* id, and a stricter validator
+ * turned those into `400 invalid_payload` before the check ever ran.
  *
  * The same pattern is used in the API key routes for the same reason.
  */
