@@ -36,11 +36,11 @@ function errorResponse(error: QueryError) {
 }
 
 /**
- * Matches the uuid column type by shape, rather than Zod's `uuid()` which
- * additionally enforces an RFC 4122 version nibble and variant. Postgres
- * accepts any well-formed uuid, so a stricter check here would reject ids the
- * database considers valid. This is the same pattern the rest of the codebase
- * uses for uuid inputs.
+ * Matches the canonical 36-character UUID shape, rather than Zod's `uuid()`
+ * which additionally enforces an RFC 4122 version nibble and variant. Any
+ * well-formed UUID stored in SQLite is valid here, so a stricter check would
+ * reject ids the database considers valid. This is the same pattern the rest
+ * of the codebase uses for uuid inputs.
  */
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

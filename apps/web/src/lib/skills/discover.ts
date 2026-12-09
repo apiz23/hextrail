@@ -1,6 +1,13 @@
 import "server-only";
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -9,16 +16,20 @@ import { basename, join } from "node:path";
  *
  * Read-only, depth-bounded discovery of `SKILL.md` files across installed
  * local AI coding providers (Claude Code, Codex, Antigravity, Shared Agents,
- * Cursor, and the current Workspace). Never reads secrets or env files.
+ * Cursor, OpenCode, and the current Workspace). Never reads secrets or env files.
  */
 
-export type ProviderId =
-  | "claude"
-  | "codex"
-  | "antigravity"
-  | "agents"
-  | "cursor"
-  | "workspace";
+export const ALL_PROVIDER_IDS = [
+  "claude",
+  "codex",
+  "antigravity",
+  "agents",
+  "cursor",
+  "opencode",
+  "workspace",
+] as const;
+
+export type ProviderId = (typeof ALL_PROVIDER_IDS)[number];
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -31,6 +42,11 @@ export interface ProviderInfo {
 export interface SkillProviderStatus {
   installed: boolean;
   sourcePath: string | null;
+  contentHash?: string | null;
+  sizeBytes?: number | null;
+  estimatedTokens?: number | null;
+  updatedAt?: string | null;
+  frontmatterIssues?: string[];
 }
 
 export interface SkillMatrixRow {
@@ -40,6 +56,9 @@ export interface SkillMatrixRow {
   providers: Record<ProviderId, SkillProviderStatus>;
   installedCount: number;
   missingProviders: ProviderId[];
+  hasDrift: boolean;
+  estimatedTokens: number;
+  frontmatterIssues: string[];
 }
 
 export interface SkillsDiscoveryResult {
@@ -51,7 +70,32 @@ export interface SkillsDiscoveryResult {
     totalUniqueSkills: number;
     syncedAcrossAll: number;
     providerOnly: number;
+    driftedSkills: number;
+    totalPromptTokens: number;
   };
+}
+
+export type SkillContentResult =
+  | {
+      ok: true;
+      skillId: string;
+      provider: ProviderId;
+      content: string;
+      hash: string;
+      sizeBytes: number;
+      estimatedTokens: number;
+      updatedAt: string;
+      frontmatterIssues: string[];
+    }
+  | {
+      ok: false;
+      code: "not_found" | "io_error";
+      message: string;
+    };
+
+export interface SkillDiffLine {
+  type: "same" | "add" | "remove";
+  line: string;
 }
 
 interface ProviderScanSpec {
@@ -79,9 +123,18 @@ function isDir(p: string): boolean {
   }
 }
 
-/** Finds `SKILL.md` files up to `maxDepth` levels deep. */
+function isRealDir(p: string): boolean {
+  try {
+    const st = lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Finds `SKILL.md` files up to `maxDepth` levels deep without following symlinks. */
 function findSkillFiles(root: string, maxDepth = 3): string[] {
-  if (!existsSync(root) || !isDir(root)) return [];
+  if (!isRealDir(root)) return [];
   const results: string[] = [];
 
   function walk(dir: string, depth: number) {
@@ -89,9 +142,18 @@ function findSkillFiles(root: string, maxDepth = 3): string[] {
     for (const entry of safeReaddir(dir)) {
       if (entry === "node_modules" || entry === ".git") continue;
       const full = join(dir, entry);
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
       if (entry.toLowerCase() === "skill.md") {
-        results.push(full);
-      } else if (depth < maxDepth && isDir(full)) {
+        if (st.isFile()) {
+          results.push(full);
+        }
+      } else if (depth < maxDepth && st.isDirectory()) {
         walk(full, depth + 1);
       }
     }
@@ -101,24 +163,83 @@ function findSkillFiles(root: string, maxDepth = 3): string[] {
   return results;
 }
 
+export function normalizeSkillContent(content: string): string {
+  return content.replace(/\r\n/g, "\n").trim();
+}
+
+export function computeSkillContentHash(content: string): string {
+  return createHash("sha256")
+    .update(normalizeSkillContent(content), "utf8")
+    .digest("hex");
+}
+
+export function estimateSkillTokens(content: string): number {
+  return Math.ceil(content.length / 4);
+}
+
+function extractFrontmatterBlock(content: string): string | null {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  return match ? match[1] : null;
+}
+
+function extractFrontmatterField(block: string, field: string): string {
+  const regex = new RegExp(`^${field}:\\s*(.*)$`, "m");
+  const match = regex.exec(block);
+  if (!match) return "";
+  const raw = match[1].trim();
+  if (raw === "|" || raw === ">") {
+    const lines = block.slice(match.index + match[0].length).split(/\r?\n/);
+    const collected: string[] = [];
+    for (const line of lines.slice(1)) {
+      if (/^[ \t]+/.test(line)) {
+        collected.push(line.trim());
+      } else if (line.trim() === "" && collected.length > 0) {
+        collected.push("");
+      } else {
+        break;
+      }
+    }
+    return collected.join(" ").trim();
+  }
+  return raw.replace(/^["']|["']$/g, "").trim();
+}
+
 /** Parses YAML frontmatter (`name`, `description`) from a `SKILL.md` file. */
 export function parseSkillFrontmatter(
   content: string,
   fallbackName: string,
 ): { name: string; description: string | null } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!match) return { name: fallbackName, description: null };
+  const block = extractFrontmatterBlock(content);
+  if (!block) return { name: fallbackName, description: null };
 
-  const block = match[1];
-  const nameMatch = /^name:\s*(.+)$/m.exec(block);
-  const descMatch = /^description:\s*(.+)$/m.exec(block);
-
-  const clean = (raw: string | undefined) =>
-    raw ? raw.trim().replace(/^["']|["']$/g, "").trim() : "";
-
-  const name = clean(nameMatch?.[1]) || fallbackName;
-  const desc = clean(descMatch?.[1]) || null;
+  const name = extractFrontmatterField(block, "name") || fallbackName;
+  const desc = extractFrontmatterField(block, "description") || null;
   return { name, description: desc };
+}
+
+/** Audits `SKILL.md` frontmatter completeness and prompt size. */
+export function lintSkillFrontmatter(
+  content: string,
+  estimatedTokens = estimateSkillTokens(content),
+): string[] {
+  const issues: string[] = [];
+  const block = extractFrontmatterBlock(content);
+  if (!block) {
+    issues.push("Missing YAML frontmatter (no name or description)");
+  } else {
+    if (!extractFrontmatterField(block, "name")) {
+      issues.push("Missing 'name' in frontmatter");
+    }
+    if (!extractFrontmatterField(block, "description")) {
+      issues.push("Missing 'description' in frontmatter");
+    }
+  }
+  if (estimatedTokens > 4000) {
+    issues.push(
+      `Large skill (${estimatedTokens} tokens exceeds 4000 token guideline)`,
+    );
+  }
+  return issues;
 }
 
 function collectAntigravitySkillDirs(home: string): string[] {
@@ -141,7 +262,14 @@ function collectAntigravitySkillDirs(home: string): string[] {
   return dirs;
 }
 
-export function buildDefaultSpecs(home = homedir(), cwd = process.cwd()): ProviderScanSpec[] {
+export function resolveDefaultWorkspaceDir(): string {
+  return process.env.HEXTRAIL_WORKSPACE_DIR?.trim() || process.cwd();
+}
+
+export function buildDefaultSpecs(
+  home = homedir(),
+  cwd = resolveDefaultWorkspaceDir(),
+): ProviderScanSpec[] {
   return [
     {
       id: "claude",
@@ -180,6 +308,18 @@ export function buildDefaultSpecs(home = homedir(), cwd = process.cwd()): Provid
       skillDirs: [join(home, ".cursor", "skills")],
     },
     {
+      id: "opencode",
+      label: "OpenCode",
+      detectDirs: [
+        join(home, ".config", "opencode"),
+        join(home, ".opencode"),
+      ],
+      skillDirs: [
+        join(home, ".config", "opencode", "skills"),
+        join(home, ".opencode", "skills"),
+      ],
+    },
+    {
       id: "workspace",
       label: "This Repo",
       detectDirs: [
@@ -187,12 +327,16 @@ export function buildDefaultSpecs(home = homedir(), cwd = process.cwd()): Provid
         join(cwd, ".codex", "skills"),
         join(cwd, ".agents", "skills"),
         join(cwd, ".agent", "skills"),
+        join(cwd, ".cursor", "skills"),
+        join(cwd, ".opencode", "skills"),
       ],
       skillDirs: [
         join(cwd, ".claude", "skills"),
         join(cwd, ".codex", "skills"),
         join(cwd, ".agents", "skills"),
         join(cwd, ".agent", "skills"),
+        join(cwd, ".cursor", "skills"),
+        join(cwd, ".opencode", "skills"),
       ],
     },
   ];
@@ -203,7 +347,7 @@ export function discoverLocalSkills(
 ): SkillsDiscoveryResult {
   const specs = buildDefaultSpecs(
     options.home ?? homedir(),
-    options.cwd ?? process.cwd(),
+    options.cwd ?? resolveDefaultWorkspaceDir(),
   );
 
   const skillMap = new Map<
@@ -216,12 +360,13 @@ export function discoverLocalSkills(
   >();
 
   const emptyProviders = (): Record<ProviderId, SkillProviderStatus> => ({
-    claude: { installed: false, sourcePath: null },
-    codex: { installed: false, sourcePath: null },
-    antigravity: { installed: false, sourcePath: null },
-    agents: { installed: false, sourcePath: null },
-    cursor: { installed: false, sourcePath: null },
-    workspace: { installed: false, sourcePath: null },
+    claude: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    codex: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    antigravity: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    agents: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    cursor: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    opencode: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    workspace: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
   });
 
   const providers: ProviderInfo[] = [];
@@ -238,9 +383,21 @@ export function discoverLocalSkills(
       for (const skillFile of findSkillFiles(root, 3)) {
         const folderName = basename(join(skillFile, ".."));
         let parsed = { name: folderName, description: null as string | null };
+        let contentHash: string | null = null;
+        let sizeBytes: number | null = null;
+        let estimatedTokens: number | null = null;
+        let updatedAt: string | null = null;
+        let frontmatterIssues: string[] = [];
+
         try {
-          const text = readFileSync(skillFile, "utf8").slice(0, 4096);
+          const text = readFileSync(skillFile, "utf8");
+          const stat = statSync(skillFile);
           parsed = parseSkillFrontmatter(text, folderName);
+          contentHash = computeSkillContentHash(text);
+          sizeBytes = stat.size;
+          estimatedTokens = estimateSkillTokens(text);
+          updatedAt = stat.mtime.toISOString();
+          frontmatterIssues = lintSkillFrontmatter(text, estimatedTokens);
         } catch {
           // Keep folder name fallback.
         }
@@ -266,6 +423,11 @@ export function discoverLocalSkills(
           entry.providers[spec.id] = {
             installed: true,
             sourcePath: skillFile,
+            contentHash,
+            sizeBytes,
+            estimatedTokens,
+            updatedAt,
+            frontmatterIssues,
           };
         }
       }
@@ -286,12 +448,27 @@ export function discoverLocalSkills(
 
   const skills: SkillMatrixRow[] = Array.from(skillMap.entries())
     .map(([id, entry]) => {
-      const installedCount = (Object.values(entry.providers) as SkillProviderStatus[]).filter(
-        (p) => p.installed,
-      ).length;
+      const installedStatuses = (
+        Object.values(entry.providers) as SkillProviderStatus[]
+      ).filter((p) => p.installed);
+      const installedCount = installedStatuses.length;
       const missingProviders = detectedIds.filter(
         (pid) => !entry.providers[pid].installed,
       );
+      const uniqueHashes = new Set(
+        installedStatuses
+          .map((p) => p.contentHash)
+          .filter((h): h is string => typeof h === "string" && h.length > 0),
+      );
+      const hasDrift = installedCount >= 2 && uniqueHashes.size > 1;
+      const estimatedTokens = Math.max(
+        0,
+        ...installedStatuses.map((p) => p.estimatedTokens ?? 0),
+      );
+      const frontmatterIssues = Array.from(
+        new Set(installedStatuses.flatMap((p) => p.frontmatterIssues ?? [])),
+      );
+
       return {
         id,
         name: entry.name,
@@ -299,6 +476,9 @@ export function discoverLocalSkills(
         providers: entry.providers,
         installedCount,
         missingProviders,
+        hasDrift,
+        estimatedTokens,
+        frontmatterIssues,
       };
     })
     .sort((a, b) => b.installedCount - a.installedCount || a.name.localeCompare(b.name));
@@ -308,6 +488,8 @@ export function discoverLocalSkills(
       ? skills.filter((s) => s.missingProviders.length === 0).length
       : 0;
   const providerOnly = skills.filter((s) => s.installedCount === 1).length;
+  const driftedSkills = skills.filter((s) => s.hasDrift).length;
+  const totalPromptTokens = skills.reduce((sum, s) => sum + s.estimatedTokens, 0);
 
   return {
     scannedAt: new Date().toISOString(),
@@ -318,6 +500,142 @@ export function discoverLocalSkills(
       totalUniqueSkills: skills.length,
       syncedAcrossAll,
       providerOnly,
+      driftedSkills,
+      totalPromptTokens,
     },
   };
+}
+
+/**
+ * Safely reads a skill's `SKILL.md` content exclusively through server-side
+ * `discoverLocalSkills()` resolution (never accepts arbitrary file paths).
+ */
+export function readSkillContent(
+  skillId: string,
+  provider: ProviderId,
+  options: { home?: string; cwd?: string } = {},
+): SkillContentResult {
+  const discovery = discoverLocalSkills(options);
+  const skill = discovery.skills.find((s) => s.id === skillId);
+  const status = skill?.providers[provider];
+
+  if (!skill || !status?.installed || !status.sourcePath) {
+    return {
+      ok: false,
+      code: "not_found",
+      message: `Skill "${skillId}" was not found on ${provider}.`,
+    };
+  }
+
+  try {
+    const content = readFileSync(status.sourcePath, "utf8");
+    const stat = statSync(status.sourcePath);
+    const estimatedTokens = estimateSkillTokens(content);
+    return {
+      ok: true,
+      skillId: skill.id,
+      provider,
+      content,
+      hash: computeSkillContentHash(content),
+      sizeBytes: stat.size,
+      estimatedTokens,
+      updatedAt: stat.mtime.toISOString(),
+      frontmatterIssues: lintSkillFrontmatter(content, estimatedTokens),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "io_error",
+      message: err instanceof Error ? err.message : "Failed to read SKILL.md.",
+    };
+  }
+}
+
+/** Computes a line-by-line diff between two `SKILL.md` documents. */
+export function diffSkillContents(
+  leftText: string,
+  rightText: string,
+): SkillDiffLine[] {
+  const splitLines = (text: string): string[] =>
+    text === "" ? [] : text.replace(/\r\n/g, "\n").split("\n");
+
+  const left = splitLines(leftText);
+  const right = splitLines(rightText);
+
+  let prefix = 0;
+  while (
+    prefix < left.length &&
+    prefix < right.length &&
+    left[prefix] === right[prefix]
+  ) {
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < left.length - prefix &&
+    suffix < right.length - prefix &&
+    left[left.length - 1 - suffix] === right[right.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const out: SkillDiffLine[] = [];
+  for (let i = 0; i < prefix; i++) {
+    out.push({ type: "same", line: left[i] });
+  }
+
+  const midLeft = left.slice(prefix, left.length - suffix);
+  const midRight = right.slice(prefix, right.length - suffix);
+  const m = midLeft.length;
+  const n = midRight.length;
+
+  if (m === 0 && n === 0) {
+    // Nothing in the middle.
+  } else if (m * n <= 1_000_000) {
+    const dp: Int32Array[] = Array.from(
+      { length: m + 1 },
+      () => new Int32Array(n + 1),
+    );
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (midLeft[i] === midRight[j]) {
+          dp[i][j] = dp[i + 1][j + 1] + 1;
+        } else {
+          dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+        }
+      }
+    }
+
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midLeft[i] === midRight[j]) {
+        out.push({ type: "same", line: midLeft[i] });
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        out.push({ type: "remove", line: midLeft[i] });
+        i++;
+      } else {
+        out.push({ type: "add", line: midRight[j] });
+        j++;
+      }
+    }
+    while (i < m) {
+      out.push({ type: "remove", line: midLeft[i++] });
+    }
+    while (j < n) {
+      out.push({ type: "add", line: midRight[j++] });
+    }
+  } else {
+    for (const line of midLeft) out.push({ type: "remove", line });
+    for (const line of midRight) out.push({ type: "add", line });
+  }
+
+  for (let k = left.length - suffix; k < left.length; k++) {
+    out.push({ type: "same", line: left[k] });
+  }
+
+  return out;
 }

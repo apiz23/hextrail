@@ -1,22 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { DbConstraintError, ingestTrace } from "@/lib/db";
 import { authenticateApiKey, readBearerToken } from "@/lib/ingestion/auth";
 import { rateLimitOptionsFromEnv } from "@/lib/ingestion/rate-limit";
-import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-postgres";
+import { resolveRateLimitStore } from "@/lib/ingestion/rate-limit-store";
 import { redactRecord } from "@/lib/ingestion/redact";
 import { ingestPayloadSchema } from "@/lib/ingestion/schema";
-import { getServiceClient } from "@/lib/supabase/service";
 
 /** Ingestion bodies are small; reject anything larger before parsing. */
 const MAX_BODY_BYTES = 1_000_000; // ~1 MB
 
 /** Reused across requests within an instance; safe, the store is stateless. */
 const rateLimitStore = resolveRateLimitStore();
-
-interface IngestResult {
-  trace_id: string;
-  inserted: boolean;
-}
 
 function jsonError(status: number, code: string, message: string) {
   return NextResponse.json({ error: { code, message } }, { status });
@@ -33,7 +28,6 @@ export async function POST(request: NextRequest) {
   try {
     project = await authenticateApiKey(token);
   } catch {
-    // Configuration or network failure — never leak the reason.
     return jsonError(500, "internal_error", "Ingestion is temporarily unavailable.");
   }
 
@@ -42,9 +36,6 @@ export async function POST(request: NextRequest) {
   }
 
   // --- Rate limit ---------------------------------------------------------
-  // Keyed per API key, so one noisy agent cannot starve another project.
-  // Runs after auth (so unauthenticated traffic cannot fill the table) and
-  // before body parsing (so a throttled client costs us almost nothing).
   const { limit, windowSeconds } = rateLimitOptionsFromEnv();
   try {
     const decision = await rateLimitStore.consume(
@@ -73,9 +64,6 @@ export async function POST(request: NextRequest) {
       );
     }
   } catch {
-    // Fail closed: if the limiter is unavailable, refuse rather than allow an
-    // unbounded stream. This trades availability for protection of the
-    // database, which is the right call for an ingestion endpoint.
     return jsonError(
       503,
       "rate_limiter_unavailable",
@@ -90,8 +78,6 @@ export async function POST(request: NextRequest) {
   }
 
   // --- Parse + validate ---------------------------------------------------
-  // Read raw text first so chunked requests (no Content-Length) still enforce
-  // the 1 MB limit before JSON parsing.
   let rawText: string;
   try {
     rawText = await request.text();
@@ -130,8 +116,6 @@ export async function POST(request: NextRequest) {
   const { trace, spans } = parsed.data;
 
   // --- Ownership ----------------------------------------------------------
-  // The API key determines the project. A projectId in the body is only
-  // accepted when it matches, so a key can never write into another project.
   if (trace.projectId !== undefined && trace.projectId !== project.projectId) {
     return jsonError(
       403,
@@ -140,22 +124,24 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // --- Atomic write -------------------------------------------------------
-  try {
-    const supabase = getServiceClient();
+  // --- Atomic SQLite write ------------------------------------------------
+  const provider =
+    typeof trace.metadata?.provider === "string" && trace.metadata.provider.trim()
+      ? trace.metadata.provider.trim()
+      : "sdk";
 
-    const { data, error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: project.projectId,
-      p_external_trace_id: trace.traceId,
-      p_name: trace.name,
-      p_status: trace.status,
-      p_started_at: trace.startedAt,
-      p_ended_at: trace.endedAt ?? null,
-      p_environment: trace.environment ?? null,
-      // Redact before persistence. Values under credential-looking keys, and
-      // credential-shaped strings, are masked. See redact.ts for limits.
-      p_metadata: redactRecord(trace.metadata ?? {}),
-      p_spans: spans.map((span) => ({
+  try {
+    const result = ingestTrace({
+      projectId: project.projectId,
+      externalTraceId: trace.traceId,
+      name: trace.name,
+      status: trace.status,
+      startedAt: trace.startedAt,
+      endedAt: trace.endedAt ?? null,
+      environment: trace.environment ?? null,
+      provider,
+      metadata: redactRecord(trace.metadata ?? {}),
+      spans: spans.map((span) => ({
         externalSpanId: span.spanId,
         parentExternalSpanId: span.parentSpanId ?? null,
         name: span.name,
@@ -166,36 +152,30 @@ export async function POST(request: NextRequest) {
         attributes: redactRecord(span.attributes ?? {}),
         ...(span.error ? { error: redactRecord(span.error) } : {}),
       })),
+      allowUpdate: false,
     });
-
-    if (error) {
-      // Constraint violations mean the payload was structurally valid but
-      // semantically wrong (e.g. a span timestamp before its trace).
-      if (error.code === "23514" || error.code === "23503") {
-        return jsonError(
-          400,
-          "invalid_payload",
-          "The payload violated a database constraint.",
-        );
-      }
-      return jsonError(500, "internal_error", "Failed to persist the trace.");
-    }
-
-    const result = (data as IngestResult[] | null)?.[0];
-    if (!result) {
-      return jsonError(500, "internal_error", "Failed to persist the trace.");
-    }
 
     return NextResponse.json(
       {
-        traceId: result.trace_id,
+        traceId: result.traceId,
         externalTraceId: trace.traceId,
         spansAccepted: spans.length,
-        duplicate: !result.inserted,
+        duplicate: !result.inserted && !result.updated,
+        ...(result.updated ? { updated: true } : {}),
       },
       { status: result.inserted ? 201 : 200 },
     );
-  } catch {
+  } catch (err) {
+    if (
+      err instanceof DbConstraintError &&
+      (err.code === "23514" || err.code === "23503")
+    ) {
+      return jsonError(
+        400,
+        "invalid_payload",
+        "The payload violated a database constraint.",
+      );
+    }
     return jsonError(500, "internal_error", "Failed to persist the trace.");
   }
 }

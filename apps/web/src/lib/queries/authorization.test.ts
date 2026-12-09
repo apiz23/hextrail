@@ -1,95 +1,27 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { getDb, ingestTrace, resetSqliteClient, updateSettings } from "@/lib/db";
+import {
+  MAX_PAGE_SIZE,
+  createProject,
+  decodeCursor,
+  deleteProject,
+  getActivity,
+  getOverviewStats,
+  getSkillUsageStats,
+  getSpanAnalytics,
+  getTrace,
+  listProjects,
+  listTraces,
+  ownedProject,
+  ownedProjectIds,
+  renameProject,
+} from "./traces";
 
 /**
- * Authorization tests for the query layer.
- *
- * These are the tests that matter most in this module: they assert that the
- * server refuses to return another user's data, not that the UI would hide it.
- * The Supabase client is mocked so each test can declare exactly which rows
- * exist and then assert on what the query asked for.
+ * Authorization, isolation, pagination, filtering, and real SQL aggregate tests
+ * running directly against in-memory SQLite.
  */
-
-interface QueryCall {
-  table: string;
-  select?: string;
-  filters: [string, unknown][];
-  order?: [string, unknown][];
-  limit?: number;
-  or?: string[];
-}
-
-/**
- * A minimal PostgREST-ish mock. Each builder method records what the caller
- * asked for and returns the same builder, so the code under test can be
- * awaited at the end. `respond` decides what the final await yields.
- */
-function createMockClient(respond: (call: QueryCall) => unknown) {
-  const calls: QueryCall[] = [];
-
-  function builder(table: string) {
-    const call: QueryCall = { table, filters: [] };
-    calls.push(call);
-
-    const api = {
-      select: (columns: string) => {
-        call.select = columns;
-        return api;
-      },
-      eq: (column: string, value: unknown) => {
-        call.filters.push([column, value]);
-        return api;
-      },
-      is: (column: string, value: unknown) => {
-        call.filters.push([column, value]);
-        return api;
-      },
-      in: (column: string, value: unknown) => {
-        call.filters.push([column, value]);
-        return api;
-      },
-      gte: (column: string, value: unknown) => {
-        call.filters.push([column, value]);
-        return api;
-      },
-      like: (column: string, value: unknown) => {
-        call.filters.push([column, value]);
-        return api;
-      },
-      or: (expression: string) => {
-        call.or = [...(call.or ?? []), expression];
-        return api;
-      },
-      order: (column: string, options: unknown) => {
-        call.order = [...(call.order ?? []), [column, options]];
-        return api;
-      },
-      limit: (value: number) => {
-        call.limit = value;
-        return api;
-      },
-      maybeSingle: async () => respond(call),
-      single: async () => respond(call),
-      then: (resolve: (value: unknown) => unknown) =>
-        Promise.resolve(respond(call)).then(resolve),
-    };
-
-    return api;
-  }
-
-  return {
-    calls,
-    client: {
-      from: (table: string) => builder(table),
-      rpc: vi.fn(),
-    },
-  };
-}
-
-const getServiceClientMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@/lib/supabase/service", () => ({
-  getServiceClient: getServiceClientMock,
-}));
 
 const USER_A = {
   id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
@@ -105,522 +37,438 @@ const USER_B = {
 
 const PROJECT_A = "11111111-1111-1111-1111-111111111111";
 const PROJECT_B = "22222222-2222-2222-2222-222222222222";
-const TRACE_A = "33333333-3333-3333-3333-333333333333";
 
-// Imported after the mock is registered.
-const { getTrace, listTraces, ownedProject, ownedProjectIds, listProjects } =
-  await import("./traces");
+beforeEach(() => {
+  resetSqliteClient();
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO hx_users (id, email, password_hash, display_name, created_at, updated_at)
+     VALUES (?, ?, 'hash', ?, ?, ?)`,
+  ).run(USER_A.id, USER_A.email, USER_A.displayName, now, now);
+  db.prepare(
+    `INSERT INTO hx_users (id, email, password_hash, display_name, created_at, updated_at)
+     VALUES (?, ?, 'hash', ?, ?, ?)`,
+  ).run(USER_B.id, USER_B.email, USER_B.displayName, now, now);
+  db.prepare(
+    `INSERT INTO hx_projects (id, owner_id, name, created_at, updated_at)
+     VALUES (?, ?, 'Project A', ?, ?)`,
+  ).run(PROJECT_A, USER_A.id, now, now);
+  db.prepare(
+    `INSERT INTO hx_projects (id, owner_id, name, created_at, updated_at)
+     VALUES (?, ?, 'Project B', ?, ?)`,
+  ).run(PROJECT_B, USER_B.id, now, now);
+});
 
-async function withClient<T>(
-  respond: (call: QueryCall) => unknown,
-  run: () => Promise<T>,
-): Promise<{ result: T; calls: QueryCall[] }> {
-  const mock = createMockClient(respond);
-  getServiceClientMock.mockReturnValue(mock.client);
-  const result = await run();
-  return { result, calls: mock.calls };
-}
+afterEach(() => {
+  resetSqliteClient();
+});
 
-describe("ownedProjectIds", () => {
-  beforeEach(() => {
-    getServiceClientMock.mockReset();
-  });
-
-  it("filters by owner_id", async () => {
-    const { calls } = await withClient(
-      () => ({ data: [{ id: PROJECT_A }], error: null }),
-      () => ownedProjectIds(USER_A),
-    );
-
-    expect(calls[0].table).toBe("hx_projects");
-    expect(calls[0].filters).toContainEqual(["owner_id", USER_A.id]);
+describe("ownedProjectIds & ownedProject", () => {
+  it("returns only projects owned by the session user", async () => {
+    expect(await ownedProjectIds(USER_A)).toEqual({ ok: true, data: [PROJECT_A] });
+    expect(await ownedProjectIds(USER_B)).toEqual({ ok: true, data: [PROJECT_B] });
   });
 
   it("refuses a user with no id", async () => {
     const result = await ownedProjectIds({ ...USER_A, id: "" });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.kind).toBe("unauthorized");
-    // The database must not be touched at all.
-    expect(getServiceClientMock).not.toHaveBeenCalled();
   });
 
-  it("surfaces a database error", async () => {
-    const result = await withClient(
-      () => ({ data: null, error: { message: "boom" } }),
-      () => ownedProjectIds(USER_A),
-    );
-    expect(result.result.ok).toBe(false);
-    if (!result.result.ok) {
-      expect(result.result.error.kind).toBe("database");
-    }
-  });
-
-  it("returns an empty scope when the user owns nothing", async () => {
-    const result = await withClient(
-      () => ({ data: [], error: null }),
-      () => ownedProjectIds(USER_A),
-    );
-    expect(result.result).toEqual({ ok: true, data: [] });
-  });
-});
-
-describe("ownedProject", () => {
-  it("scopes the lookup by owner_id as well as id", async () => {
-    const { calls } = await withClient(
-      () => ({ data: { id: PROJECT_A, name: "A" }, error: null }),
-      () => ownedProject(USER_A, PROJECT_A),
-    );
-
-    const filters = calls[0].filters;
-    expect(filters).toContainEqual(["owner_id", USER_A.id]);
-    expect(filters).toContainEqual(["id", PROJECT_A]);
-  });
-
-  it("returns null when the project belongs to another user", async () => {
-    // The mock answers as the database would with the owner_id predicate in
-    // place: no row.
-    const result = await withClient(
-      () => ({ data: null, error: null }),
-      () => ownedProject(USER_A, PROJECT_B),
-    );
-    expect(result.result).toEqual({ ok: true, data: null });
-  });
-});
-
-describe("listTraces isolation", () => {
-  it("scopes an unscoped list to every owned project", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: null }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.filters).toContainEqual(["project_id", [PROJECT_A]]);
-  });
-
-  it("returns an empty page when the user owns no projects", async () => {
-    const { result, calls } = await withClient(
-      () => ({ data: [], error: null }),
-      () => listTraces(USER_A, { projectId: null }),
-    );
-
-    expect(result).toEqual({
+  it("returns null when requesting another user's project", async () => {
+    expect(await ownedProject(USER_A, PROJECT_A)).toEqual({
       ok: true,
-      data: { items: [], nextCursor: null, hasMore: false },
+      data: { id: PROJECT_A, name: "Project A" },
     });
-    // No trace query should have been issued at all.
-    expect(calls.some((call) => call.table === "hx_traces")).toBe(false);
-  });
-
-  it("does not query traces when the project is not owned", async () => {
-    const { result, calls } = await withClient(
-      // Authorization lookup finds nothing, because owner_id is wrong.
-      () => ({ data: null, error: null }),
-      () => listTraces(USER_B, { projectId: PROJECT_A }),
-    );
-
-    expect(result).toEqual({
+    expect(await ownedProject(USER_A, PROJECT_B)).toEqual({
       ok: true,
-      data: { items: [], nextCursor: null, hasMore: false },
+      data: null,
     });
-    expect(calls.some((call) => call.table === "hx_traces")).toBe(false);
-  });
-
-  it("requires a user id", async () => {
-    const result = await listTraces({ ...USER_A, id: "" }, { projectId: null });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe("unauthorized");
   });
 });
 
-describe("listTraces paging", () => {
-  function traceRow(index: number) {
-    return {
-      id: `trace-${index}`,
-      project_id: PROJECT_A,
-      external_trace_id: `ext-${index}`,
-      name: "agent",
-      status: "ok",
-      started_at: `2026-10-15T10:00:${String(index).padStart(2, "0")}.000Z`,
-      ended_at: `2026-10-15T10:00:${String(index).padStart(2, "0")}.500Z`,
-      environment: null,
-      hx_projects: { name: "A" },
-      hx_spans: [{ count: 0 }],
-    };
-  }
-
-  it("requests one extra row to detect more pages", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, limit: 10 }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.limit).toBe(11);
-  });
-
-  it("caps the page size regardless of what the caller asks", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, limit: 100_000 }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.limit).toBe(101); // MAX_PAGE_SIZE + 1
-  });
-
-  it("orders by started_at then id, descending, for a total order", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.order).toEqual([
-      ["started_at", { ascending: false }],
-      ["id", { ascending: false }],
-    ]);
-  });
-
-  it("returns a cursor and drops the extra row when more exist", async () => {
-    const rows = Array.from({ length: 3 }, (_, index) => traceRow(index));
-
-    const { result } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: rows, error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, limit: 2 }),
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.data.items).toHaveLength(2);
-    expect(result.data.hasMore).toBe(true);
-    expect(result.data.nextCursor).not.toBeNull();
-  });
-
-  it("omits the cursor on the last page", async () => {
-    const rows = Array.from({ length: 2 }, (_, index) => traceRow(index));
-
-    const { result } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: rows, error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, limit: 2 }),
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.data.items).toHaveLength(2);
-    expect(result.data.hasMore).toBe(false);
-    expect(result.data.nextCursor).toBeNull();
-  });
-
-  it("encodes the last row of the page into the cursor", async () => {
-    const rows = Array.from({ length: 3 }, (_, index) => traceRow(index));
-
-    const { result } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: rows, error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, limit: 2 }),
-    );
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-
-    const { decodeCursor } = await import("./traces");
-    expect(decodeCursor(result.data.nextCursor ?? undefined)).toEqual({
-      startedAt: rows[1].started_at,
-      id: rows[1].id,
-    });
-  });
-
-  it("applies the keyset predicate for a cursor", async () => {
-    const { encodeCursor } = await import("./traces");
-    const cursor = encodeCursor({
-      startedAt: "2026-10-15T10:00:00.000Z",
-      id: TRACE_A,
-    });
-
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, cursor }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.or?.some((expr) => expr.includes("started_at.lt."))).toBe(
-      true,
-    );
-  });
-});
-
-describe("listTraces filters", () => {
-  it("strips PostgREST metacharacters from a search string", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, query: "a,b(c)" }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    const search = traceCall?.or?.find((expr) => expr.includes("ilike"));
-    expect(search).toBeDefined();
-    // The injected comma/parens must not survive into the filter expression.
-    expect(search).not.toContain("a,b(c)");
-    expect(search).toContain("a b c");
-  });
-
-  it("applies the status filter", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () => listTraces(USER_A, { projectId: PROJECT_A, status: "error" }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.filters).toContainEqual(["status", "error"]);
-  });
-
-  it("applies the time window", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_projects"
-          ? { data: [{ id: PROJECT_A }], error: null }
-          : { data: [], error: null },
-      () =>
-        listTraces(USER_A, {
-          projectId: PROJECT_A,
-          since: "2026-10-15T00:00:00.000Z",
-        }),
-    );
-
-    const traceCall = calls.find((call) => call.table === "hx_traces");
-    expect(traceCall?.filters).toContainEqual([
-      "started_at",
-      "2026-10-15T00:00:00.000Z",
-    ]);
-  });
-});
-
-describe("getTrace authorization", () => {
-  const traceRow = {
-    id: TRACE_A,
-    project_id: PROJECT_A,
-    external_trace_id: "ext",
-    name: "agent",
-    status: "ok",
-    started_at: "2026-10-15T10:00:00.000Z",
-    ended_at: "2026-10-15T10:00:01.000Z",
-    environment: null,
-    metadata: {},
-  };
-
-  it("returns the trace when the session user owns the project", async () => {
-    const { result } = await withClient(
-      (call) => {
-        if (call.table === "hx_traces") {
-          return {
-            data: {
-              ...traceRow,
-              hx_projects: { name: "A", owner_id: USER_A.id },
-              hx_spans: [{ count: 0 }],
+describe("listTraces isolation, pagination, and filters", () => {
+  it("isolates traces by owner and returns exact total with cursor pagination", async () => {
+    const base = Date.now() - 100_000;
+    for (let i = 0; i < 5; i += 1) {
+      ingestTrace({
+        projectId: PROJECT_A,
+        externalTraceId: `ext_a_${i}`,
+        name: i % 2 === 0 ? "agent-alpha" : "agent-beta",
+        status: i === 0 ? "error" : "ok",
+        startedAt: new Date(base + i * 1000).toISOString(),
+        endedAt: new Date(base + i * 1000 + 500).toISOString(),
+        provider: i % 2 === 0 ? "claude" : "codex",
+        spans: [
+          {
+            externalSpanId: "spn_1",
+            name: "llm.step",
+            kind: "llm",
+            status: "ok",
+            startedAt: new Date(base + i * 1000).toISOString(),
+            endedAt: new Date(base + i * 1000 + 400).toISOString(),
+            attributes: {
+              model: i % 2 === 0 ? "claude-sonnet" : "gpt-4o",
+              inputTokens: 100,
+              outputTokens: 50,
             },
-            error: null,
-          };
-        }
-        return { data: [], error: null };
-      },
-      () => getTrace(USER_A, TRACE_A),
-    );
-
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.data.id).toBe(TRACE_A);
-  });
-
-  it("reports not_found for a trace owned by another user", async () => {
-    const { result } = await withClient(
-      () => ({
-        data: {
-          ...traceRow,
-          hx_projects: { name: "B", owner_id: USER_B.id },
-          hx_spans: [{ count: 0 }],
-        },
-        error: null,
-      }),
-      // USER_A asks for USER_B's trace.
-      () => getTrace(USER_A, TRACE_A),
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      // not_found, not forbidden: the response must not confirm the id exists.
-      expect(result.error.kind).toBe("not_found");
+          },
+        ],
+      });
     }
-  });
 
-  it("never loads spans for a trace the user does not own", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_traces"
-          ? {
-              data: {
-                ...traceRow,
-                hx_projects: { name: "B", owner_id: USER_B.id },
-                hx_spans: [{ count: 3 }],
-              },
-              error: null,
-            }
-          : { data: [], error: null },
-      () => getTrace(USER_A, TRACE_A),
+    ingestTrace({
+      projectId: PROJECT_B,
+      externalTraceId: "ext_b_1",
+      name: "secret-agent",
+      status: "ok",
+      startedAt: new Date(base + 10_000).toISOString(),
+      endedAt: new Date(base + 10_500).toISOString(),
+      spans: [],
+    });
+
+    // Page 1 for USER_A: total is 5, never leaks USER_B's trace.
+    const p1 = await listTraces(USER_A, { projectId: null, limit: 2 });
+    expect(p1.ok).toBe(true);
+    if (!p1.ok) return;
+    expect(p1.data.total).toBe(5);
+    expect(p1.data.items).toHaveLength(2);
+    expect(p1.data.hasMore).toBe(true);
+    expect(p1.data.nextCursor).not.toBeNull();
+    expect(decodeCursor(p1.data.nextCursor ?? undefined)?.id).toBe(
+      p1.data.items[1].id,
     );
 
-    // The span query is only reached after the ownership check passes.
-    expect(calls.some((call) => call.table === "hx_spans")).toBe(false);
+    // Page 2 via cursor returns next 2 distinct items.
+    const p2 = await listTraces(USER_A, {
+      projectId: null,
+      limit: 2,
+      cursor: p1.data.nextCursor ?? undefined,
+    });
+    expect(p2.ok).toBe(true);
+    if (!p2.ok) return;
+    expect(p2.data.total).toBe(5);
+    expect(p2.data.items).toHaveLength(2);
+    expect(p2.data.items[0].id).not.toBe(p1.data.items[0].id);
+    expect(p2.data.items[0].id).not.toBe(p1.data.items[1].id);
+
+    // Asking for USER_B's project returns empty page.
+    const unowned = await listTraces(USER_A, { projectId: PROJECT_B });
+    expect(unowned).toEqual({
+      ok: true,
+      data: { items: [], total: 0, nextCursor: null, hasMore: false },
+    });
+
+    // Filter by provider, model, status, and query.
+    const byProvider = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      provider: "claude",
+    });
+    expect(byProvider.ok && byProvider.data.total).toBe(3);
+
+    const byModel = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      model: "gpt-4o",
+    });
+    expect(byModel.ok && byModel.data.total).toBe(2);
+
+    const byStatus = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      status: "error",
+    });
+    expect(byStatus.ok && byStatus.data.total).toBe(1);
+
+    const byQuery = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      query: "alpha",
+    });
+    expect(byQuery.ok && byQuery.data.total).toBe(3);
   });
 
-  it("reports not_found for a trace that does not exist", async () => {
-    const { result } = await withClient(
-      () => ({ data: null, error: null }),
-      () => getTrace(USER_A, TRACE_A),
-    );
+  it("filters loopsOnly (>= 20 spans)", async () => {
+    const now = new Date().toISOString();
+    ingestTrace({
+      projectId: PROJECT_A,
+      externalTraceId: "short_trace",
+      name: "short",
+      status: "ok",
+      startedAt: now,
+      endedAt: now,
+      spans: [
+        {
+          externalSpanId: "s0",
+          name: "step",
+          kind: "tool",
+          status: "ok",
+          startedAt: now,
+        },
+      ],
+    });
+    ingestTrace({
+      projectId: PROJECT_A,
+      externalTraceId: "loop_trace",
+      name: "runaway",
+      status: "error",
+      startedAt: now,
+      endedAt: now,
+      spans: Array.from({ length: 22 }, (_, i) => ({
+        externalSpanId: `s${i}`,
+        name: "tool.retry",
+        kind: "tool",
+        status: "ok",
+        startedAt: now,
+      })),
+    });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe("not_found");
+    const loops = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      loopsOnly: true,
+    });
+    expect(loops.ok).toBe(true);
+    if (!loops.ok) return;
+    expect(loops.data.total).toBe(1);
+    expect(loops.data.items[0].name).toBe("runaway");
   });
 
-  it("returns spans ordered by start time", async () => {
-    const { calls } = await withClient(
-      (call) =>
-        call.table === "hx_traces"
-          ? {
-              data: {
-                ...traceRow,
-                hx_projects: { name: "A", owner_id: USER_A.id },
-                hx_spans: [{ count: 1 }],
-              },
-              error: null,
-            }
-          : { data: [], error: null },
-      () => getTrace(USER_A, TRACE_A),
-    );
+  it("matches provider filter aliases for sdk (sdk/otlp/custom/empty) and claude (claude/claude-code)", async () => {
+    const now = new Date().toISOString();
+    const providers: Array<{ id: string; provider?: string | null }> = [
+      { id: "p_sdk", provider: "sdk" },
+      { id: "p_otlp", provider: "otlp" },
+      { id: "p_custom", provider: "custom" },
+      { id: "p_empty", provider: null },
+      { id: "p_claude", provider: "claude" },
+      { id: "p_claude_code", provider: "claude-code" },
+      { id: "p_codex", provider: "codex" },
+    ];
 
-    const spanCall = calls.find((call) => call.table === "hx_spans");
-    expect(spanCall?.filters).toContainEqual(["trace_id", TRACE_A]);
-    expect(spanCall?.order?.[0]).toEqual([
-      "started_at",
-      { ascending: true },
+    for (const item of providers) {
+      ingestTrace({
+        projectId: PROJECT_A,
+        externalTraceId: item.id,
+        name: item.id,
+        status: "ok",
+        startedAt: now,
+        endedAt: now,
+        provider: item.provider ?? null,
+        spans: [],
+      });
+    }
+
+    const sdkFiltered = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      provider: "sdk",
+    });
+    expect(sdkFiltered.ok).toBe(true);
+    if (!sdkFiltered.ok) return;
+    expect(sdkFiltered.data.items.map((t) => t.name).sort()).toEqual([
+      "p_custom",
+      "p_empty",
+      "p_otlp",
+      "p_sdk",
     ]);
-  });
 
-  it("requires a session user", async () => {
-    const result = await getTrace({ ...USER_A, id: "" }, TRACE_A);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe("unauthorized");
-  });
-
-  it.each([
-    "not-a-uuid",
-    "1; drop table hx_traces",
-    "",
-    "11111111-1111-1111-1111",
-    "11111111-1111-1111-1111-11111111111g",
-  ])("rejects the malformed id %j without querying", async (badId) => {
-    // A malformed id must be a not_found, not a 500 from a Postgres type
-    // error, and it must never reach the database.
-    const result = await getTrace(USER_A, badId);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe("not_found");
-    expect(getServiceClientMock).not.toHaveBeenCalled();
-  });
-
-  it("accepts a well-formed uuid through to the query", async () => {
-    const { calls } = await withClient(
-      () => ({ data: null, error: null }),
-      () => getTrace(USER_A, TRACE_A),
-    );
-    expect(calls.some((call) => call.table === "hx_traces")).toBe(true);
+    const claudeFiltered = await listTraces(USER_A, {
+      projectId: PROJECT_A,
+      provider: "claude",
+    });
+    expect(claudeFiltered.ok).toBe(true);
+    if (!claudeFiltered.ok) return;
+    expect(claudeFiltered.data.items.map((t) => t.name).sort()).toEqual([
+      "p_claude",
+      "p_claude_code",
+    ]);
   });
 });
 
-describe("listProjects", () => {
-  it("scopes by owner_id", async () => {
-    const { calls } = await withClient(
-      () => ({ data: [], error: null }),
-      () => listProjects(USER_A),
-    );
+describe("real SQL aggregates beyond MAX_PAGE_SIZE (100)", () => {
+  it("computes exact overview stats, activity, span analytics, and skill usage across 130 traces", async () => {
+    const base = Date.now() - 3_600_000;
+    const totalCount = MAX_PAGE_SIZE + 30; // 130 > 100
 
-    expect(calls[0].filters).toContainEqual(["owner_id", USER_A.id]);
-  });
-
-  it("computes the trace count and latest activity", async () => {
-    const { result } = await withClient(
-      () => ({
-        data: [
+    for (let i = 0; i < totalCount; i += 1) {
+      const started = new Date(base + i * 20_000).toISOString();
+      const ended = new Date(base + i * 20_000 + 1000).toISOString();
+      ingestTrace({
+        projectId: PROJECT_A,
+        externalTraceId: `bulk_${i}`,
+        name: "bulk-agent",
+        status: i < 10 ? "error" : "ok",
+        startedAt: started,
+        endedAt: ended,
+        provider: i % 2 === 0 ? "claude" : "codex",
+        spans: [
           {
-            id: PROJECT_A,
-            name: "A",
-            description: null,
-            created_at: "2026-10-01T00:00:00.000Z",
-            hx_traces: [
-              { started_at: "2026-10-15T10:00:00.000Z" },
-              { started_at: "2026-10-15T12:00:00.000Z" },
-            ],
+            externalSpanId: "spn_llm",
+            name: "llm.call",
+            kind: "llm",
+            status: i < 10 ? "error" : "ok",
+            startedAt: started,
+            endedAt: ended,
+            attributes: {
+              model: "gpt-4o-mini",
+              inputTokens: 100,
+              outputTokens: 50,
+              cacheReadTokens: 25,
+              cacheWriteTokens: 10,
+              skill: i < 20 ? "code-review" : undefined,
+            },
           },
         ],
-        error: null,
-      }),
-      () => listProjects(USER_A),
-    );
+      });
+    }
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.data[0].traceCount).toBe(2);
-    expect(result.data[0].lastTraceAt).toBe("2026-10-15T12:00:00.000Z");
+    const since = new Date(base - 60_000).toISOString();
+    const overview = await getOverviewStats(USER_A, {
+      projectId: PROJECT_A,
+      since,
+    });
+    expect(overview.ok).toBe(true);
+    if (!overview.ok) return;
+    expect(overview.data.stats.totalTraces).toBe(130);
+    expect(overview.data.stats.errorCount).toBe(10);
+    expect(overview.data.stats.avgLatencyMs).toBe(1000);
+
+    const activity = await getActivity(USER_A, {
+      projectId: PROJECT_A,
+      since,
+      buckets: 10,
+    });
+    expect(activity.ok).toBe(true);
+    if (!activity.ok) return;
+    const sumTraces = activity.data.reduce((sum, p) => sum + p.traces, 0);
+    const sumErrors = activity.data.reduce((sum, p) => sum + p.errors, 0);
+    expect(sumTraces).toBe(130);
+    expect(sumErrors).toBe(10);
+
+    const spans = await getSpanAnalytics(USER_A, {
+      projectId: PROJECT_A,
+      since,
+    });
+    expect(spans.ok).toBe(true);
+    if (!spans.ok) return;
+    expect(spans.data.totalInputTokens).toBe(130 * 100);
+    expect(spans.data.totalOutputTokens).toBe(130 * 50);
+    expect(spans.data.totalCacheReadTokens).toBe(130 * 25);
+    expect(spans.data.totalCacheWriteTokens).toBe(130 * 10);
+    expect(spans.data.providerUsage.map((p) => p.provider).sort()).toEqual([
+      "claude",
+      "codex",
+    ]);
+
+    const skills = await getSkillUsageStats(USER_A, {
+      projectId: PROJECT_A,
+      since,
+    });
+    expect(skills.ok).toBe(true);
+    if (!skills.ok) return;
+    expect(skills.data).toHaveLength(1);
+    expect(skills.data[0].skill).toBe("code-review");
+    expect(skills.data[0].calls).toBe(20);
   });
 
-  it("reports no activity for an empty project", async () => {
-    const { result } = await withClient(
-      () => ({
-        data: [
-          {
-            id: PROJECT_A,
-            name: "A",
-            description: null,
-            created_at: "2026-10-01T00:00:00.000Z",
-            hx_traces: [],
-          },
-        ],
-        error: null,
-      }),
-      () => listProjects(USER_A),
-    );
+  it("applies customPricing and cache rates in getSpanAnalytics without double-counting", async () => {
+    updateSettings({
+      customPricing: {
+        "gpt-4.1": {
+          inputPer1M: 10,
+          outputPer1M: 20,
+          cacheReadPer1M: 2,
+          cacheWritePer1M: 4,
+        },
+      },
+    });
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.data[0].traceCount).toBe(0);
-    expect(result.data[0].lastTraceAt).toBeNull();
+    const now = new Date().toISOString();
+    ingestTrace({
+      projectId: PROJECT_A,
+      externalTraceId: "pricing_analytics_1",
+      name: "pricing-check",
+      status: "ok",
+      startedAt: now,
+      endedAt: now,
+      provider: "sdk",
+      spans: [
+        {
+          externalSpanId: "spn_1",
+          name: "llm.gpt-4.1",
+          kind: "llm",
+          status: "ok",
+          startedAt: now,
+          endedAt: now,
+          attributes: {
+            model: "gpt-4.1",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 600_000,
+            cacheWriteTokens: 100_000,
+          },
+        },
+      ],
+    });
+
+    const analytics = await getSpanAnalytics(USER_A, {
+      projectId: PROJECT_A,
+    });
+    expect(analytics.ok).toBe(true);
+    if (!analytics.ok) return;
+    // uncached = 300k @ $10 ($3) + output = 100k @ $20 ($2) + cacheRead = 600k @ $2 ($1.2) + cacheWrite = 100k @ $4 ($0.4) = $6.6
+    expect(analytics.data.totalCostUsd).toBeCloseTo(6.6, 6);
+  });
+});
+
+describe("getTrace authorization & project CRUD", () => {
+  it("reports not_found for another user's trace and rejects malformed ids", async () => {
+    const now = new Date().toISOString();
+    const { traceId } = ingestTrace({
+      projectId: PROJECT_B,
+      externalTraceId: "b_only",
+      name: "private-agent",
+      status: "ok",
+      startedAt: now,
+      endedAt: now,
+      spans: [],
+    });
+
+    const allowed = await getTrace(USER_B, traceId);
+    expect(allowed.ok).toBe(true);
+
+    const denied = await getTrace(USER_A, traceId);
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) expect(denied.error.kind).toBe("not_found");
+
+    for (const badId of ["not-a-uuid", "", "1; drop table hx_traces"]) {
+      const bad = await getTrace(USER_A, badId);
+      expect(bad.ok).toBe(false);
+      if (!bad.ok) expect(bad.error.kind).toBe("not_found");
+    }
+  });
+
+  it("creates, lists, renames, and deletes owned projects only", async () => {
+    const created = await createProject(USER_A, { name: "Extra" });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const listA = await listProjects(USER_A);
+    expect(listA.ok && listA.data).toHaveLength(2);
+
+    // USER_B cannot rename or delete USER_A's project.
+    const deniedRename = await renameProject(USER_B, created.data.id, {
+      name: "Hijack",
+    });
+    expect(deniedRename.ok).toBe(false);
+    const deniedDel = await deleteProject(USER_B, created.data.id);
+    expect(deniedDel.ok).toBe(false);
+
+    // USER_A can rename and delete it.
+    const renamed = await renameProject(USER_A, created.data.id, {
+      name: "Extra Renamed",
+      description: "New desc",
+    });
+    expect(renamed.ok && renamed.data.name).toBe("Extra Renamed");
+
+    const deleted = await deleteProject(USER_A, created.data.id);
+    expect(deleted).toEqual({ ok: true, data: { id: created.data.id } });
   });
 });

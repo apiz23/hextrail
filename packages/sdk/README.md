@@ -110,6 +110,75 @@ const hextrail = new HextrailClient({
 Create a key locally via **Settings → Ingestion API keys**, then open
 `http://localhost:3000/traces` and the trace appears.
 
+## Tracing agents with `traceAgent()`
+
+For most agents, wrap your run with `traceAgent()` instead of assembling a
+`TraceEnvelope` by hand. It records timestamps, builds the span tree, captures
+errors, and flushes the trace in `finally` without breaking your agent if
+ingestion fails.
+
+```ts
+import { HextrailClient, traceAgent } from "@hextrail/sdk";
+
+const hextrail = new HextrailClient({
+  apiKey: process.env.HEXTRAIL_API_KEY!,
+  endpoint: process.env.HEXTRAIL_ENDPOINT!,
+});
+
+const answer = await traceAgent(
+  hextrail,
+  "support-assistant",
+  async (ctx) => {
+    ctx.setMetadata({ channel: "api" });
+
+    return ctx.span("agent.run", "agent", async (agentCtx) => {
+      // Parallel spans stay siblings under `agent.run`
+      const [docs, profile] = await Promise.all([
+        agentCtx.span("retriever.docs", "retriever", () => fetchDocs()),
+        agentCtx.span("tool.profile", "tool", () => fetchProfile()),
+      ]);
+
+      const completion = await agentCtx.span(
+        "llm.answer",
+        "llm",
+        () => callModel({ docs, profile }),
+        {
+          attributes: { temperature: 0.2 },
+          // Derive attributes from the span's return value
+          extractAttributes: (res) => ({
+            model: res.model,
+            inputTokens: res.usage.inputTokens,
+            outputTokens: res.usage.outputTokens,
+            costUsd: res.costUsd,
+          }),
+        },
+      );
+
+      return completion.text;
+    });
+  },
+  {
+    environment: "production",
+    onIngestError: (err) => console.warn("Hextrail ingest failed:", err),
+  },
+);
+```
+
+- **Nested and parallel spans:** each `span()` callback receives a child
+  `TraceContext` (`agentCtx` above) bound to that span's `spanId`, so nested and
+  `Promise.all` spans always keep exact parent-child links on every runtime
+  (including Cloudflare Workers and edge runtimes). On Node.js, Bun, and Deno,
+  `AsyncLocalStorage` is also used automatically so implicit calls reusing the
+  outer `ctx.span(...)` inside `Promise.all` stay properly parented without
+  cross-contaminating siblings.
+- **Dynamic attributes:** pass static `attributes` and/or `extractAttributes(result)`
+  on `span()` to record model names, token counts, or costs after the step
+  resolves.
+- **Errors and flushing:** if a span throws, its status is set to `"error"` with
+  `error: { name, message }` and the original error is rethrown. The trace is
+  still flushed in `finally`; pass `onIngestError` to observe ingestion failures
+  (otherwise they are swallowed so telemetry never crashes your agent).
+
 ## Reporting failures
 
 Use `onError` rather than `try`/`catch` at every call site:
@@ -201,7 +270,7 @@ always takes precedence. Waits are capped at 30s.
 To disable retries entirely:
 
 ```ts
-new HextrailClient({ apiKey, maxRetries: 0 });
+new HextrailClient({ apiKey, endpoint, maxRetries: 0 });
 ```
 
 ## Payload reference

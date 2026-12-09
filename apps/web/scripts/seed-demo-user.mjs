@@ -1,75 +1,30 @@
 #!/usr/bin/env node
 /**
- * Creates a demo user + session for local dashboard work.
+ * Creates or updates a local user + session in SQLite for self-hosted auth mode.
  *
- * WHY THIS EXISTS
- *   There is no public sign-up route — users are inserted with SQL or this
- *   script. Signing in through the UI requires a password hash, and the hash
- *   must be produced by bcrypt (which is what `password.ts` verifies), so this
- *   script does that rather than a raw SQL insert with a placeholder hash.
- *
- * WHAT IT WRITES
- *   One row in `hx_users`, and optionally one row in `hx_sessions`.
- *   It never deletes anything and never touches `hx_traces`/`hx_spans`.
- *
- * USAGE
- *   node scripts/seed-demo-user.mjs --email you@example.com --password 'secret'
- *
- *   It lives in `apps/web/scripts/` so that `@supabase/supabase-js` and
- *   `bcryptjs` resolve from that package's node_modules, and is run via:
- *
+ * USAGE:
  *   pnpm --filter @hextrail/web seed:user -- --email you@example.com --password 'secret'
- *
- * Re-running with the same email updates the password instead of duplicating
- * the user.
  */
 
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createHash, randomBytes } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import bcrypt from "bcryptjs";
-
-function loadEnv(path) {
-  const env = {};
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-    if (match) env[match[1]] = match[2];
-  }
-  return env;
-}
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
   return index !== -1 ? process.argv[index + 1] : fallback;
 }
 
-// Walk up from this file to the directory that actually contains
-// `apps/web/.env.local`, so the script works from any working directory and
-// whether it is run from `scripts/` or copied into `apps/web/` for module
-// resolution.
-function findEnvFile(start) {
-  let current = start;
-  for (let depth = 0; depth < 5; depth += 1) {
-    const candidate = resolve(current, "apps/web/.env.local");
-    try {
-      readFileSync(candidate);
-      return candidate;
-    } catch {
-      current = resolve(current, "..");
-    }
+function resolveDbPath() {
+  if (process.env.HEXTRAIL_DB_PATH?.trim()) {
+    return resolve(process.env.HEXTRAIL_DB_PATH.trim());
   }
-  throw new Error("Could not locate apps/web/.env.local");
-}
-
-const env = loadEnv(findEnvFile(dirname(fileURLToPath(import.meta.url))));
-const url = env.NEXT_PUBLIC_SUPABASE_URL;
-const key = env.SUPABASE_SERVICE_ROLE_KEY;
-
-if (!url || !key) {
-  console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
-  process.exit(1);
+  const cwdCandidate = resolve(process.cwd(), ".hextrail", "hextrail.db");
+  if (existsSync(cwdCandidate)) return cwdCandidate;
+  return join(homedir(), ".hextrail", "hextrail.db");
 }
 
 const email = arg("email");
@@ -82,66 +37,66 @@ if (!email || !password) {
   process.exit(1);
 }
 
-const supabase = createClient(url, key, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+const dbPath = resolveDbPath();
+mkdirSync(dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+  CREATE TABLE IF NOT EXISTS hx_users (
+    id             TEXT PRIMARY KEY,
+    email          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash  TEXT NOT NULL,
+    display_name   TEXT,
+    avatar_url     TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hx_sessions (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES hx_users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    expires_at  TEXT NOT NULL,
+    revoked_at  TEXT,
+    created_at  TEXT NOT NULL
+  );
+`);
 
 const passwordHash = await bcrypt.hash(password, 12);
 const normalized = email.trim().toLowerCase();
+const now = new Date().toISOString();
 
-const { data: existing } = await supabase
-  .from("hx_users")
-  .select("id")
-  .eq("email", normalized)
-  .maybeSingle();
+const existing = db
+  .prepare(`SELECT id FROM hx_users WHERE email = ?`)
+  .get(normalized);
 
 let userId = existing?.id;
 
 if (userId) {
-  const { error } = await supabase
-    .from("hx_users")
-    .update({ password_hash: passwordHash })
-    .eq("id", userId);
-  if (error) {
-    console.error("Failed to update password:", error.message);
-    process.exit(1);
-  }
+  db.prepare(
+    `UPDATE hx_users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+  ).run(passwordHash, now, userId);
   console.log(`Updated password for existing user ${userId}`);
 } else {
-  const { data, error } = await supabase
-    .from("hx_users")
-    .insert({
-      email: normalized,
-      password_hash: passwordHash,
-      display_name: arg("name", "Demo user"),
-    })
-    .select("id")
-    .single();
-  if (error) {
-    console.error("Failed to create user:", error.message);
-    process.exit(1);
-  }
-  userId = data.id;
+  userId = randomUUID();
+  db.prepare(
+    `INSERT INTO hx_users (id, email, password_hash, display_name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(userId, normalized, passwordHash, arg("name", "Demo user"), now, now);
   console.log(`Created user ${userId} (${normalized})`);
 }
 
-// A directly-inserted session, for scripted verification without the UI.
 const token = randomBytes(32).toString("base64url");
 const tokenHash = createHash("sha256").update(token, "utf8").digest("hex");
 const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-const { error: sessionError } = await supabase.from("hx_sessions").insert({
-  user_id: userId,
-  token_hash: tokenHash,
-  expires_at: expiresAt,
-});
+db.prepare(
+  `INSERT INTO hx_sessions (id, user_id, token_hash, expires_at, created_at)
+   VALUES (?, ?, ?, ?, ?)`,
+).run(randomUUID(), userId, tokenHash, expiresAt, now);
 
-if (sessionError) {
-  console.error("Failed to create session:", sessionError.message);
-  process.exit(1);
-}
-
-console.log(`\nSession token (also a valid ${"hx_session"} cookie value):`);
-console.log(token);
-console.log(`\nExpires: ${expiresAt}`);
+console.log(`\nDatabase: ${dbPath}`);
+console.log(`Session token (hx_session cookie value): ${token}`);
+console.log(`Expires: ${expiresAt}`);
 console.log(`User id: ${userId}`);

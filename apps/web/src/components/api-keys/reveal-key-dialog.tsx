@@ -90,7 +90,7 @@ export function RevealKeyDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 p-3">
+          <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3">
             <TriangleAlert
               aria-hidden="true"
               className="mt-0.5 size-4 shrink-0 text-warning"
@@ -106,7 +106,7 @@ export function RevealKeyDialog({
             {/* Read-only and selectable: if the clipboard is unavailable the
                 user can still select and copy by hand. */}
             <code
-              className="min-w-0 flex-1 select-all break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
+              className="min-w-0 flex-1 select-all break-all rounded-lg border bg-muted/40 px-3 py-2 font-mono text-xs"
               data-testid="raw-api-key"
             >
               {rawKey}

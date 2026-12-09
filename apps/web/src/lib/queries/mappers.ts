@@ -13,16 +13,10 @@ import { SPAN_KINDS } from "@/lib/queries/types";
 /**
  * Database row -> view model.
  *
- * Every value the UI shows comes through here. That keeps two things honest:
- *   1. Nothing in the UI reaches into a raw row and guesses a column name.
- *   2. Bad data is normalised in one place instead of crashing a component.
- *
- * Rows arriving from PostgREST are `unknown`-ish by design: the generated types
- * are not available, so each field is narrowed defensively. A malformed row
- * degrades to a sensible default rather than throwing during render.
+ * Normalises raw SQLite rows into UI view models in one place so components
+ * never guess column names or crash on malformed JSON payloads.
  */
 
-/** Raw `hx_traces` row with its embedded project. */
 export interface TraceRow {
   id: string;
   project_id: string;
@@ -33,11 +27,19 @@ export interface TraceRow {
   ended_at: string | null;
   environment: string | null;
   metadata?: unknown;
+  provider?: string | null;
+  total_input_tokens?: number | null;
+  total_output_tokens?: number | null;
+  total_cache_read_tokens?: number | null;
+  total_cache_write_tokens?: number | null;
+  total_cost_usd?: number | null;
+  skills_used?: unknown;
+  project_name?: string | null;
+  span_count?: number | null;
   hx_projects?: { name: string | null } | null;
   hx_spans?: { count: number }[] | null;
 }
 
-/** Raw `hx_spans` row. */
 export interface SpanRow {
   id: string;
   external_span_id: string;
@@ -51,12 +53,28 @@ export interface SpanRow {
   error: unknown;
 }
 
+function parseMaybeJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
 /** Coerces an arbitrary value to a plain JSON object, defaulting to `{}`. */
 export function asRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
+  const parsed = parseMaybeJson(value);
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
   }
   return {};
+}
+
+function asStringArray(value: unknown): string[] {
+  const parsed = parseMaybeJson(value);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
 /** Maps a raw status string onto the known set, defaulting to "running". */
@@ -67,18 +85,17 @@ export function asTraceStatus(value: unknown): TraceStatus {
 
 /** Maps a raw span kind onto the known set, defaulting to "custom". */
 export function asSpanKind(value: unknown): SpanKind {
-  if (typeof value === "string" && (SPAN_KINDS as readonly string[]).includes(value)) {
+  if (
+    typeof value === "string" &&
+    (SPAN_KINDS as readonly string[]).includes(value)
+  ) {
     return value as SpanKind;
   }
   return "custom";
 }
 
 /**
- * Narrows the `error` jsonb column.
- *
- * The ingesting schema requires `{ name, message }`, but the column is free
- * jsonb, so this validates rather than casts. An unrecognised shape becomes
- * null instead of rendering `undefined` inside the error panel.
+ * Narrows the `error` JSON column.
  */
 export function asSpanError(value: unknown): TraceSpanError | null {
   const record = asRecord(value);
@@ -91,10 +108,6 @@ export function asSpanError(value: unknown): TraceSpanError | null {
 
 /**
  * Duration in whole milliseconds.
- *
- * Uses the SDK's `getDurationMs` so the dashboard and the ingestion contract
- * cannot drift. An unended trace (still running) has no duration — the SDK
- * throws on that, so it is handled before the call.
  */
 export function durationMs(
   startedAt: string,
@@ -108,27 +121,52 @@ export function durationMs(
   }
 }
 
-/** PostgREST returns embedded counts as `[{ count: n }]`. */
-function readEmbeddedCount(value: { count: number }[] | null | undefined): number {
-  if (!Array.isArray(value) || value.length === 0) return 0;
-  const first = value[0];
+function readSpanCount(row: TraceRow): number {
+  if (typeof row.span_count === "number" && Number.isFinite(row.span_count)) {
+    return row.span_count;
+  }
+  const embedded = row.hx_spans;
+  if (!Array.isArray(embedded) || embedded.length === 0) return 0;
+  const first = embedded[0];
   return typeof first?.count === "number" ? first.count : 0;
 }
 
 export function mapTraceRow(row: TraceRow): TraceListItem {
-  return {
+  const item: TraceListItem = {
     id: row.id,
     externalId: row.external_trace_id,
     projectId: row.project_id,
-    projectName: row.hx_projects?.name ?? "Unknown project",
+    projectName: row.project_name ?? row.hx_projects?.name ?? "Unknown project",
     name: row.name,
     status: asTraceStatus(row.status),
     environment: row.environment,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     durationMs: durationMs(row.started_at, row.ended_at),
-    spanCount: readEmbeddedCount(row.hx_spans),
+    spanCount: readSpanCount(row),
   };
+
+  if (row.provider !== undefined) item.provider = row.provider ?? null;
+  if (typeof row.total_input_tokens === "number") {
+    item.totalInputTokens = row.total_input_tokens;
+  }
+  if (typeof row.total_output_tokens === "number") {
+    item.totalOutputTokens = row.total_output_tokens;
+  }
+  if (typeof row.total_cache_read_tokens === "number") {
+    item.totalCacheReadTokens = row.total_cache_read_tokens;
+  }
+  if (typeof row.total_cache_write_tokens === "number") {
+    item.totalCacheWriteTokens = row.total_cache_write_tokens;
+  }
+  if (typeof row.total_cost_usd === "number") {
+    item.totalCostUsd = row.total_cost_usd;
+  }
+  if (row.skills_used !== undefined) {
+    item.skillsUsed = asStringArray(row.skills_used);
+  }
+
+  return item;
 }
 
 export function mapSpanRow(row: SpanRow, traceStartedAt: string): TraceSpan {
@@ -157,13 +195,11 @@ export function mapTraceDetail(
   row: TraceRow,
   spans: SpanRow[],
 ): TraceDetail {
-  const base = mapTraceRow({ ...row, hx_spans: null });
+  const base = mapTraceRow({ ...row, span_count: spans.length, hx_spans: null });
   const mapped = spans.map((span) => mapSpanRow(span, row.started_at));
 
   return {
     ...base,
-    // Prefer the real span count over the embedded aggregate, which is absent
-    // on the detail path.
     spanCount: mapped.length,
     metadata: asRecord(row.metadata),
     spans: mapped,

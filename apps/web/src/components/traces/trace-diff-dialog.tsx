@@ -474,7 +474,7 @@ export function TraceDiffDialog({ traces }: TraceDiffDialogProps) {
                                     #{row.occurrence + 1}
                                   </span>
                                 ) : null}
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                <span className="rounded-lg bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                   {row.kind}
                                 </span>
                                 {row.change === "added" ? (

@@ -4,51 +4,52 @@
 
 ## Platform
 
-web
+web + cli
 
 ## Users
 
-Solo AI builders and developers running local AI coding agents and custom agent scripts (Claude Code, Codex, Antigravity, Cursor, and Node/TypeScript agents) who need to inspect execution steps, latency, token spend, errors, and installed provider skills without setting up cloud observability infrastructure.
+Solo AI builders and developers running local AI coding agents and custom agent scripts (Claude Code, Codex, Antigravity, Gemini CLI, Cursor, OpenCode, and Node/TypeScript agents) who need to inspect execution steps, latency, token spend, errors, and installed provider skills without setting up cloud observability infrastructure.
 
 ## Product Purpose
 
-Hextrail is a local-first AI agent observability and debugging workbench. It captures multi-span agent runs, surfaces failures and runaway loops, tracks token usage and estimated USD cost across models, and lets developers inspect and sync local `SKILL.md` skills across AI providers. Success means going from clone to live traces in seconds with zero external accounts or Docker.
+Hextrail is a 100% local-first AI agent observability, token cost, and skills workbench. It captures multi-span agent runs, surfaces failures and runaway loops, tracks token usage and estimated USD cost across models and providers, and lets developers inspect, diff, and sync local `SKILL.md` skills across AI providers. Success means going from `npx hextrail` (or clone) to live traces and skills visibility in seconds with zero external accounts, zero Docker required, and zero cloud telemetry.
 
 ## Positioning
 
-Local-first AI agent flight recorder running on Node's built-in `node:sqlite` (`.hextrail/hextrail.db`) by default — zero cloud dependency, zero Docker, zero telemetry lock-in — while keeping an optional Supabase Postgres backend (`HEXTRAIL_DB_DRIVER=supabase`) and standard OpenTelemetry (`POST /api/v1/otlp/v1/traces`) + zero-dependency TypeScript SDK (`@hextrail/sdk`).
+100% local-first AI agent flight recorder running exclusively on Node 22.5+'s built-in `node:sqlite` (`~/.hextrail/hextrail.db` or `./.hextrail/hextrail.db`) — zero cloud dependency, zero Docker requirement, zero telemetry lock-in — with standard OpenTelemetry (`POST /api/v1/otlp/v1/traces`), a zero-dependency TypeScript SDK (`@hextrail/sdk`), a 1-command CLI (`npx hextrail`), and optional self-hosted Docker packaging.
 
 ## Operating Context
 
-- **Local setup:** `pnpm install && pnpm dev` starts the Next.js App Router dashboard and ingestion API at `http://localhost:3000`.
-- **Routes:** Public landing (`/landing`, also the redirect target for signed-out `/`), auth (`/login`, `/signup`), and authenticated dashboard (`/`, `/traces`, `/projects`, `/skills`, `/settings`).
-- **Workflows:** Sign up locally, create a project and `hx_live_...` API key, then ingest via `@hextrail/sdk` (`HextrailClient` / `traceAgent()`), OpenTelemetry OTLP/HTTP JSON, 1-click local session sync (`POST /api/sync/local`), or `pnpm sync:watch`.
-- **Skill management:** `/skills` scans `~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.t3`, `~/.cursor`, and the current repo for `SKILL.md` files and performs non-destructive copy syncs via `POST /api/skills/sync`.
+- **One-command CLI:** `npx hextrail` starts the bundled Next.js standalone server on `http://127.0.0.1:3737` using `~/.hextrail/hextrail.db`, and provides `hextrail stats`, `hextrail skills`, and `hextrail sync` subcommands.
+- **Local dev setup:** `pnpm install && pnpm dev` starts the Next.js App Router dashboard and ingestion API at `http://localhost:3000`.
+- **Auth & routes:** Localhost opens directly with zero login by default. Optional self-hosted lock (`HEXTRAIL_PASSWORD` or `HEXTRAIL_AUTH_MODE=required`) enables `/login` and `/signup` session gating. Dashboard routes cover `/`, `/traces`, `/projects`, `/skills`, and `/settings`, alongside `/landing`.
+- **Workflows:** Automatic startup session sync imports Claude Code, Codex, and Antigravity sessions; external agents ingest via `@hextrail/sdk` (`HextrailClient`) or OpenTelemetry OTLP/HTTP JSON (`POST /api/v1/otlp/v1/traces`), or manually via `POST /api/sync/local` / `hextrail sync`.
+- **Skills Hub v2:** `/skills` scans `~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.t3`, `~/.cursor`, `~/.config/opencode`, and the current repo for `SKILL.md` files, flags content drift and missing placements, renders diffs, performs non-destructive bulk syncs via `POST /api/skills/sync`, and tracks skill usage across traces.
 
 ## Capabilities and Constraints
 
-- **Default storage:** Built-in `node:sqlite` in WAL mode with atomic trace+span ingestion (`hx_ingest_trace`) and fixed-window rate limiting (`hx_rate_limit_consume`).
-- **Optional cloud storage:** Supabase PostgreSQL migrations (`0002`–`0004`) preserved when `HEXTRAIL_DB_DRIVER=supabase` and credentials are set.
-- **Security & redaction:** Server-only database access; custom bcrypt + SHA-256 cookie sessions (`hx_session`); SHA-256 hashed API keys; key-name and credential-pattern redaction on metadata, span attributes, and `span.error`. Redaction is **not** full PII detection.
+- **Storage:** Pure `node:sqlite` in WAL mode with atomic trace+span ingestion (`ingestTrace`), fixed-window rate limiting (`consumeRateLimit`), sync watermarks (`hx_sync_state`), and settings (`hx_settings`).
+- **Security & redaction:** Server-only database access; optional custom bcrypt + SHA-256 cookie sessions (`hx_session`); SHA-256 hashed API keys; key-name and credential-pattern redaction on metadata, span attributes, and `span.error`; CSP and hardening headers in `next.config.ts`. Redaction is **not** full PII detection.
 - **Ingestion limits:** `POST /api/v1/traces` enforces a 1 MB body limit and max 500 spans per trace (`schemaVersion: 1`); `POST /api/v1/otlp/v1/traces` enforces a 2 MB JSON limit (no protobuf yet).
-- **Undecided / future scope:** Hosted multi-tenant SaaS, npm publication of `@hextrail/sdk` (`0.1.0`), and standalone `npx hextrail` CLI packaging are deferred.
+- **Deferred / future scope:** Hosted multi-tenant SaaS and npm publication of `hextrail` / `@hextrail/sdk` (`0.1.0`) await registry release setup.
 
 ## Brand Commitments
 
 - **Name:** Hextrail (`hextrail`).
 - **Voice:** Plain, concrete developer language without marketing hype.
-- **Visual constraint:** Minimalist UI with 0px sharp corners (no rounded corners).
+- **Visual constraint:** Neutral monochrome palette (near-black primary, white surfaces, blue chart accents) with a 1rem corner radius, applied consistently across the app and marketing pages.
+- **Type:** DM Sans for UI and display, Geist Mono for telemetry, code, and tabular numerals.
 - **License:** MIT (`LICENSE`).
 
 ## Evidence on Hand
 
-- Verified working TypeScript SDK (`packages/sdk`), local SQLite + Supabase adapters (`apps/web/src/lib/db/sqlite.ts`, `apps/web/src/lib/supabase/service.ts`), OTLP/HTTP JSON receiver (`apps/web/src/app/api/v1/otlp/v1/traces/route.ts`), local session importer (`apps/web/src/lib/sync/local-sessions.ts`), and local skill scanner/sync (`apps/web/src/lib/skills/`).
-- Automated test suite: Vitest unit tests across `apps/web` and `packages/sdk`. Live Postgres integration tests (`ingestion.integration.test.ts`) are skipped unless isolated test Supabase credentials are provided.
-- **Absences not to fabricate:** No customer testimonials, no hosted `ingest.hextrail.ai` endpoint, and no published npm package yet.
+- Verified working TypeScript SDK (`packages/sdk`), local CLI (`packages/cli`), pure SQLite adapter (`apps/web/src/lib/db/sqlite.ts`), OTLP/HTTP JSON receiver (`apps/web/src/app/api/v1/otlp/v1/traces/route.ts`), local session importer (`apps/web/src/lib/sync/local-sessions.ts`), and local skill scanner/sync (`apps/web/src/lib/skills/`).
+- Automated test suite: Vitest unit tests across `apps/web` and `packages/sdk`, plus `node --test` CLI tests in `packages/cli`.
+- **Absences not to fabricate:** No customer testimonials, no hosted `ingest.hextrail.ai` endpoint, and no published npm packages yet.
 
 ## Product Principles
 
-1. **Zero-friction local first:** Cloning and running `pnpm dev` must work immediately with no required `.env`, Docker, or external accounts.
-2. **Privacy by default:** Prompts and local session logs stay on the user's machine; local sync imports structural telemetry without storing raw prompt text.
+1. **Zero-friction local first:** `npx hextrail` and `pnpm dev` must work immediately with no required `.env`, Docker, or external accounts.
+2. **Privacy by default:** Prompts and local session logs stay on the user's machine; zero outbound telemetry leaves the device.
 3. **One-line instrumentation:** Tracing an agent or exporting OTLP telemetry should require minimal boilerplate and never crash the host agent on ingest failure.
 4. **Honest boundaries:** Never invent metrics, totals, testimonials, or PII-safety guarantees the code does not enforce.

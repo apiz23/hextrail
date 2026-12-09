@@ -1,10 +1,6 @@
 /**
  * View models for the dashboard.
  *
- * These are deliberately separate from the raw database rows and from
- * `src/data/mock.ts`. The UI renders these shapes only, so there is exactly one
- * place where database columns become display values — `mappers.ts`.
- *
  * All timestamps stay ISO 8601 strings and all durations are computed
  * milliseconds, so server and client agree on the value without re-parsing.
  */
@@ -69,6 +65,13 @@ export interface TraceListItem {
   durationMs: number;
   /** Denormalised count so the list does not need a second query. */
   spanCount: number;
+  provider?: string | null;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCacheReadTokens?: number;
+  totalCacheWriteTokens?: number;
+  totalCostUsd?: number;
+  skillsUsed?: string[];
 }
 
 /** Full trace, with spans, for the detail view. */
@@ -77,9 +80,11 @@ export interface TraceDetail extends TraceListItem {
   spans: TraceSpan[];
 }
 
-/** Bounded pagination result. */
+/** Bounded pagination result with exact SQL total count. */
 export interface Page<T> {
   items: T[];
+  /** Exact total number of matching rows across the query filters. */
+  total: number;
   /** Opaque cursor for the next page, or null when exhausted. */
   nextCursor: string | null;
   /** Whether more rows exist after this page. */
@@ -124,8 +129,30 @@ export interface ModelUsagePoint {
   calls: number;
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   totalTokens: number;
   costUsd: number;
+}
+
+export interface ProviderUsagePoint {
+  provider: string;
+  traces: number;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface SkillUsagePoint {
+  skill: string;
+  calls: number;
+  traces: number;
+  errors: number;
+  lastUsedAt: string | null;
 }
 
 export interface ToolLeaderboardPoint {
@@ -140,6 +167,8 @@ export interface OverviewAnalytics {
   totalSpans: number;
   totalInputTokens: number;
   totalOutputTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheWriteTokens: number;
   totalCostUsd: number;
   todayCostUsd: number;
   loopingTraceCount: number;
@@ -147,6 +176,7 @@ export interface OverviewAnalytics {
   agentLatency: AgentLatencyPoint[];
   spanKinds: SpanKindPoint[];
   modelUsage: ModelUsagePoint[];
+  providerUsage: ProviderUsagePoint[];
   toolLeaderboard: ToolLeaderboardPoint[];
 }
 

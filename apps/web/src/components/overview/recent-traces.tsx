@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Waypoints } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,8 @@ export function RecentTraces({
   totalCount: number;
   scopedToProject: boolean;
 }) {
+  const router = useRouter();
+
   return (
     <Card>
       <CardHeader className="gap-2">
@@ -47,6 +50,7 @@ export function RecentTraces({
         </p>
         <TraceTable
           traces={traces}
+          onSelect={(trace) => router.push(`/traces?trace=${trace.id}`)}
           showProject={!scopedToProject}
           emptyState={
             <StatePanel

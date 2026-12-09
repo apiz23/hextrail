@@ -60,7 +60,7 @@ const SENSITIVE_VALUE_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/i,
   // Hextrail's own API keys (base64url includes '-' and '_').
   /\bhx_(live|test)_[A-Za-z0-9_-]{16,}\b/,
-  // Supabase-style service/anon JWT (three base64url segments).
+  // JWT tokens (three base64url segments).
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
   // AWS access key ids.
   /\b(AKIA|ASIA)[0-9A-Z]{16}\b/,

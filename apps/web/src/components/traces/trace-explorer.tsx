@@ -1,8 +1,16 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState, useTransition } from "react";
-import { Loader2, Search, Trash2, Waypoints } from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import {
+  AlertTriangle,
+  Cpu,
+  Loader2,
+  Search,
+  Trash2,
+  Waypoints,
+  X,
+} from "lucide-react";
 
 import {
   AlertDialog,
@@ -15,6 +23,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -55,6 +64,21 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "error", label: "Error" },
   { value: "running", label: "Running" },
 ];
+
+const PROVIDER_OPTIONS: { value: string; label: string }[] = [
+  { value: "all", label: "All providers" },
+  { value: "claude", label: "Claude" },
+  { value: "codex", label: "Codex" },
+  { value: "antigravity", label: "Antigravity" },
+  { value: "gemini", label: "Gemini" },
+  { value: "sdk", label: "SDK / OTLP" },
+];
+
+function isLoopsFlag(raw: string | null): boolean {
+  if (!raw) return false;
+  const lowered = raw.trim().toLowerCase();
+  return lowered === "1" || lowered === "true" || lowered === "yes";
+}
 
 export interface TraceExplorerProps {
   traces: readonly TraceListItem[];
@@ -100,17 +124,46 @@ export function TraceExplorer({
   const [clearError, setClearError] = useState<string | null>(null);
 
   const selectedTraceId = searchParams.get("trace");
+  const cursor = searchParams.get("cursor");
   const query = searchParams.get("q") ?? "";
   const status = (searchParams.get("status") as StatusFilter | null) ?? "all";
+  const provider = searchParams.get("provider")?.trim() || "all";
+  const model = searchParams.get("model") ?? "";
+  const loopsOnly = isLoopsFlag(searchParams.get("loops"));
 
   // Local state mirrors the URL so typing does not fire a request per keystroke.
   const [queryDraft, setQueryDraft] = useState(query);
+  const [modelDraft, setModelDraft] = useState(model);
 
-  function pushParams(mutate: (params: URLSearchParams) => void) {
+  useEffect(() => {
+    setQueryDraft(query);
+  }, [query]);
+
+  useEffect(() => {
+    setModelDraft(model);
+  }, [model]);
+
+  const providerSelectOptions = PROVIDER_OPTIONS.some(
+    (option) => option.value === provider,
+  )
+    ? PROVIDER_OPTIONS
+    : [...PROVIDER_OPTIONS, { value: provider, label: provider }];
+
+  const hasActiveFilters = Boolean(
+    query || status !== "all" || provider !== "all" || model || loopsOnly,
+  );
+
+  function pushParams(
+    mutate: (params: URLSearchParams) => void,
+    options: { resetCursor?: boolean } = {},
+  ) {
+    const { resetCursor = true } = options;
     const params = new URLSearchParams(searchParams.toString());
     mutate(params);
-    // Any filter change invalidates the current page position.
-    params.delete("cursor");
+    if (resetCursor) {
+      // Any filter change invalidates the current page position.
+      params.delete("cursor");
+    }
     const queryString = params.toString();
     startTransition(() => {
       router.push(queryString ? `${pathname}?${queryString}` : pathname);
@@ -118,11 +171,15 @@ export function TraceExplorer({
   }
 
   function openTrace(trace: TraceListItem) {
-    pushParams((params) => params.set("trace", trace.id));
+    pushParams((params) => params.set("trace", trace.id), {
+      resetCursor: false,
+    });
   }
 
   function closeTrace() {
-    pushParams((params) => params.delete("trace"));
+    pushParams((params) => params.delete("trace"), {
+      resetCursor: false,
+    });
   }
 
   function applyQuery() {
@@ -133,11 +190,30 @@ export function TraceExplorer({
     });
   }
 
+  function applyModel() {
+    const trimmed = modelDraft.trim();
+    pushParams((params) => {
+      if (trimmed) params.set("model", trimmed);
+      else params.delete("model");
+    });
+  }
+
+  function toggleLoops() {
+    pushParams((params) => {
+      if (loopsOnly) params.delete("loops");
+      else params.set("loops", "1");
+    });
+  }
+
   const clearFilters = () => {
     setQueryDraft("");
+    setModelDraft("");
     pushParams((params) => {
       params.delete("q");
       params.delete("status");
+      params.delete("provider");
+      params.delete("model");
+      params.delete("loops");
       params.delete("trace");
     });
   };
@@ -184,13 +260,18 @@ export function TraceExplorer({
       description="Create a starter project and load sample traces with one click, or create your own project on the Projects page."
       action={<SeedDemoButton variant="default" label="Load sample traces" />}
     />
-  ) : query || status !== "all" ? (
+  ) : hasActiveFilters ? (
     <StatePanel
       icon={<Search className="size-5" />}
       title="No traces match your filters"
-      description="Widen the time range, clear the search box, or pick another status."
+      description="Widen the time range, clear search or model filters, or switch provider/status."
       action={
-        <Button variant="outline" size="sm" onClick={clearFilters}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="rounded-lg"
+          onClick={clearFilters}
+        >
           Clear filters
         </Button>
       }
@@ -250,7 +331,7 @@ export function TraceExplorer({
               {clearError ? (
                 <p
                   role="alert"
-                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
                 >
                   {clearError}
                 </p>
@@ -258,12 +339,12 @@ export function TraceExplorer({
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
                 <AlertDialogAction
+                  variant="destructive"
                   disabled={clearing}
                   onClick={(event) => {
                     event.preventDefault();
                     void handleClearTraces();
                   }}
-                  className="bg-destructive text-white hover:bg-destructive/90"
                 >
                   {clearing ? (
                     <>
@@ -283,30 +364,101 @@ export function TraceExplorer({
         </div>
       </div>
 
-      <Card>
+      <Card className="rounded-lg">
         <CardHeader className="gap-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <CardTitle>Traces</CardTitle>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap items-center gap-2">
               <form
-                className="relative w-full sm:w-64"
+                className="flex w-full items-center gap-1 sm:w-64"
                 onSubmit={(event) => {
                   event.preventDefault();
                   applyQuery();
                 }}
               >
-                <Search
-                  aria-hidden="true"
-                  className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  value={queryDraft}
-                  onChange={(event) => setQueryDraft(event.target.value)}
-                  placeholder="Search, then press Enter"
-                  aria-label="Search traces"
-                  className="h-9 pl-8"
-                />
+                <div className="relative flex-1">
+                  <Search
+                    aria-hidden="true"
+                    className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    value={queryDraft}
+                    onChange={(event) => setQueryDraft(event.target.value)}
+                    placeholder="Search traces…"
+                    aria-label="Search traces"
+                    className="h-9 rounded-lg pl-8 text-xs"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 rounded-lg px-2.5 text-xs"
+                  disabled={pending}
+                >
+                  Search
+                </Button>
               </form>
+
+              <Select
+                value={provider}
+                onValueChange={(value) =>
+                  pushParams((params) => {
+                    if (value === "all") params.delete("provider");
+                    else params.set("provider", value);
+                  })
+                }
+              >
+                <SelectTrigger
+                  className="h-9 w-full rounded-lg text-xs sm:w-40"
+                  aria-label="Filter by provider"
+                >
+                  <SelectValue placeholder="Provider" />
+                </SelectTrigger>
+                <SelectContent className="rounded-lg">
+                  {providerSelectOptions.map((option) => (
+                    <SelectItem
+                      key={option.value}
+                      value={option.value}
+                      className="rounded-lg text-xs"
+                    >
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <form
+                className="flex w-full items-center gap-1 sm:w-56"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  applyModel();
+                }}
+              >
+                <div className="relative flex-1">
+                  <Cpu
+                    aria-hidden="true"
+                    className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    value={modelDraft}
+                    onChange={(event) => setModelDraft(event.target.value)}
+                    placeholder="Filter model…"
+                    aria-label="Filter by model"
+                    className="h-9 rounded-lg pl-8 font-mono text-xs"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 rounded-lg px-2.5 text-xs"
+                  disabled={pending}
+                >
+                  Apply
+                </Button>
+              </form>
+
               <Select
                 value={status}
                 onValueChange={(value) =>
@@ -317,21 +469,147 @@ export function TraceExplorer({
                 }
               >
                 <SelectTrigger
-                  className="h-9 w-full sm:w-40"
+                  className="h-9 w-full rounded-lg text-xs sm:w-36"
                   aria-label="Filter by status"
                 >
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="rounded-lg">
                   {STATUS_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
+                    <SelectItem
+                      key={option.value}
+                      value={option.value}
+                      className="rounded-lg text-xs"
+                    >
                       {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+
+              <Button
+                type="button"
+                variant={loopsOnly ? "default" : "outline"}
+                size="sm"
+                aria-pressed={loopsOnly}
+                onClick={toggleLoops}
+                className="h-9 gap-1.5 rounded-lg text-xs"
+              >
+                <AlertTriangle aria-hidden="true" className="size-3.5" />
+                Loops (&ge;20 spans)
+              </Button>
             </div>
           </div>
+
+          {hasActiveFilters ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {query ? (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 rounded-lg text-[11px]"
+                >
+                  search: {query}
+                  <button
+                    type="button"
+                    aria-label="Clear search filter"
+                    className="ml-0.5 hover:text-foreground"
+                    onClick={() => {
+                      setQueryDraft("");
+                      pushParams((params) => params.delete("q"));
+                    }}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ) : null}
+              {status !== "all" ? (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 rounded-lg text-[11px]"
+                >
+                  status:{" "}
+                  {STATUS_OPTIONS.find((o) => o.value === status)?.label ??
+                    status}
+                  <button
+                    type="button"
+                    aria-label="Clear status filter"
+                    className="ml-0.5 hover:text-foreground"
+                    onClick={() =>
+                      pushParams((params) => params.delete("status"))
+                    }
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ) : null}
+              {model ? (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 rounded-lg font-mono text-[11px]"
+                >
+                  model: {model}
+                  <button
+                    type="button"
+                    aria-label="Clear model filter"
+                    className="ml-0.5 hover:text-foreground"
+                    onClick={() => {
+                      setModelDraft("");
+                      pushParams((params) => params.delete("model"));
+                    }}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ) : null}
+              {provider !== "all" ? (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 rounded-lg text-[11px]"
+                >
+                  provider:{" "}
+                  {providerSelectOptions.find((o) => o.value === provider)
+                    ?.label ?? provider}
+                  <button
+                    type="button"
+                    aria-label="Clear provider filter"
+                    className="ml-0.5 hover:text-foreground"
+                    onClick={() =>
+                      pushParams((params) => params.delete("provider"))
+                    }
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ) : null}
+              {loopsOnly ? (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 rounded-lg text-[11px]"
+                >
+                  loops (&ge;20 spans)
+                  <button
+                    type="button"
+                    aria-label="Clear loops filter"
+                    className="ml-0.5 hover:text-foreground"
+                    onClick={() =>
+                      pushParams((params) => params.delete("loops"))
+                    }
+                  >
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={clearFilters}
+              >
+                Clear all
+              </Button>
+            </div>
+          ) : null}
         </CardHeader>
         <CardContent className="pb-4">
           {loadError ? (
@@ -357,18 +635,36 @@ export function TraceExplorer({
                 showProject={!scopedToProject}
               />
 
-              {hasMore && nextCursor ? (
-                <div className="mt-4 flex justify-center">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() =>
-                      pushParams((params) => params.set("cursor", nextCursor))
-                    }
-                  >
-                    {pending ? "Loading…" : "Load more"}
-                  </Button>
+              {cursor || (hasMore && nextCursor) ? (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {cursor ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={pending}
+                      onClick={() =>
+                        pushParams((params) => params.delete("cursor"), {
+                          resetCursor: true,
+                        })
+                      }
+                    >
+                      First page
+                    </Button>
+                  ) : null}
+                  {hasMore && nextCursor ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={pending}
+                      onClick={() =>
+                        pushParams((params) => params.set("cursor", nextCursor), {
+                          resetCursor: false,
+                        })
+                      }
+                    >
+                      {pending ? "Loading…" : "Load more"}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
             </>

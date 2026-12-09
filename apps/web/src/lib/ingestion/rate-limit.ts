@@ -1,18 +1,17 @@
 /**
- * Distributed rate limiting for ingestion.
+ * Rate limiting for ingestion and auth endpoints.
  *
  * WHY NOT AN IN-MEMORY MAP
- *   On serverless, each request may land on a different instance. A per-process
- *   counter would let an attacker multiply their allowance by the number of
- *   warm instances, and would reset on every cold start. The default store is
- *   therefore Postgres, which every instance shares.
+ *   An in-memory counter resets on every restart and is not shared across
+ *   worker processes. The default store is therefore local SQLite
+ *   (`hx_rate_limits`), using atomic transactions (`BEGIN IMMEDIATE`).
  *
  * TRADE-OFF
- *   Postgres as a rate limiter is correct and needs no new infrastructure, but
- *   it puts write load on the primary database. It is appropriate for ingestion
- *   volumes in the thousands-per-minute range. Above that, move `RateLimitStore`
- *   to a Redis/Upstash implementation — the interface exists so this is a
- *   drop-in swap, not a rewrite.
+ *   SQLite as a rate limiter is self-contained and needs no extra services,
+ *   while keeping write load minimal for local and small self-hosted volumes.
+ *   For high-scale multi-node deployments, swap `RateLimitStore` to a
+ *   Redis/Upstash implementation — the interface exists so this is a drop-in
+ *   swap, not a rewrite.
  */
 
 export interface RateLimitDecision {

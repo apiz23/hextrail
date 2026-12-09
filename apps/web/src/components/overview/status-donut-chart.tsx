@@ -124,7 +124,7 @@ export function StatusDonutChart({
               {data.map((item) => (
                 <div key={item.status} className="flex items-center gap-1.5">
                   <span
-                    className="inline-block size-2.5 rounded-xs"
+                    className="inline-block size-2.5 rounded-lg"
                     style={{
                       backgroundColor: chartConfig[item.status].color,
                     }}

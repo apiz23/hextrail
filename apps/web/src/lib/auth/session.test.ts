@@ -1,13 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Session validation tests.
- *
- * `getSession` reads a cookie via `next/headers`, which is stubbed here so the
- * validation logic can be exercised without a running Next.js server. The
- * important cases are the negative ones: an expired, revoked, unknown or
- * orphaned session must all be indistinguishable from "not signed in".
- */
+import { getDb, resetSqliteClient } from "@/lib/db";
 
 const cookieValue = vi.hoisted(() => ({ current: undefined as string | undefined }));
 
@@ -20,158 +14,181 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
-const getServiceClientMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@/lib/supabase/service", () => ({
-  getServiceClient: getServiceClientMock,
-}));
-
-const { getSession, validateSessionToken, SESSION_COOKIE } = await import(
-  "./session"
-);
+const {
+  DEFAULT_LOCAL_PROJECT_NAME,
+  LOCAL_USER_EMAIL,
+  SESSION_COOKIE,
+  createUser,
+  ensureLocalUser,
+  getSession,
+  isAuthRequired,
+  signIn,
+  signOut,
+  signUp,
+  validateSessionToken,
+} = await import("./session");
 const { hashSessionToken } = await import("./password");
 
-const USER = {
-  id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-  email: "user@example.test",
-  display_name: "User",
-};
-
-/** Builds a client whose single `.maybeSingle()` resolves to `row`. */
-function clientReturning(row: unknown, error: unknown = null) {
-  const filters: [string, unknown][] = [];
-  const api = {
-    select: () => api,
-    eq: (column: string, value: unknown) => {
-      filters.push([column, value]);
-      return api;
-    },
-    maybeSingle: async () => ({ data: row, error }),
-  };
-  return { client: { from: () => api }, filters };
+function insertSession(
+  userId: string,
+  rawToken: string,
+  overrides: { expiresAt?: string; revokedAt?: string | null } = {},
+) {
+  const db = getDb();
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO hx_sessions (id, user_id, token_hash, expires_at, revoked_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    userId,
+    hashSessionToken(rawToken),
+    overrides.expiresAt ?? new Date(Date.now() + 60_000).toISOString(),
+    overrides.revokedAt ?? null,
+    now,
+  );
+  return id;
 }
 
-function sessionRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "session-1",
-    expires_at: new Date(Date.now() + 60_000).toISOString(),
-    revoked_at: null,
-    hx_users: USER,
-    ...overrides,
-  };
-}
+beforeEach(() => {
+  resetSqliteClient();
+  cookieValue.current = undefined;
+  delete process.env.HEXTRAIL_AUTH_MODE;
+  delete process.env.HEXTRAIL_PASSWORD;
+});
 
-describe("getSession", () => {
-  beforeEach(() => {
-    getServiceClientMock.mockReset();
-    cookieValue.current = undefined;
+afterEach(() => {
+  resetSqliteClient();
+  delete process.env.HEXTRAIL_AUTH_MODE;
+  delete process.env.HEXTRAIL_PASSWORD;
+});
+
+describe("zero-login local mode", () => {
+  it("defaults to local mode (isAuthRequired = false)", () => {
+    expect(isAuthRequired()).toBe(false);
   });
 
-  it("returns null when there is no cookie", async () => {
-    await expect(getSession()).resolves.toBeNull();
-    // No cookie means no database round trip.
-    expect(getServiceClientMock).not.toHaveBeenCalled();
+  it("auto-provisions local user and default project when no cookie is present", async () => {
+    const session = await getSession();
+    expect(session).not.toBeNull();
+    expect(session?.sessionId).toBe("local");
+    expect(session?.user.email).toBe(LOCAL_USER_EMAIL);
+
+    const db = getDb();
+    const projects = db
+      .prepare(`SELECT name FROM hx_projects WHERE owner_id = ?`)
+      .all(session!.user.id) as { name: string }[];
+    expect(projects.map((p) => p.name)).toEqual([DEFAULT_LOCAL_PROJECT_NAME]);
+
+    // Calling ensureLocalUser again is idempotent.
+    const second = ensureLocalUser();
+    expect(second.id).toBe(session!.user.id);
+    const projectsAfter = db
+      .prepare(`SELECT name FROM hx_projects WHERE owner_id = ?`)
+      .all(session!.user.id) as { name: string }[];
+    expect(projectsAfter).toHaveLength(1);
   });
 
-  it("returns the session for a valid cookie", async () => {
+  it("still honors a valid hx_session cookie in local mode", async () => {
+    const user = await createUser("custom@example.test", "supersecret123", "Custom");
     const token = "a".repeat(43);
+    const sessionId = insertSession(user.id, token);
     cookieValue.current = token;
-    getServiceClientMock.mockReturnValue(clientReturning(sessionRow()).client);
 
     const session = await getSession();
-    expect(session?.user.id).toBe(USER.id);
-    expect(session?.user.email).toBe(USER.email);
-    expect(session?.sessionId).toBe("session-1");
+    expect(session?.sessionId).toBe(sessionId);
+    expect(session?.user.id).toBe(user.id);
+    expect(session?.user.email).toBe("custom@example.test");
   });
+});
 
-  it("looks the session up by hash, never by the raw token", async () => {
-    const token = "b".repeat(43);
-    cookieValue.current = token;
-    const mock = clientReturning(sessionRow());
-    getServiceClientMock.mockReturnValue(mock.client);
-
-    await getSession();
-
-    expect(mock.filters).toContainEqual(["token_hash", hashSessionToken(token)]);
-    expect(mock.filters).not.toContainEqual(["token_hash", token]);
-  });
-
-  it("returns null for an unknown token", async () => {
-    cookieValue.current = "c".repeat(43);
-    getServiceClientMock.mockReturnValue(clientReturning(null).client);
+describe("required auth mode & HEXTRAIL_PASSWORD", () => {
+  it("enables auth when HEXTRAIL_AUTH_MODE=required", async () => {
+    process.env.HEXTRAIL_AUTH_MODE = "required";
+    expect(isAuthRequired()).toBe(true);
     await expect(getSession()).resolves.toBeNull();
   });
 
-  it("returns null on a database error", async () => {
-    cookieValue.current = "d".repeat(43);
-    getServiceClientMock.mockReturnValue(
-      clientReturning(null, { message: "connection refused" }).client,
-    );
+  it("enables auth when HEXTRAIL_PASSWORD is set and accepts it for local account", async () => {
+    process.env.HEXTRAIL_PASSWORD = "my-selfhost-password";
+    expect(isAuthRequired()).toBe(true);
+    await expect(getSession()).resolves.toBeNull();
+
+    const wrong = await signIn(LOCAL_USER_EMAIL, "wrong");
+    expect(wrong.ok).toBe(false);
+
+    const right = await signIn(LOCAL_USER_EMAIL, "my-selfhost-password");
+    expect(right.ok).toBe(true);
+    expect(right.user?.email).toBe(LOCAL_USER_EMAIL);
+    expect(right.token).toBeDefined();
+
+    cookieValue.current = right.token;
+    const session = await getSession();
+    expect(session?.user.email).toBe(LOCAL_USER_EMAIL);
+  });
+
+  it("returns null for an unknown token when auth is required", async () => {
+    process.env.HEXTRAIL_AUTH_MODE = "required";
+    cookieValue.current = "c".repeat(43);
     await expect(getSession()).resolves.toBeNull();
   });
 });
 
 describe("validateSessionToken", () => {
-  beforeEach(() => {
-    getServiceClientMock.mockReset();
-  });
-
   it("rejects a token that is too short to be real", async () => {
     await expect(validateSessionToken("short")).resolves.toBeNull();
-    expect(getServiceClientMock).not.toHaveBeenCalled();
-  });
-
-  it("rejects an empty token", async () => {
     await expect(validateSessionToken("")).resolves.toBeNull();
   });
 
-  it("accepts a live session", async () => {
-    getServiceClientMock.mockReturnValue(clientReturning(sessionRow()).client);
-    const session = await validateSessionToken("e".repeat(43));
-    expect(session).not.toBeNull();
+  it("accepts a live session and looks it up by SHA-256 hash", async () => {
+    const user = await createUser("user@example.test", "password123", "User");
+    const token = "e".repeat(43);
+    const sessionId = insertSession(user.id, token);
+
+    const session = await validateSessionToken(token);
+    expect(session?.sessionId).toBe(sessionId);
+    expect(session?.user.id).toBe(user.id);
+
+    // Raw token is never stored in hx_sessions.
+    const db = getDb();
+    const row = db
+      .prepare(`SELECT token_hash FROM hx_sessions WHERE id = ?`)
+      .get(sessionId) as { token_hash: string };
+    expect(row.token_hash).toBe(hashSessionToken(token));
+    expect(row.token_hash).not.toBe(token);
   });
 
   it("rejects an expired session", async () => {
-    getServiceClientMock.mockReturnValue(
-      clientReturning(
-        sessionRow({ expires_at: new Date(Date.now() - 1000).toISOString() }),
-      ).client,
-    );
-    await expect(validateSessionToken("f".repeat(43))).resolves.toBeNull();
+    const user = await createUser("exp@example.test", "password123");
+    const token = "f".repeat(43);
+    insertSession(user.id, token, {
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    await expect(validateSessionToken(token)).resolves.toBeNull();
   });
 
   it("rejects a revoked session even when unexpired", async () => {
-    getServiceClientMock.mockReturnValue(
-      clientReturning(
-        sessionRow({ revoked_at: new Date().toISOString() }),
-      ).client,
-    );
-    await expect(validateSessionToken("g".repeat(43))).resolves.toBeNull();
+    const user = await createUser("rev@example.test", "password123");
+    const token = "g".repeat(43);
+    insertSession(user.id, token, { revokedAt: new Date().toISOString() });
+    await expect(validateSessionToken(token)).resolves.toBeNull();
   });
 
-  it("rejects a session whose user row is gone", async () => {
-    getServiceClientMock.mockReturnValue(
-      clientReturning(sessionRow({ hx_users: null })).client,
-    );
-    await expect(validateSessionToken("h".repeat(43))).resolves.toBeNull();
-  });
+  it("supports signUp, duplicate email detection, signIn, and signOut", async () => {
+    const first = await signUp("alice@example.test", "password123", "Alice");
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
 
-  it("rejects exactly at the expiry boundary", async () => {
-    getServiceClientMock.mockReturnValue(
-      clientReturning(
-        sessionRow({ expires_at: new Date(Date.now() - 1).toISOString() }),
-      ).client,
-    );
-    await expect(validateSessionToken("i".repeat(43))).resolves.toBeNull();
-  });
+    const dup = await signUp("ALICE@EXAMPLE.TEST", "password123", "Alice 2");
+    expect(dup).toEqual({ ok: false, reason: "email_taken" });
 
-  it("accepts a session that expires in the future", async () => {
-    getServiceClientMock.mockReturnValue(
-      clientReturning(
-        sessionRow({ expires_at: new Date(Date.now() + 60_000).toISOString() }),
-      ).client,
-    );
-    await expect(validateSessionToken("j".repeat(43))).resolves.not.toBeNull();
+    expect(await validateSessionToken(first.token)).not.toBeNull();
+    await signOut(first.token);
+    expect(await validateSessionToken(first.token)).toBeNull();
+
+    const login = await signIn("alice@example.test", "password123");
+    expect(login.ok).toBe(true);
   });
 });
 

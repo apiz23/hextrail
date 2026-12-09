@@ -29,11 +29,82 @@ export interface TraceContext {
   span<TResult>(
     name: string,
     kind: SpanKind,
-    fn: () => Promise<TResult> | TResult,
+    fn: (ctx: TraceContext) => Promise<TResult> | TResult,
     options?: SpanOptions<TResult>,
   ): Promise<TResult>;
   /** Merges extra fields into trace-level metadata. */
   setMetadata(metadata: Record<string, unknown>): void;
+}
+
+interface AsyncLocalStorageLike<T> {
+  getStore(): T | undefined;
+  run<R>(store: T, callback: () => R): R;
+}
+
+type AsyncLocalStorageCtor = new <T>() => AsyncLocalStorageLike<T>;
+type AsyncHooksModule = { AsyncLocalStorage?: AsyncLocalStorageCtor };
+type ActiveSpanStore = ReadonlyMap<symbol, string>;
+
+interface ProcessLike {
+  getBuiltinModule?: (id: string) => unknown;
+  versions?: { node?: string };
+}
+
+let cachedAls: AsyncLocalStorageLike<ActiveSpanStore> | null | undefined;
+let alsInitPromise: Promise<AsyncLocalStorageLike<ActiveSpanStore> | null> | undefined;
+
+function tryCreateAlsSync(): AsyncLocalStorageLike<ActiveSpanStore> | null {
+  try {
+    const proc = (globalThis as { process?: ProcessLike }).process;
+    const mod = proc?.getBuiltinModule?.("node:async_hooks") as AsyncHooksModule | undefined;
+    if (typeof mod?.AsyncLocalStorage === "function") {
+      return new mod.AsyncLocalStorage<ActiveSpanStore>();
+    }
+  } catch {
+    // Runtime does not expose node:async_hooks via process.getBuiltinModule.
+  }
+  return null;
+}
+
+/**
+ * Lazily resolves a single shared `AsyncLocalStorage` instance when running in
+ * a Node-compatible runtime, without adding runtime dependencies or static
+ * `node:*` imports that break edge/browser bundlers.
+ */
+async function getAsyncLocalStorage(): Promise<AsyncLocalStorageLike<ActiveSpanStore> | null> {
+  if (cachedAls !== undefined) return cachedAls;
+
+  const syncAls = tryCreateAlsSync();
+  if (syncAls) {
+    cachedAls = syncAls;
+    return cachedAls;
+  }
+
+  if (!alsInitPromise) {
+    alsInitPromise = (async () => {
+      try {
+        const proc = (globalThis as { process?: ProcessLike }).process;
+        if (typeof proc?.versions?.node !== "string") {
+          return null;
+        }
+        const specifier = ["node", "async_hooks"].join(":");
+        const mod = (await import(
+          /* webpackIgnore: true */ /* @vite-ignore */ specifier
+        )) as AsyncHooksModule;
+        if (typeof mod?.AsyncLocalStorage === "function") {
+          return new mod.AsyncLocalStorage<ActiveSpanStore>();
+        }
+      } catch {
+        // AsyncLocalStorage unavailable in this runtime (e.g. edge workers without nodejs_compat).
+      }
+      return null;
+    })().then((instance) => {
+      cachedAls = instance;
+      return instance;
+    });
+  }
+
+  return alsInitPromise;
 }
 
 function makeId(prefix: string): string {
@@ -61,23 +132,24 @@ export async function traceAgent<T>(
   const startedAt = new Date().toISOString();
   const spans: SpanRecord[] = [];
   const metadata: Record<string, unknown> = { ...(options.metadata ?? {}) };
-  const parentStack: string[] = [];
+  const traceToken = Symbol("hextrail.trace");
+  const als = cachedAls !== undefined ? cachedAls : await getAsyncLocalStorage();
 
   let traceStatus: "ok" | "error" = "ok";
 
-  const ctx: TraceContext = {
+  const createContext = (boundParentSpanId?: string): TraceContext => ({
     traceId,
     setMetadata(extra) {
       Object.assign(metadata, extra);
     },
-    async span<TResult>(
+    span<TResult>(
       spanName: string,
       kind: SpanKind,
-      stepFn: () => Promise<TResult> | TResult,
+      stepFn: (ctx: TraceContext) => Promise<TResult> | TResult,
       spanOpts?: SpanOptions<TResult>,
     ): Promise<TResult> {
       const spanId = makeId("spn");
-      const parentSpanId = parentStack[parentStack.length - 1];
+      const parentSpanId = boundParentSpanId ?? als?.getStore()?.get(traceToken);
       const spanStart = new Date().toISOString();
       const record: SpanRecord = {
         spanId,
@@ -89,29 +161,39 @@ export async function traceAgent<T>(
         attributes: { ...(spanOpts?.attributes ?? {}) },
       };
       spans.push(record);
-      parentStack.push(spanId);
 
-      try {
-        const result = await stepFn();
-        record.endedAt = new Date().toISOString();
-        record.status = "ok";
-        if (spanOpts?.extractAttributes) {
-          record.attributes = {
-            ...record.attributes,
-            ...spanOpts.extractAttributes(result),
-          };
+      const childCtx = createContext(spanId);
+
+      const execute = async (): Promise<TResult> => {
+        try {
+          const result = await stepFn(childCtx);
+          record.endedAt = new Date().toISOString();
+          record.status = "ok";
+          if (spanOpts?.extractAttributes) {
+            record.attributes = {
+              ...record.attributes,
+              ...spanOpts.extractAttributes(result),
+            };
+          }
+          return result;
+        } catch (err) {
+          record.endedAt = new Date().toISOString();
+          record.status = "error";
+          record.error = toSpanError(err);
+          throw err;
         }
-        return result;
-      } catch (err) {
-        record.endedAt = new Date().toISOString();
-        record.status = "error";
-        record.error = toSpanError(err);
-        throw err;
-      } finally {
-        parentStack.pop();
+      };
+
+      if (als) {
+        const nextStore = new Map(als.getStore());
+        nextStore.set(traceToken, spanId);
+        return als.run(nextStore, execute);
       }
+      return execute();
     },
-  };
+  });
+
+  const ctx = createContext();
 
   try {
     return await fn(ctx);

@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { resetSqliteClient } from "@/lib/db";
 import {
   DEFAULT_RATE_LIMIT,
   rateLimitOptionsFromEnv,
   type RateLimitDecision,
 } from "./rate-limit";
-import { InMemoryRateLimitStore } from "./rate-limit-postgres";
+import {
+  InMemoryRateLimitStore,
+  SqliteRateLimitStore,
+} from "./rate-limit-store";
 
 describe("rateLimitOptionsFromEnv", () => {
   const original = { ...process.env };
@@ -112,12 +116,35 @@ describe("InMemoryRateLimitStore", () => {
   });
 
   it("allows a burst larger than the limit only up to the limit", async () => {
-    // Concurrency is not a real concern for the in-memory store, but the
-    // counting behaviour must still be exact.
     const results: RateLimitDecision[] = await Promise.all(
       Array.from({ length: 10 }, () => store.consume("burst", 4, 60)),
     );
     const allowed = results.filter((r) => r.allowed).length;
     expect(allowed).toBe(4);
+  });
+});
+
+describe("SqliteRateLimitStore", () => {
+  beforeEach(() => {
+    resetSqliteClient();
+  });
+
+  afterEach(() => {
+    resetSqliteClient();
+  });
+
+  it("atomically enforces limits in SQLite", async () => {
+    const store = new SqliteRateLimitStore();
+    const r1 = await store.consume("sqlite:k", 2, 60);
+    const r2 = await store.consume("sqlite:k", 2, 60);
+    const r3 = await store.consume("sqlite:k", 2, 60);
+
+    expect(r1.allowed).toBe(true);
+    expect(r1.remaining).toBe(1);
+    expect(r2.allowed).toBe(true);
+    expect(r2.remaining).toBe(0);
+    expect(r3.allowed).toBe(false);
+    expect(r3.remaining).toBe(0);
+    expect(r3.retryAfterSeconds).toBeGreaterThan(0);
   });
 });

@@ -9,12 +9,14 @@ import { useProject } from "@/components/project-context";
 
 interface SyncResponse {
   imported: number;
+  updated?: number;
   skipped: number;
   scanned: number;
   byProvider?: {
-    claude?: { imported: number };
-    codex?: { imported: number };
-    antigravity?: { imported: number };
+    claude?: { imported: number; updated?: number };
+    codex?: { imported: number; updated?: number };
+    antigravity?: { imported: number; updated?: number };
+    gemini?: { imported: number; updated?: number };
   };
 }
 
@@ -44,10 +46,15 @@ export function SyncLocalButton({
         return;
       }
       const data = (await res.json()) as SyncResponse;
-      if (data.imported > 0) {
+      const updated = data.updated ?? 0;
+      if (data.imported > 0 && updated > 0) {
+        setStatus(`+${data.imported} new · ${updated} updated`);
+      } else if (data.imported > 0) {
         setStatus(`+${data.imported} synced`);
+      } else if (updated > 0) {
+        setStatus(`${updated} updated`);
       } else if (data.scanned === 0) {
-        setStatus("No local logs found");
+        setStatus("No local sessions found");
       } else {
         setStatus("All up to date");
       }
@@ -76,11 +83,16 @@ export function SyncLocalButton({
         )}
         {pending ? "Syncing…" : label}
       </Button>
-      {status ? (
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {status}
-        </span>
-      ) : null}
+      <span
+        aria-live="polite"
+        className={
+          status
+            ? "text-xs text-muted-foreground tabular-nums"
+            : "sr-only"
+        }
+      >
+        {status ?? ""}
+      </span>
     </div>
   );
 }

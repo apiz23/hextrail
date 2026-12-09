@@ -1,0 +1,43 @@
+{
+  "name": "hextrail",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "100% local-first AI agent, token, and skills monitor on SQLite.",
+  "homepage": "https://github.com/apiz23/hextrail",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/apiz23/hextrail.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/apiz23/hextrail/issues"
+  },
+  "keywords": [
+    "hextrail",
+    "ai-agents",
+    "observability",
+    "sqlite",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "skills"
+  ],
+  "bin": {
+    "hextrail": "./bin/hextrail.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/bundle-web.mjs",
+    "test": "node --test test/cli.test.mjs",
+    "typecheck": "node --check bin/hextrail.mjs && node --check scripts/bundle-web.mjs"
+  }
+}

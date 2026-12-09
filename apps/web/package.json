@@ -14,11 +14,11 @@
   },
   "dependencies": {
     "@hextrail/sdk": "workspace:*",
-    "@supabase/supabase-js": "^2.117.3",
     "@tailwindcss/postcss": "^4.3.3",
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.4.0",
+    "geist": "^1.9.2",
     "lucide-react": "^1.55.0",
     "next": "^15.5.4",
     "radix-ui": "^1.8.0",

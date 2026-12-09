@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getSession } from "@/lib/auth/session";
+import { ingestTrace } from "@/lib/db";
 import { createProject, listProjects } from "@/lib/queries/traces";
-import { getServiceClient } from "@/lib/supabase/service";
 
 /**
  * One-click demo trace generator for local exploration.
@@ -69,7 +69,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-1_400_000),
       endedAt: iso(-1_397_850),
       environment: "local",
-      metadata: { channel: "web-chat", tier: "pro" },
+      provider: "openai",
+      metadata: { channel: "web-chat", tier: "pro", provider: "openai" },
       spans: [
         {
           externalSpanId: "spn_root",
@@ -120,7 +121,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-980_000),
       endedAt: iso(-976_400),
       environment: "local",
-      metadata: { cartItems: 2, currency: "USD" },
+      provider: "claude",
+      metadata: { cartItems: 2, currency: "USD", provider: "claude" },
       spans: [
         {
           externalSpanId: "spn_root",
@@ -165,7 +167,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-640_000),
       endedAt: iso(-637_900),
       environment: "local",
-      metadata: { repo: "hextrail", prNumber: 42 },
+      provider: "antigravity",
+      metadata: { repo: "hextrail", prNumber: 42, provider: "antigravity" },
       spans: [
         {
           externalSpanId: "spn_diff",
@@ -196,7 +199,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-360_000),
       endedAt: iso(-358_720),
       environment: "local",
-      metadata: { dialect: "sqlite" },
+      provider: "codex",
+      metadata: { dialect: "sqlite", provider: "codex" },
       spans: [
         {
           externalSpanId: "spn_chain",
@@ -237,7 +241,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-140_000),
       endedAt: iso(-138_200),
       environment: "local",
-      metadata: { corpus: "engineering-rfc" },
+      provider: "openai",
+      metadata: { corpus: "engineering-rfc", provider: "openai" },
       spans: [
         {
           externalSpanId: "spn_vec",
@@ -272,7 +277,8 @@ export async function POST(request: NextRequest) {
       startedAt: iso(-12_000),
       endedAt: null,
       environment: "local",
-      metadata: { topic: "local-first-observability" },
+      provider: "openai",
+      metadata: { topic: "local-first-observability", provider: "openai" },
       spans: [
         {
           externalSpanId: "spn_search",
@@ -298,22 +304,26 @@ export async function POST(request: NextRequest) {
     },
   ];
 
-  const supabase = getServiceClient();
   let createdCount = 0;
 
   for (const s of samples) {
-    const { error } = await supabase.rpc("hx_ingest_trace", {
-      p_project_id: project.id,
-      p_external_trace_id: s.externalTraceId,
-      p_name: s.name,
-      p_status: s.status,
-      p_started_at: s.startedAt,
-      p_ended_at: s.endedAt,
-      p_environment: s.environment,
-      p_metadata: s.metadata,
-      p_spans: s.spans,
-    });
-    if (!error) createdCount += 1;
+    try {
+      const res = ingestTrace({
+        projectId: project.id,
+        externalTraceId: s.externalTraceId,
+        name: s.name,
+        status: s.status,
+        startedAt: s.startedAt,
+        endedAt: s.endedAt,
+        environment: s.environment,
+        provider: s.provider,
+        metadata: s.metadata,
+        spans: s.spans,
+      });
+      if (res.inserted) createdCount += 1;
+    } catch {
+      // Skip any failed sample row.
+    }
   }
 
   return NextResponse.json(

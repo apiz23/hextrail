@@ -81,7 +81,7 @@ function Brand() {
     >
       <span
         aria-hidden="true"
-        className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground"
+        className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground"
       >
         <Hexagon className="size-4" />
       </span>
@@ -106,7 +106,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0",
               active &&
                 "bg-accent font-medium text-accent-foreground",
             )}
@@ -129,7 +129,7 @@ function TimeRangeSelect() {
       onValueChange={(value) => setRange(value as TimeRangeKey)}
     >
       <SelectTrigger
-        className="h-9 w-[152px] gap-1.5 text-xs"
+        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[168px]"
         aria-label="Time range"
       >
         <Clock aria-hidden="true" className="size-3.5 opacity-60" />
@@ -158,7 +158,7 @@ function ProjectSelect() {
       onValueChange={(value) => setProjectId(value === "all" ? null : value)}
     >
       <SelectTrigger
-        className="h-9 w-[176px] gap-1.5 text-xs"
+        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[168px]"
         aria-label="Select project"
       >
         <FolderKanban aria-hidden="true" className="size-3.5 opacity-60" />
@@ -176,8 +176,7 @@ function ProjectSelect() {
   );
 }
 
-function SignedInBadge({ storageMode }: { storageMode: "sqlite" | "supabase" }) {
-  const isSqlite = storageMode === "sqlite";
+function SignedInBadge({ dbPath }: { dbPath?: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -185,19 +184,25 @@ function SignedInBadge({ storageMode }: { storageMode: "sqlite" | "supabase" }) 
           variant="outline"
           className="hidden border-success/30 bg-success/10 text-success sm:inline-flex"
         >
-          {isSqlite ? "Local SQLite" : "Supabase Live"}
+          Local SQLite
         </Badge>
       </TooltipTrigger>
       <TooltipContent>
-        {isSqlite
-          ? "Running locally on SQLite (.hextrail/hextrail.db). Data stays on your machine."
-          : "Connected to Supabase Postgres. Data below is persisted."}
+        {dbPath
+          ? `Running locally on SQLite (${dbPath}). Data stays on your machine.`
+          : "Running locally on SQLite. Data stays on your machine."}
       </TooltipContent>
     </Tooltip>
   );
 }
 
-function AccountMenu({ user }: { user: ShellUser }) {
+function AccountMenu({
+  user,
+  authRequired,
+}: {
+  user: ShellUser;
+  authRequired: boolean;
+}) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
 
@@ -220,11 +225,12 @@ function AccountMenu({ user }: { user: ShellUser }) {
         <Button
           variant="ghost"
           size="sm"
-          className="gap-2 text-xs text-muted-foreground"
+          aria-label="Account menu"
+          className="min-h-10 min-w-10 gap-2 rounded-lg text-xs text-muted-foreground sm:min-h-8 sm:min-w-0"
         >
           <span
             aria-hidden="true"
-            className="grid size-5 place-items-center rounded-full bg-muted text-[10px] font-semibold text-foreground"
+            className="grid size-5 place-items-center rounded-lg bg-muted text-[10px] font-semibold text-foreground"
           >
             {initial}
           </span>
@@ -248,11 +254,15 @@ function AccountMenu({ user }: { user: ShellUser }) {
             Settings
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onSignOut} disabled={signingOut}>
-          <LogOut aria-hidden="true" className="size-4" />
-          {signingOut ? "Signing out…" : "Sign out"}
-        </DropdownMenuItem>
+        {authRequired ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onSignOut} disabled={signingOut}>
+              <LogOut aria-hidden="true" className="size-4" />
+              {signingOut ? "Signing out…" : "Sign out"}
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -260,68 +270,88 @@ function AccountMenu({ user }: { user: ShellUser }) {
 
 function TopBar({
   user,
-  storageMode,
+  dbPath,
+  authRequired,
 }: {
   user: ShellUser;
-  storageMode: "sqlite" | "supabase";
+  dbPath?: string;
+  authRequired: boolean;
 }) {
   const pathname = usePathname();
+  const { projects } = useProject();
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:px-6">
-      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="md:hidden"
-            aria-label="Open navigation menu"
-          >
-            <Menu aria-hidden="true" className="size-5" />
-          </Button>
-        </SheetTrigger>
-        <SheetContent side="left" className="w-64 p-0">
-          <SheetHeader className="sr-only">
-            <SheetTitle>Navigation</SheetTitle>
-          </SheetHeader>
-          <div className="flex flex-col gap-6 p-4">
-            <Brand />
-            <SidebarNav onNavigate={() => setMenuOpen(false)} />
+    <>
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur sm:gap-3 sm:px-4 md:px-6">
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <SheetTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="min-h-11 min-w-11 shrink-0 rounded-lg md:hidden"
+              aria-label="Open navigation menu"
+            >
+              <Menu aria-hidden="true" className="size-5" />
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="w-64 p-0">
+            <SheetHeader className="sr-only">
+              <SheetTitle>Navigation</SheetTitle>
+            </SheetHeader>
+            <div className="flex flex-col gap-6 p-4">
+              <Brand />
+              <SidebarNav onNavigate={() => setMenuOpen(false)} />
+            </div>
+          </SheetContent>
+        </Sheet>
+
+        <div className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span className="hidden text-muted-foreground sm:inline">Workspace</span>
+          <span aria-hidden="true" className="hidden text-muted-foreground/60 sm:inline">
+            /
+          </span>
+          <span className="truncate font-medium text-foreground">
+            {pageTitle(pathname)}
+          </span>
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+          <SignedInBadge dbPath={dbPath} />
+          <div className="hidden items-center gap-2 md:flex">
+            <ProjectSelect />
+            <TimeRangeSelect />
           </div>
-        </SheetContent>
-      </Sheet>
+          <ThemeSwitcher />
+          <AccountMenu user={user} authRequired={authRequired} />
+        </div>
+      </header>
 
-      <div className="flex min-w-0 items-center gap-1.5 text-sm">
-        <span className="hidden text-muted-foreground sm:inline">Workspace</span>
-        <span aria-hidden="true" className="hidden text-muted-foreground/60 sm:inline">
-          /
-        </span>
-        <span className="truncate font-medium text-foreground">
-          {pageTitle(pathname)}
-        </span>
-      </div>
-
-      <div className="ml-auto flex items-center gap-2">
-        <SignedInBadge storageMode={storageMode} />
+      <div
+        className={cn(
+          "grid gap-2 border-b bg-background/95 px-4 py-2 md:hidden",
+          projects.length > 1 ? "grid-cols-2" : "grid-cols-1",
+        )}
+      >
         <ProjectSelect />
         <TimeRangeSelect />
-        <ThemeSwitcher />
-        <AccountMenu user={user} />
       </div>
-    </header>
+    </>
   );
 }
 
 export function AppShell({
   user,
   projects,
-  storageMode = "sqlite",
+  dbPath,
+  authRequired = false,
   children,
 }: {
   user: ShellUser;
   projects: readonly { id: string; name: string }[];
-  storageMode?: "sqlite" | "supabase";
+  storageMode?: "sqlite";
+  dbPath?: string;
+  authRequired?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -331,7 +361,7 @@ export function AppShell({
           <div className="flex min-h-screen w-full">
             <a
               href="#main"
-              className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-lg"
+              className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-lg"
             >
               Skip to content
             </a>
@@ -351,7 +381,7 @@ export function AppShell({
             </aside>
 
             <div className="flex min-w-0 flex-1 flex-col">
-              <TopBar user={user} storageMode={storageMode} />
+              <TopBar user={user} dbPath={dbPath} authRequired={authRequired} />
               <main
                 id="main"
                 className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-6"

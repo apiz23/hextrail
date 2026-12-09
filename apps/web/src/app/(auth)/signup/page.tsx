@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { SignupForm } from "@/app/(auth)/signup/signup-form";
+import { isSignupAllowed } from "@/lib/auth/cookie";
 import { getSession } from "@/lib/auth/session";
 import { safeNext } from "@/lib/auth/next-path";
 
@@ -22,6 +23,8 @@ export default async function SignupPage({
 }: {
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
+  if (!isSignupAllowed()) redirect("/login");
+
   const session = await getSession();
   if (session) redirect("/");
 
@@ -33,7 +36,7 @@ export default async function SignupPage({
         <CardHeader className="space-y-2">
           <span
             aria-hidden="true"
-            className="grid size-9 place-items-center rounded-md bg-primary text-primary-foreground"
+            className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground"
           >
             <Hexagon className="size-5" />
           </span>

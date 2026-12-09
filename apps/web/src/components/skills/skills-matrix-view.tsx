@@ -3,10 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   CopyPlus,
   Cpu,
-  Layers,
+  FileCode2,
+  GitCompareArrows,
   Loader2,
   Minus,
   Puzzle,
@@ -32,6 +35,13 @@ import {
 } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -43,6 +53,11 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RefreshButton } from "@/components/states/refresh-button";
 import { StatePanel } from "@/components/states/state-panel";
 import { SyncLocalButton } from "@/components/overview/sync-local-button";
+import {
+  SkillInspectorSheet,
+  formatUsageSummary,
+  type SkillUsageStat,
+} from "@/components/skills/skill-inspector-sheet";
 import type {
   ProviderId,
   SkillsDiscoveryResult,
@@ -54,6 +69,7 @@ const PROVIDER_COLORS: Record<ProviderId, string> = {
   antigravity: "var(--chart-1)",
   agents: "var(--chart-4)",
   cursor: "var(--chart-5)",
+  opencode: "var(--primary)",
   workspace: "var(--muted-foreground)",
 };
 
@@ -66,14 +82,60 @@ const chartConfig = {
 
 export function SkillsMatrixView({
   discovery,
+  skillUsage,
 }: {
   discovery: SkillsDiscoveryResult;
+  skillUsage?: Record<string, SkillUsageStat>;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "missing" | "synced">("all");
+  const [filter, setFilter] = useState<"all" | "missing" | "drifted" | "synced">(
+    "all",
+  );
   const [syncingKey, setSyncingKey] = useState<string | null>(null);
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [bulkSyncing, setBulkSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+
+  const activeProviders = useMemo(
+    () => discovery.providers.filter((p) => p.detected),
+    [discovery.providers],
+  );
+
+  const syncableProviders = useMemo(
+    () => activeProviders.filter((p) => p.id !== "workspace"),
+    [activeProviders],
+  );
+
+  const [bulkTarget, setBulkTarget] = useState<ProviderId | "">(() => {
+    const withGaps = syncableProviders.find((p) =>
+      discovery.skills.some(
+        (s) => !s.providers[p.id]?.installed && s.installedCount > 0,
+      ),
+    );
+    return withGaps?.id ?? syncableProviders[0]?.id ?? "";
+  });
+
+  const resolvedBulkTarget = useMemo(() => {
+    if (
+      bulkTarget &&
+      syncableProviders.some((p) => p.id === bulkTarget)
+    ) {
+      return bulkTarget;
+    }
+    return syncableProviders[0]?.id ?? "";
+  }, [bulkTarget, syncableProviders]);
+
+  const missingOnBulkTarget = useMemo(() => {
+    if (!resolvedBulkTarget) return 0;
+    return discovery.skills.filter(
+      (s) =>
+        !s.providers[resolvedBulkTarget]?.installed && s.installedCount > 0,
+    ).length;
+  }, [discovery.skills, resolvedBulkTarget]);
 
   async function onSyncSkill(
     skillId: string,
@@ -93,21 +155,78 @@ export function SkillsMatrixView({
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        setSyncNotice(body?.error?.message ?? `Could not copy ${skillName}.`);
+        setSyncNotice({
+          tone: "error",
+          text: body?.error?.message ?? `Could not copy ${skillName}.`,
+        });
         return;
       }
-      setSyncNotice(`Copied "${skillName}" to ${targetLabel}.`);
+      setSyncNotice({
+        tone: "success",
+        text: `Copied "${skillName}" to ${targetLabel}.`,
+      });
       router.refresh();
     } catch {
-      setSyncNotice("Could not reach server.");
+      setSyncNotice({ tone: "error", text: "Could not reach server." });
     } finally {
       setSyncingKey(null);
     }
   }
 
-  const activeProviders = useMemo(
-    () => discovery.providers.filter((p) => p.detected),
-    [discovery.providers],
+  async function onBulkSync() {
+    if (!resolvedBulkTarget) return;
+    const targetLabel =
+      syncableProviders.find((p) => p.id === resolvedBulkTarget)?.label ??
+      resolvedBulkTarget;
+    setBulkSyncing(true);
+    setSyncNotice(null);
+    try {
+      const res = await fetch("/api/skills/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "bulk",
+          targetProvider: resolvedBulkTarget,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setSyncNotice({
+          tone: "error",
+          text: body?.error?.message ?? `Bulk sync to ${targetLabel} failed.`,
+        });
+        return;
+      }
+      const syncedCount = Array.isArray(body?.synced) ? body.synced.length : 0;
+      const skippedCount = Array.isArray(body?.skipped) ? body.skipped.length : 0;
+      const errorCount = Array.isArray(body?.errors) ? body.errors.length : 0;
+      setSyncNotice({
+        tone: errorCount > 0 && syncedCount === 0 ? "error" : "success",
+        text: `Bulk sync to ${targetLabel}: ${syncedCount} synced, ${skippedCount} skipped${
+          errorCount > 0 ? `, ${errorCount} errors` : ""
+        }.`,
+      });
+      router.refresh();
+    } catch {
+      setSyncNotice({ tone: "error", text: "Could not reach server." });
+    } finally {
+      setBulkSyncing(false);
+    }
+  }
+
+  const missingCount = useMemo(
+    () =>
+      discovery.skills.filter((s) => s.missingProviders.length > 0).length,
+    [discovery.skills],
+  );
+  const driftedCount = useMemo(
+    () => discovery.skills.filter((s) => s.hasDrift).length,
+    [discovery.skills],
+  );
+  const syncedCount = useMemo(
+    () =>
+      discovery.skills.filter((s) => s.missingProviders.length === 0).length,
+    [discovery.skills],
   );
 
   const filteredSkills = useMemo(() => {
@@ -116,16 +235,30 @@ export function SkillsMatrixView({
       if (filter === "missing" && skill.missingProviders.length === 0) {
         return false;
       }
+      if (filter === "drifted" && !skill.hasDrift) {
+        return false;
+      }
       if (filter === "synced" && skill.missingProviders.length > 0) {
         return false;
       }
       if (!q) return true;
       return (
         skill.name.toLowerCase().includes(q) ||
+        skill.id.toLowerCase().includes(q) ||
         (skill.description?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [discovery.skills, filter, query]);
+
+  const selectedSkill = useMemo(
+    () =>
+      selectedSkillId
+        ? discovery.skills.find((s) => s.id === selectedSkillId) ?? null
+        : null,
+    [discovery.skills, selectedSkillId],
+  );
+
+  const hasUsageData = skillUsage !== undefined;
 
   const kpis = [
     {
@@ -133,24 +266,38 @@ export function SkillsMatrixView({
       value: discovery.summary.detectedProviders,
       hint: activeProviders.map((p) => p.label).join(", ") || "None detected",
       icon: Cpu,
+      highlight: false,
     },
     {
       label: "Unique skills",
       value: discovery.summary.totalUniqueSkills,
-      hint: "Discovered from SKILL.md files on this machine",
+      hint: `${discovery.summary.providerOnly} single-provider only`,
       icon: Puzzle,
+      highlight: false,
     },
     {
       label: "Synced across all",
       value: discovery.summary.syncedAcrossAll,
       hint: "Present on every detected provider",
       icon: Sparkles,
+      highlight: false,
     },
     {
-      label: "Provider-only",
-      value: discovery.summary.providerOnly,
-      hint: "Installed on only 1 provider (e.g. Codex-only)",
-      icon: Layers,
+      label: "Drifted skills",
+      value: discovery.summary.driftedSkills,
+      hint:
+        discovery.summary.driftedSkills > 0
+          ? "Content hash differs across providers"
+          : "All shared copies match",
+      icon: GitCompareArrows,
+      highlight: discovery.summary.driftedSkills > 0,
+    },
+    {
+      label: "Prompt footprint",
+      value: `~${discovery.summary.totalPromptTokens.toLocaleString()}`,
+      hint: "Estimated SKILL.md tokens across library",
+      icon: FileCode2,
+      highlight: false,
     },
   ];
 
@@ -159,11 +306,11 @@ export function SkillsMatrixView({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">
-            Providers &amp; Skills
+            Providers &amp; Skills Hub
           </h1>
           <p className="text-sm text-muted-foreground">
-            See which AI coding providers are installed on your machine and
-            which skills each provider has.
+            Inspect SKILL.md definitions, audit frontmatter &amp; token
+            footprint, detect drift across providers, and sync skills locally.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -173,22 +320,28 @@ export function SkillsMatrixView({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {kpis.map((card) => {
           const Icon = card.icon;
           return (
-            <Card key={card.label}>
+            <Card key={card.label} className="rounded-lg">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium text-muted-foreground">
                   {card.label}
                 </CardTitle>
                 <Icon
                   aria-hidden="true"
-                  className="size-4 text-muted-foreground"
+                  className={`size-4 ${
+                    card.highlight ? "text-warning" : "text-muted-foreground"
+                  }`}
                 />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                <div
+                  className={`text-2xl font-semibold tracking-tight tabular-nums ${
+                    card.highlight ? "text-warning" : ""
+                  }`}
+                >
                   {card.value}
                 </div>
                 <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -202,12 +355,12 @@ export function SkillsMatrixView({
 
       {/* Chart + Provider badges */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+        <Card className="rounded-lg lg:col-span-2">
           <CardHeader className="pb-2">
             <CardTitle>Skills per provider</CardTitle>
             <CardDescription>
               Read-only local scan of standard skill folders (~/.claude,
-              ~/.codex, ~/.agents, Antigravity, Cursor).
+              ~/.codex, ~/.agents, Antigravity, Cursor, OpenCode).
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-2">
@@ -240,11 +393,7 @@ export function SkillsMatrixView({
                     cursor={{ fill: "var(--muted)", opacity: 0.35 }}
                     content={<ChartTooltipContent />}
                   />
-                  <Bar
-                    dataKey="skillCount"
-                    radius={0}
-                    maxBarSize={48}
-                  >
+                  <Bar dataKey="skillCount" radius={0} maxBarSize={48}>
                     {activeProviders.map((p) => (
                       <Cell key={p.id} fill={PROVIDER_COLORS[p.id]} />
                     ))}
@@ -255,22 +404,22 @@ export function SkillsMatrixView({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="rounded-lg">
           <CardHeader className="pb-2">
             <CardTitle>Detected providers</CardTitle>
             <CardDescription>
               Status of local agent configs on this PC.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2.5 pt-2">
+          <CardContent className="space-y-2 pt-2">
             {discovery.providers.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 border px-3 py-2 text-xs"
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className="inline-block size-2 rounded-full"
+                    className="inline-block size-2"
                     style={{
                       backgroundColor: p.detected
                         ? PROVIDER_COLORS[p.id]
@@ -281,7 +430,7 @@ export function SkillsMatrixView({
                   <span className="font-medium text-foreground">{p.label}</span>
                 </div>
                 {p.detected ? (
-                  <Badge variant="secondary" className="tabular-nums">
+                  <Badge variant="secondary" className="rounded-lg tabular-nums">
                     {p.skillCount} skill{p.skillCount === 1 ? "" : "s"}
                   </Badge>
                 ) : (
@@ -293,18 +442,86 @@ export function SkillsMatrixView({
         </Card>
       </div>
 
+      {/* Bulk Sync Bar */}
+      {syncableProviders.length > 0 && discovery.skills.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border bg-card px-4 py-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+              Bulk Sync
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Non-destructively copy all missing skills into a detected provider
+              (existing copies are never overwritten).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={resolvedBulkTarget}
+              onValueChange={(v) => setBulkTarget(v as ProviderId)}
+            >
+              <SelectTrigger
+                size="sm"
+                className="h-8 rounded-lg text-xs"
+                aria-label="Select target provider for bulk sync"
+              >
+                <SelectValue placeholder="Target provider" />
+              </SelectTrigger>
+              <SelectContent className="rounded-lg">
+                {syncableProviders.map((p) => (
+                  <SelectItem
+                    key={p.id}
+                    value={p.id}
+                    className="rounded-lg text-xs"
+                  >
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 rounded-lg text-xs"
+              disabled={
+                bulkSyncing ||
+                !resolvedBulkTarget ||
+                missingOnBulkTarget === 0
+              }
+              onClick={onBulkSync}
+            >
+              {bulkSyncing ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <CopyPlus className="size-3.5" />
+              )}
+              Sync all missing to{" "}
+              {syncableProviders.find((p) => p.id === resolvedBulkTarget)
+                ?.label ?? resolvedBulkTarget}{" "}
+              ({missingOnBulkTarget})
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Provider x Skills Matrix */}
-      <Card>
+      <Card className="rounded-lg">
         <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle>Skill matrix by provider</CardTitle>
             <CardDescription>
-              Spot which skills are installed on Codex, Claude Code, or
-              Antigravity — click Copy on any gap to sync it locally.
+              Select any skill to inspect SKILL.md, review frontmatter lints,
+              compare drifted versions, or remove a copy.
             </CardDescription>
             {syncNotice ? (
-              <p className="mt-1 text-xs font-medium text-success" role="status">
-                {syncNotice}
+              <p
+                className={`mt-1.5 text-xs font-medium ${
+                  syncNotice.tone === "error"
+                    ? "text-destructive"
+                    : "text-success"
+                }`}
+                role="status"
+              >
+                {syncNotice.text}
               </p>
             ) : null}
           </div>
@@ -318,25 +535,42 @@ export function SkillsMatrixView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search skills…"
-                className="h-8 pl-8 text-xs"
+                aria-label="Search skills"
+                className="h-8 rounded-lg pl-8 text-xs"
               />
             </div>
-            <Tabs
-              value={filter}
-              onValueChange={(v) => setFilter(v as "all" | "missing" | "synced")}
-            >
-              <TabsList className="h-8">
-                <TabsTrigger value="all" className="px-2.5 text-xs">
-                  All ({discovery.skills.length})
-                </TabsTrigger>
-                <TabsTrigger value="missing" className="px-2.5 text-xs">
-                  Gaps
-                </TabsTrigger>
-                <TabsTrigger value="synced" className="px-2.5 text-xs">
-                  Synced
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <div className="max-w-full overflow-x-auto">
+              <Tabs
+                value={filter}
+                onValueChange={(v) =>
+                  setFilter(v as "all" | "missing" | "drifted" | "synced")
+                }
+              >
+                <TabsList className="h-8 rounded-lg">
+                  <TabsTrigger value="all" className="rounded-lg px-2.5 text-xs">
+                    All ({discovery.skills.length})
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="missing"
+                    className="rounded-lg px-2.5 text-xs"
+                  >
+                    Missing ({missingCount})
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="drifted"
+                    className="rounded-lg px-2.5 text-xs"
+                  >
+                    Drifted ({driftedCount})
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="synced"
+                    className="rounded-lg px-2.5 text-xs"
+                  >
+                    Synced ({syncedCount})
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -347,11 +581,11 @@ export function SkillsMatrixView({
               description="Try clearing the search box or switching the filter tab."
             />
           ) : (
-            <div className="overflow-x-auto rounded-md border">
+            <div className="overflow-x-auto border">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="min-w-[220px]">Skill</TableHead>
+                    <TableHead className="min-w-[260px]">Skill</TableHead>
                     {activeProviders.map((p) => (
                       <TableHead key={p.id} className="text-center">
                         {p.label}
@@ -360,95 +594,178 @@ export function SkillsMatrixView({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredSkills.map((skill) => (
-                    <TableRow key={skill.id}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-medium text-foreground">
-                            {skill.name}
-                          </span>
-                          {skill.installedCount === 1 ? (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] font-normal"
-                            >
-                              1 provider only
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {skill.description ? (
-                          <p className="mt-0.5 line-clamp-1 max-w-md text-xs text-muted-foreground">
-                            {skill.description}
-                          </p>
-                        ) : null}
-                      </TableCell>
-                      {activeProviders.map((p) => {
-                        const has = skill.providers[p.id].installed;
-                        const sourceProvider = (
-                          Object.keys(skill.providers) as ProviderId[]
-                        ).find((pid) => skill.providers[pid].installed);
-                        const canCopy =
-                          !has &&
-                          p.id !== "workspace" &&
-                          sourceProvider !== undefined;
-                        const cellKey = `${skill.id}:${p.id}`;
-                        const busy = syncingKey === cellKey;
+                  {filteredSkills.map((skill) => {
+                    const usage =
+                      skillUsage?.[skill.id] ?? skillUsage?.[skill.name];
 
-                        return (
-                          <TableCell key={p.id} className="text-center">
-                            {has ? (
-                              <CheckCircle2
-                                aria-label={`Installed on ${p.label}`}
-                                className="mx-auto size-4 text-success"
-                              />
-                            ) : canCopy ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                                disabled={syncingKey !== null}
-                                title={`Copy "${skill.name}" from ${sourceProvider} to ${p.label}`}
-                                onClick={() =>
-                                  onSyncSkill(
-                                    skill.id,
-                                    skill.name,
-                                    sourceProvider,
-                                    p.id,
-                                    p.label,
-                                  )
-                                }
+                    return (
+                      <TableRow
+                        key={skill.id}
+                        className="transition-colors hover:bg-muted/40"
+                      >
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSkillId(skill.id)}
+                              className="cursor-pointer rounded-lg text-left font-mono text-xs font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              {skill.name}
+                            </button>
+                            <Badge
+                              variant="secondary"
+                              className="h-4 rounded-lg px-1.5 font-mono text-[10px] font-normal tabular-nums"
+                            >
+                              ~{skill.estimatedTokens.toLocaleString()} tok
+                            </Badge>
+                            {skill.hasDrift ? (
+                              <Badge className="h-4 rounded-lg border border-warning/40 bg-warning/15 px-1.5 text-[10px] font-medium text-warning">
+                                <GitCompareArrows className="size-2.5" />
+                                Drifted
+                              </Badge>
+                            ) : null}
+                            {skill.frontmatterIssues.length > 0 ? (
+                              <Badge
+                                variant="outline"
+                                title={skill.frontmatterIssues.join("; ")}
+                                className="h-4 rounded-lg border-warning/40 bg-warning/10 px-1.5 text-[10px] font-normal text-warning"
                               >
-                                {busy ? (
-                                  <Loader2
-                                    aria-hidden="true"
-                                    className="size-3 animate-spin"
+                                <AlertTriangle className="size-2.5" />
+                                {skill.frontmatterIssues.length}
+                              </Badge>
+                            ) : null}
+                            {skill.installedCount === 1 ? (
+                              <Badge
+                                variant="outline"
+                                className="h-4 rounded-lg px-1.5 text-[10px] font-normal"
+                              >
+                                1 provider
+                              </Badge>
+                            ) : null}
+                            {hasUsageData ? (
+                              <Badge
+                                variant="outline"
+                                className={`h-4 rounded-lg px-1.5 text-[10px] font-normal tabular-nums ${
+                                  usage && usage.count > 0
+                                    ? "border-primary/40 text-primary"
+                                    : "text-muted-foreground"
+                                }`}
+                              >
+                                {formatUsageSummary(usage)}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          {skill.description ? (
+                            <p className="mt-0.5 line-clamp-1 max-w-md text-xs text-muted-foreground">
+                              {skill.description}
+                            </p>
+                          ) : null}
+                        </TableCell>
+                        {activeProviders.map((p) => {
+                          const status = skill.providers[p.id];
+                          const has = status.installed;
+                          const sourceProvider = (
+                            Object.keys(skill.providers) as ProviderId[]
+                          ).find((pid) => skill.providers[pid].installed);
+                          const canCopy =
+                            !has &&
+                            p.id !== "workspace" &&
+                            sourceProvider !== undefined;
+                          const cellKey = `${skill.id}:${p.id}`;
+                          const busy = syncingKey === cellKey;
+
+                          return (
+                            <TableCell key={p.id} className="text-center">
+                              {has ? (
+                                <span
+                                  className="inline-flex items-center justify-center gap-1"
+                                  title={
+                                    skill.hasDrift && status.contentHash
+                                      ? `${p.label} · sha256:${status.contentHash.slice(0, 8)}`
+                                      : `Installed on ${p.label}`
+                                  }
+                                >
+                                  <CheckCircle2
+                                    aria-label={`Installed on ${p.label}`}
+                                    className={`size-4 ${
+                                      skill.hasDrift
+                                        ? "text-warning"
+                                        : "text-success"
+                                    }`}
                                   />
-                                ) : (
-                                  <CopyPlus
-                                    aria-hidden="true"
-                                    className="size-3"
-                                  />
-                                )}
-                                Copy
-                              </Button>
-                            ) : (
-                              <Minus
-                                aria-label={`Not installed on ${p.label}`}
-                                className="mx-auto size-4 text-muted-foreground/35"
-                              />
-                            )}
-                          </TableCell>
-                        );
-                      })}
-                    </TableRow>
-                  ))}
+                                </span>
+                              ) : canCopy ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 gap-1 rounded-lg px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                  disabled={syncingKey !== null || bulkSyncing}
+                                  title={`Copy "${skill.name}" from ${sourceProvider} to ${p.label}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void onSyncSkill(
+                                      skill.id,
+                                      skill.name,
+                                      sourceProvider,
+                                      p.id,
+                                      p.label,
+                                    );
+                                  }}
+                                >
+                                  {busy ? (
+                                    <Loader2
+                                      aria-hidden="true"
+                                      className="size-3 animate-spin"
+                                    />
+                                  ) : (
+                                    <CopyPlus
+                                      aria-hidden="true"
+                                      className="size-3"
+                                    />
+                                  )}
+                                  Copy
+                                </Button>
+                              ) : (
+                                <Minus
+                                  aria-label={`Not installed on ${p.label}`}
+                                  className="mx-auto size-4 text-muted-foreground/35"
+                                />
+                              )}
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
           )}
+          <p className="mt-2 flex items-center gap-1 text-[11px] text-muted-foreground">
+            <ArrowRight className="size-3" />
+            Tip: Click any row to open the Skill Inspector, diff drifted
+            providers, or remove a local copy.
+          </p>
         </CardContent>
       </Card>
+
+      <SkillInspectorSheet
+        skill={selectedSkill}
+        providers={discovery.providers}
+        providerColors={PROVIDER_COLORS}
+        usage={
+          selectedSkill
+            ? skillUsage?.[selectedSkill.id] ?? skillUsage?.[selectedSkill.name]
+            : undefined
+        }
+        hasUsageData={hasUsageData}
+        open={selectedSkill !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedSkillId(null);
+        }}
+        onRefresh={() => router.refresh()}
+      />
     </div>
   );
 }

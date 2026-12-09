@@ -1,30 +1,26 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { ApiKeysCard } from "@/components/api-keys/api-keys-card";
+import { LocalStorageCard } from "@/components/settings/local-storage-card";
+import { PricingOverridesCard } from "@/components/settings/pricing-overrides-card";
 import { QuickConnectCard } from "@/components/settings/quick-connect-card";
 import { StatePanel } from "@/components/states/state-panel";
 import { listApiKeys } from "@/lib/api-keys/keys";
+import { isAuthRequired } from "@/lib/auth/session";
+import { getAllSettings, getDbStats } from "@/lib/db";
 import {
   loadDashboardContext,
   type DashboardSearchParams,
 } from "@/lib/queries/dashboard";
-import { getStorageMode } from "@/lib/supabase/service";
+import { getBackgroundSyncStatus } from "@/lib/sync/background-sync";
 
 /**
  * Settings.
  *
- * Shows the signed-in account and full API key management for the user's
- * projects. The raw key is not recoverable: only its SHA-256 hash is stored,
- * so there is nothing on this page that could leak a usable credential.
+ * Shows local SQLite storage & retention controls, custom model pricing
+ * overrides, API key management, and SDK/OTLP quick connect snippets.
  */
 
 export const dynamic = "force-dynamic";
@@ -55,16 +51,32 @@ export default async function SettingsPage({
 
   const keyResult = await listApiKeys(session.user);
   const keys = keyResult.ok ? keyResult.data : [];
-  const storageMode = getStorageMode();
+  const dbStats = getDbStats();
+  const settings = getAllSettings();
+  const authRequired = isAuthRequired();
+  const autoSync = getBackgroundSyncStatus();
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Manage your local account, API keys, and SDK connection.
+          Manage local SQLite storage, retention, custom model pricing, API
+          keys, and SDK/OTLP connection.
         </p>
       </div>
+
+      <LocalStorageCard
+        userEmail={session.user.email}
+        userDisplayName={session.user.displayName}
+        authRequired={authRequired}
+        initialDbStats={dbStats}
+        initialRetentionDays={settings.retentionDays}
+        dailyBudgetUsd={settings.dailyBudgetUsd}
+        autoSync={autoSync}
+      />
+
+      <PricingOverridesCard initialCustomPricing={settings.customPricing} />
 
       <ApiKeysCard
         initialKeys={keys}
@@ -76,33 +88,6 @@ export default async function SettingsPage({
       />
 
       <QuickConnectCard />
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Account &amp; Storage</CardTitle>
-          <CardDescription>
-            {storageMode === "sqlite"
-              ? "Running locally on SQLite (.hextrail/hextrail.db). Your traces stay on your machine."
-              : "Connected to Supabase PostgreSQL."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <div className="flex justify-between gap-4">
-            <span className="text-muted-foreground">Email</span>
-            <span className="truncate">{session.user.email}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-muted-foreground">Name</span>
-            <span>{session.user.displayName ?? "—"}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-muted-foreground">Storage</span>
-            <span className="font-mono text-xs">
-              {storageMode === "sqlite" ? "Local SQLite" : "Supabase Postgres"}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
 
       <Separator />
       <p className="text-xs text-muted-foreground">

@@ -1,13 +1,9 @@
 name: CI
 
 # Runs on every pull request and every push to main. This workflow is safe for
-# forks: it holds no repository secrets and reads no `.env` file. It never
-# contacts the live Supabase project or the ingestion endpoint, so an untrusted
-# PR cannot exfiltrate credentials through it — there are none to reach.
-#
-# Credential-gated tests (see "Unit tests" below) are skipped here by design.
-# Their skip lines stay visible in the log so a green run never implies live
-# coverage it did not have.
+# forks: it holds no repository secrets and reads no `.env` file. Hextrail runs
+# 100% locally on Node 22+'s built-in SQLite (`node:sqlite`), so every check
+# runs self-contained with zero external database or cloud credentials.
 on:
   push:
     branches: [main]
@@ -30,8 +26,8 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Quality gate: install, typecheck, lint, and run the test suite once.
-  # Later jobs depend on this instead of repeating the install.
+  # Quality gate: install, typecheck, lint, and run all workspace tests
+  # (`@hextrail/sdk`, `@hextrail/web`, and `hextrail` CLI).
   # ---------------------------------------------------------------------------
   quality:
     name: Typecheck, lint, tests
@@ -53,8 +49,7 @@ jobs:
 
       # apps/web imports @hextrail/sdk through its package `exports`, which point
       # at ./dist. A clean checkout has no dist/, so the SDK must be built before
-      # anything typechecks the web app. Skipping this passes locally (where dist
-      # is already built) and fails on a fresh CI checkout.
+      # anything typechecks the web app.
       - name: Build the SDK (web resolves @hextrail/sdk via dist/)
         run: pnpm --filter @hextrail/sdk build
 
@@ -64,10 +59,8 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Unit tests
-        # Credential-gated suites skip without their env vars. `--reporter=verbose`
-        # prints the skipped specs, so the skips are auditable rather than silent.
-        run: pnpm test -- --reporter=verbose
+      - name: Unit tests (all packages including CLI)
+        run: pnpm test
 
   # ---------------------------------------------------------------------------
   # The SDK/server contract. This is the check that catches drift between the
@@ -103,8 +96,7 @@ jobs:
         run: pnpm --filter @hextrail/web exec vitest run src/lib/ingestion/schema.test.ts
 
   # ---------------------------------------------------------------------------
-  # Build the deployable web app with no secrets present, proving the build
-  # does not depend on ambient credentials.
+  # Build the deployable standalone web app with no external services or secrets.
   # ---------------------------------------------------------------------------
   build-web:
     name: Next.js production build
@@ -123,14 +115,11 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      - name: Build (SDK then web)
-        # No Supabase env is provided on purpose. The app is server-rendered and
-        # the service client is constructed lazily, so the build must succeed
-        # without credentials. If it ever stops doing so, that is a real bug.
+      - name: Build (SDK then standalone web)
         run: pnpm build
 
   # ---------------------------------------------------------------------------
-  # Release gate for the published artifact. `release-check.mjs` builds the SDK,
+  # Release gate for @hextrail/sdk. `release-check.mjs` builds the SDK,
   # packs the exact tarball npm would upload, inspects its contents, scans for
   # credentials, and installs it into a clean consumer project — then type-checks
   # that consumer with skipLibCheck:false.
