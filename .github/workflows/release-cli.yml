@@ -1,0 +1,181 @@
+name: Release CLI
+
+# Publishes `hextrail` (packages/cli) to npm using Trusted Publishing (OIDC).
+#
+# ---------------------------------------------------------------------------
+# DO NOT ENABLE UNTIL THE PREREQUISITES IN docs/RELEASING.md §1–§3 ARE DONE.
+# ---------------------------------------------------------------------------
+#
+# This workflow is inert as written: it is manual-dispatch only, and its publish
+# job is bound to a GitHub Environment (`npm-release`) that must exist with
+# required reviewers. Until that environment exists, the publish step cannot
+# run. See docs/RELEASING.md §5.
+#
+# No npm token is used, stored, or required. `id-token: write` mints a
+# short-lived OIDC token that npm exchanges for publish rights. That scope is
+# granted ONLY to the publish job, not workflow-wide.
+#
+# This mirrors release-sdk.yml so the CLI is published the same way the SDK is:
+# the automated, provenance-signed path, rather than a long-lived NODE_AUTH_TOKEN
+# on a developer machine.
+
+on:
+  # Manual trigger only. A tag push is the intended release gesture, but the
+  # tag path stays commented out until environment protection is in place — an
+  # accidental `git push --tags` must not be able to publish.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "publish" to confirm you intend to publish to npm.'
+        required: true
+        type: string
+  # push:
+  #   tags:
+  #     - "cli-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Publishing is never concurrent with itself. No cancel-in-progress: a
+  # half-finished publish must not be raced by a second one.
+  group: release-cli
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Verify the exact commit is releasable before anything touches npm.
+  # ---------------------------------------------------------------------------
+  verify:
+    name: Verify release gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check manual confirmation
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ inputs.confirm }}" != "publish" ]; then
+            echo "::error::Confirmation input must be exactly 'publish'. Got: '${{ inputs.confirm }}'"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck (all packages)
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests (all packages)
+        run: pnpm test
+
+      # The CLI bundle embeds the standalone Next.js server, so the web app has
+      # to build first. `build:cli` does SDK -> web -> bundle into dist/web.
+      - name: Build the CLI bundle
+        run: pnpm build:cli
+
+      - name: Verify the packed tarball contents
+        working-directory: packages/cli
+        # Fails if the tarball omits the executable, the bundled server, or the
+        # static assets that `npx hextrail` needs at runtime.
+        run: |
+          npm pack --dry-run --json > /tmp/cli-pack.json
+          node -e '
+            const files = require("/tmp/cli-pack.json")[0].files.map((f) => f.path);
+            const required = [
+              "bin/hextrail.mjs",
+              "README.md",
+              "LICENSE",
+            ];
+            const missing = required.filter((f) => !files.includes(f));
+            const hasServer = files.some((f) => f.endsWith("server.js"));
+            const hasStatic = files.some((f) => f.includes(".next/static") || f.includes("static/"));
+            if (missing.length) { console.error("Missing required files:", missing); process.exit(1); }
+            if (!hasServer) { console.error("Tarball is missing the bundled server.js"); process.exit(1); }
+            if (!hasStatic) { console.error("Tarball is missing .next/static assets"); process.exit(1); }
+            if (files.some((f) => f.endsWith(".db") || f.includes(".env"))) {
+              console.error("Refusing: tarball contains a database or .env file"); process.exit(1);
+            }
+            console.log("CLI tarball contents verified (" + files.length + " files).");
+          '
+
+  # ---------------------------------------------------------------------------
+  # Publish. Bound to the `npm-release` environment so a human approves here,
+  # and so the OIDC identity npm trusts is scoped to this job alone.
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish to npm (Trusted Publishing)
+    runs-on: ubuntu-latest
+    needs: verify
+    environment:
+      # Requires a GitHub Environment named `npm-release` with required
+      # reviewers configured. Without it, this job cannot start.
+      name: npm-release
+      url: https://www.npmjs.com/package/hextrail
+    permissions:
+      contents: read
+      # The only reason to request this scope. Nothing in this job writes a
+      # secret to disk; npm exchanges the OIDC token directly.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted Publishing requires npm >= 11.5.1 (Node 24+); upgrade
+          # explicitly rather than relying on the bundled npm.
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Upgrade npm for Trusted Publishing support
+        run: npm install --global npm@latest
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI bundle
+        run: pnpm build:cli
+
+      - name: Confirm the version is not already published
+        run: |
+          VERSION=$(node -p "require('./packages/cli/package.json').version")
+          echo "Preparing to publish hextrail@$VERSION"
+          if npm view "hextrail@$VERSION" version >/dev/null 2>&1; then
+            echo "::error::hextrail@$VERSION is already published. Bump the version first."
+            exit 1
+          fi
+          echo "Version $VERSION is unpublished. Proceeding."
+
+      - name: Publish
+        # No NODE_AUTH_TOKEN. `--provenance` attaches a signed build attestation
+        # linking the tarball to this commit and workflow run.
+        working-directory: packages/cli
+        run: npm publish --provenance --access public
+
+      - name: Summary
+        run: |
+          VERSION=$(node -p "require('./packages/cli/package.json').version")
+          {
+            echo "### Published \`hextrail@$VERSION\`"
+            echo ""
+            echo "- https://www.npmjs.com/package/hextrail/v/$VERSION"
+            echo "- Provenance attestation attached by \`npm publish --provenance\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"

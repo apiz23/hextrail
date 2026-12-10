@@ -49,6 +49,7 @@ Start options:
   --host <addr>                   Host address to bind (default: 127.0.0.1)
   --db <path>                     SQLite database path (default: ~/.hextrail/hextrail.db)
   --password <pw>                 Enable self-hosted login lock (HEXTRAIL_PASSWORD)
+  --allow-insecure-bind           Allow a non-loopback --host without a password
   --no-open                       Do not automatically open the browser
   --no-sync                       Disable automatic startup session sync
 
@@ -106,7 +107,13 @@ function parseFlags(argv) {
         flags[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
       } else {
         const key = arg.slice(2);
-        if (key === "no-open" || key === "no-sync" || key === "help" || key === "version") {
+        if (
+          key === "no-open" ||
+          key === "no-sync" ||
+          key === "help" ||
+          key === "version" ||
+          key === "allow-insecure-bind"
+        ) {
           flags[key] = true;
         } else {
           const next = argv[i + 1];
@@ -227,6 +234,22 @@ function formatUrlHost(host) {
   return host;
 }
 
+/**
+ * True when `host` only accepts connections from this machine.
+ *
+ * Local mode auto-authenticates every request (`getSession()` returns the
+ * local user when auth is off), so binding to anything reachable off-machine
+ * without a password exposes full read access to traces and write access to
+ * the local skills directories under `~`.
+ */
+function isLoopbackHost(host) {
+  const h = String(host).trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+  // IPv4 loopback is the entire 127.0.0.0/8 block.
+  if (/^127(?:\.\d{1,3}){3}$/.test(h)) return true;
+  return false;
+}
+
 function ensureDirLink(sourceDir, linkPath) {
   try {
     const existing = lstatSync(linkPath);
@@ -324,6 +347,40 @@ async function runStart(flags) {
   }
 
   const host = String(flags.host ?? process.env.HOSTNAME ?? "127.0.0.1");
+
+  // In local mode every request is treated as the local user, so binding off
+  // loopback without a password would hand the dashboard (and the file-writing
+  // skills endpoints) to anyone who can reach the port. Require an explicit
+  // password or an explicit opt-in override.
+  const authConfigured =
+    (typeof flags.password === "string" && flags.password.length > 0) ||
+    Boolean(process.env.HEXTRAIL_PASSWORD?.trim()) ||
+    process.env.HEXTRAIL_AUTH_MODE === "required";
+
+  if (!isLoopbackHost(host) && !authConfigured) {
+    const allowInsecure =
+      flags["allow-insecure-bind"] === true ||
+      process.env.HEXTRAIL_ALLOW_INSECURE_BIND === "true" ||
+      process.env.HEXTRAIL_ALLOW_INSECURE_BIND === "1";
+    if (!allowInsecure) {
+      console.error(
+        `Refusing to bind to non-loopback host "${host}" without authentication.\n\n` +
+          `Hextrail runs in local mode by default, where every request is trusted as\n` +
+          `the local user. Bound to "${host}", anyone who can reach this port could read\n` +
+          `your traces and write skill files under your home directory.\n\n` +
+          `Choose one:\n` +
+          `  --password <pw>          enable the login lock (also HEXTRAIL_PASSWORD)\n` +
+          `  --host 127.0.0.1         bind to localhost only\n` +
+          `  --allow-insecure-bind    override deliberately (also HEXTRAIL_ALLOW_INSECURE_BIND=true)`,
+      );
+      process.exit(1);
+    }
+    console.warn(
+      `\n  WARNING: binding to "${host}" without authentication (--allow-insecure-bind).\n` +
+        `  Anyone who can reach this port has full access. Use --password in production.\n`,
+    );
+  }
+
   const workspaceDir =
     process.env.HEXTRAIL_WORKSPACE_DIR?.trim() || process.cwd();
   const dbPath = resolveDefaultDbPath(

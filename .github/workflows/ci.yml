@@ -63,6 +63,35 @@ jobs:
         run: pnpm test
 
   # ---------------------------------------------------------------------------
+  # macOS test coverage. The suite is heavily filesystem- and path-oriented
+  # (skill discovery/sync, SQLite paths, symlink semantics), and macOS resolves
+  # temp dirs through the `/var` -> `/private/var` symlink. A Linux-only run
+  # hides real failures there, so the tests run on macOS too. Lint and typecheck
+  # are OS-agnostic and already covered by the `quality` job.
+  # ---------------------------------------------------------------------------
+  quality-macos:
+    name: Tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the SDK (web resolves @hextrail/sdk via dist/)
+        run: pnpm --filter @hextrail/sdk build
+
+      - name: Unit tests (all packages)
+        run: pnpm test
+
+  # ---------------------------------------------------------------------------
   # The SDK/server contract. This is the check that catches drift between the
   # published wire types and the server's runtime validation, so it runs as its
   # own job: a failure here names the contract, not "the tests".
@@ -158,3 +187,29 @@ jobs:
           path: packages/sdk/*.tgz
           if-no-files-found: ignore
           retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Vulnerability gate over the dependency graph that actually ships to users
+  # (`--prod`). Dev-only advisories — e.g. the eslint toolchain's Windows-only
+  # `cross-spawn` issues — do not reach a deployment, so they are excluded
+  # rather than allowed to fail every PR. CodeQL (`.github/workflows/codeql.yml`)
+  # covers source-level findings; this covers known CVEs in dependencies.
+  # ---------------------------------------------------------------------------
+  security:
+    name: Dependency audit (prod)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level high

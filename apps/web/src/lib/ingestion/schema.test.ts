@@ -142,7 +142,8 @@ describe("ingestPayloadSchema", () => {
   });
 
   // REGRESSION. `z.string().uuid()` enforces an RFC 4122 version nibble and
-  // variant, which rejects ids Postgres accepts. When this schema used it, a
+  // variant, which rejects ids the SQLite TEXT column accepts. When this
+  // schema used it, a
   // well-formed but foreign projectId failed *validation* and the route
   // answered `400 invalid_payload` — so the ownership check that produces
   // `403 projectId does not match your key` was unreachable for exactly the

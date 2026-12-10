@@ -204,11 +204,12 @@ describe("POST /api/keys", () => {
   });
 
   it.each([
-    // A Postgres-valid uuid whose version nibble is not 1-8. Zod's `uuid()`
-    // rejects these, but the column accepts them, so the route must too.
+    // A canonical uuid whose version nibble is not 1-8. Zod's `uuid()` rejects
+    // these, but the SQLite TEXT column stores any of them, so the route must
+    // accept them too.
     "11111111-1111-1111-1111-111111111111",
     "00000000-0000-0000-0000-000000000000",
-  ])("accepts the Postgres-valid project id %s", async (projectId) => {
+  ])("accepts the canonical project id %s", async (projectId) => {
     getSessionMock.mockResolvedValue(SESSION);
     createApiKeyMock.mockResolvedValue({
       ok: true,
@@ -309,7 +310,7 @@ describe("DELETE /api/keys/[keyId]", () => {
       params: Promise.resolve({ keyId: badId }),
     });
     expect(response.status).toBe(404);
-    // Must not reach Postgres, which would raise a uuid type error.
+    // A malformed id must be rejected before any database lookup runs.
     expect(revokeApiKeyMock).not.toHaveBeenCalled();
   });
 

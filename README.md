@@ -1,5 +1,14 @@
 # Hextrail
 
+[![CI](https://github.com/apiz23/hextrail/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/apiz23/hextrail/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/apiz23/hextrail/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/apiz23/hextrail/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/apiz23/hextrail/blob/main/LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.5.0-brightgreen.svg)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![local-first](https://img.shields.io/badge/local--first-100%25-8A2BE2.svg)](#)
+[![telemetry](https://img.shields.io/badge/telemetry-none-success.svg)](#)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/apiz23/hextrail/pulls)
+
 **100% local-first AI agent, token, and skills monitor.** Built on Node 22+'s built-in SQLite (`node:sqlite`) — zero cloud accounts, zero external databases, zero outbound telemetry.
 
 ## Quick start

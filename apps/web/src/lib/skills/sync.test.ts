@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -204,7 +205,9 @@ describe("syncSkillToProvider", () => {
     );
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.targetPath).toBe(claudeExisting);
+      // `targetPath` is intentionally canonical (realpath); on macOS `tmpdir()`
+      // lives under the `/var` -> `/private/var` symlink, so compare canonical.
+      expect(res.targetPath).toBe(realpathSync(claudeExisting));
     }
     expect(readFileSync(join(claudeExisting, "SKILL.md"), "utf8")).toContain("# V2");
     expect(existsSync(join(home, ".claude", "skills", "caveman-v2"))).toBe(false);
