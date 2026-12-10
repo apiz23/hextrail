@@ -1,0 +1,14 @@
+{
+  "name": "curasync-monorepo",
+  "private": true,
+  "scripts": {
+    "setup:js": "pnpm --dir apps/web install --frozen-lockfile && pnpm --dir apps/mobile install --frozen-lockfile",
+    "dev:web": "pnpm --dir apps/web run dev",
+    "dev:mobile": "pnpm --dir apps/mobile run start",
+    "build:web": "pnpm --dir apps/web run build",
+    "lint:web": "pnpm --dir apps/web run lint",
+    "lint:mobile": "pnpm --dir apps/mobile run lint",
+    "typecheck": "pnpm --dir apps/web run typecheck && pnpm --dir apps/mobile run typecheck",
+    "test:web": "pnpm --dir apps/web run test:security"
+  }
+}
