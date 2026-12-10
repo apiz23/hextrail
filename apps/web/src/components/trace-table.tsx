@@ -33,8 +33,8 @@ export function TraceTable({
   }
 
   return (
-    <Table>
-      <TableHeader>
+    <Table containerClassName="max-h-[70vh] overflow-y-auto overscroll-contain rounded-md border">
+      <TableHeader className="sticky top-0 z-20 bg-card [&_th]:bg-card">
         <TableRow>
           <TableHead>Trace</TableHead>
           <TableHead>Agent / workflow</TableHead>

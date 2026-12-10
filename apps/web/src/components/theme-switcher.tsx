@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const MODE_KEY = "hextrail-theme-mode";
 
@@ -13,7 +14,7 @@ function applyMode(mode: "dark" | "light") {
   root.removeAttribute("data-theme");
 }
 
-export function ThemeSwitcher() {
+export function ThemeSwitcher({ className }: { className?: string }) {
   const [mode, setMode] = useState<"dark" | "light">("dark");
 
   useEffect(() => {
@@ -46,7 +47,10 @@ export function ThemeSwitcher() {
       type="button"
       variant="ghost"
       size="icon"
-      className="size-10 rounded-lg text-muted-foreground hover:text-foreground sm:size-8"
+      className={cn(
+        "size-10 shrink-0 rounded-xl text-muted-foreground transition-transform hover:scale-110 hover:text-foreground md:size-11",
+        className,
+      )}
       onClick={toggleMode}
       aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
       title={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}

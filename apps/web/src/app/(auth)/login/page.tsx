@@ -23,7 +23,7 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
   const session = await getSession();
-  if (session) redirect("/");
+  if (session) redirect("/overview");
 
   const params = await searchParams;
 

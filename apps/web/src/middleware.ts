@@ -8,14 +8,15 @@ import { SESSION_COOKIE, isAuthRequired } from "@/lib/auth/cookie";
  * Route protection.
  *
  * LOCAL MODE (default, `!isAuthRequired()`):
- *   Allows direct access to `/` and all dashboard routes without forcing a
- *   login redirect. `/landing`, `/login`, and `/signup` remain accessible if
- *   visited directly.
+ *   Allows every route, including `/` (the marketing landing page) and the
+ *   dashboard routes, without forcing a login redirect. `/login` and `/signup`
+ *   remain accessible if visited directly.
  *
  * SELF-HOSTED LOCK MODE (`HEXTRAIL_AUTH_MODE=required` or `HEXTRAIL_PASSWORD`):
- *   Performs a fast Edge cookie-presence check and redirects unauthenticated
- *   visitors to `/landing` (for `/`) or `/login?next=...`. Real session
- *   validation always happens server-side in `getSession()`.
+ *   Performs a fast Edge cookie-presence check. The landing page (`/`) and
+ *   `/landing` stay public; every other page redirects unauthenticated visitors
+ *   to `/login?next=...`. Real session validation always happens server-side in
+ *   `getSession()`.
  */
 
 const PUBLIC_PATHS = ["/login", "/signup", "/landing"];
@@ -27,16 +28,17 @@ export function middleware(request: NextRequest) {
 
   const { pathname, search } = request.nextUrl;
 
-  if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) {
+  if (
+    pathname === "/" ||
+    PUBLIC_PATHS.some(
+      (path) => pathname === path || pathname.startsWith(`${path}/`),
+    )
+  ) {
     return NextResponse.next();
   }
 
   const hasCookie = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
   if (hasCookie) return NextResponse.next();
-
-  if (pathname === "/") {
-    return NextResponse.redirect(new URL("/landing", request.url));
-  }
 
   const loginUrl = new URL("/login", request.url);
   loginUrl.searchParams.set("next", `${pathname}${search}`);

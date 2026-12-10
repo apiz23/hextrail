@@ -27,11 +27,11 @@ describe("safeNext", () => {
   });
 
   it("falls back when the parameter is absent", () => {
-    expect(safeNext(undefined)).toBe("/");
+    expect(safeNext(undefined)).toBe("/overview");
   });
 
   it("falls back for an empty string", () => {
-    expect(safeNext("")).toBe("/");
+    expect(safeNext("")).toBe("/overview");
   });
 
   it.each([
@@ -40,7 +40,7 @@ describe("safeNext", () => {
     "/\\evil.com",
     "/\\/evil.com",
   ])("rejects the protocol-relative target %j", (value) => {
-    expect(safeNext(value)).toBe("/");
+    expect(safeNext(value)).toBe("/overview");
   });
 
   it.each([
@@ -49,7 +49,7 @@ describe("safeNext", () => {
     "/javascript:alert(1)",
     "/data:text/html,x",
   ])("rejects the scheme-bearing target %j", (value) => {
-    expect(safeNext(value)).toBe("/");
+    expect(safeNext(value)).toBe("/overview");
   });
 
   it.each([
@@ -57,16 +57,16 @@ describe("safeNext", () => {
     "http://evil.com/traces",
     "HTTPS://EVIL.COM",
   ])("rejects the absolute URL %j", (value) => {
-    expect(safeNext(value)).toBe("/");
+    expect(safeNext(value)).toBe("/overview");
   });
 
   it("rejects a relative path with no leading slash", () => {
-    expect(safeNext("traces")).toBe("/");
+    expect(safeNext("traces")).toBe("/overview");
   });
 
   it("does not let a scheme hide behind percent-encoding of the slash", () => {
     // `%2F%2Fevil.com` is not decoded here, so it fails the leading-slash
     // check and falls back — which is the safe outcome.
-    expect(safeNext("%2F%2Fevil.com")).toBe("/");
+    expect(safeNext("%2F%2Fevil.com")).toBe("/overview");
   });
 });

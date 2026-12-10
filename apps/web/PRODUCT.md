@@ -22,7 +22,7 @@ Hextrail is a 100% local-first AI agent observability, token cost, and skills wo
 
 - **One-command CLI:** `npx hextrail` starts the bundled Next.js standalone server on `http://127.0.0.1:3737` using `~/.hextrail/hextrail.db`, and provides `hextrail stats`, `hextrail skills`, and `hextrail sync` subcommands.
 - **Local dev setup:** `pnpm install && pnpm dev` starts the Next.js App Router dashboard and ingestion API at `http://localhost:3000`.
-- **Auth & routes:** Localhost opens directly with zero login by default. Optional self-hosted lock (`HEXTRAIL_PASSWORD` or `HEXTRAIL_AUTH_MODE=required`) enables `/login` and `/signup` session gating. Dashboard routes cover `/`, `/traces`, `/projects`, `/skills`, and `/settings`, alongside `/landing`.
+- **Auth & routes:** Localhost opens directly with zero login by default. Optional self-hosted lock (`HEXTRAIL_PASSWORD` or `HEXTRAIL_AUTH_MODE=required`) enables `/login` and `/signup` session gating. `/` is the public landing page; dashboard routes cover `/overview`, `/traces`, `/projects`, `/skills`, and `/settings`. `/landing` redirects to `/`.
 - **Workflows:** Automatic startup session sync imports Claude Code, Codex, and Antigravity sessions; external agents ingest via `@hextrail/sdk` (`HextrailClient`) or OpenTelemetry OTLP/HTTP JSON (`POST /api/v1/otlp/v1/traces`), or manually via `POST /api/sync/local` / `hextrail sync`.
 - **Skills Hub v2:** `/skills` scans `~/.claude`, `~/.codex`, `~/.agents`, `~/.gemini`, `~/.t3`, `~/.cursor`, `~/.config/opencode`, and the current repo for `SKILL.md` files, flags content drift and missing placements, renders diffs, performs non-destructive bulk syncs via `POST /api/skills/sync`, and tracks skill usage across traces.
 
