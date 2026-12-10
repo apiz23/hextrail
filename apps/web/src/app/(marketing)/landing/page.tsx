@@ -15,7 +15,14 @@ import {
   CopyCommandButton,
   LandingCodeTabs,
 } from "@/components/landing/landing-code-tabs";
+import {
+  PROVIDER_META,
+  ProviderLogo,
+  type ProviderKey,
+} from "@/components/landing/provider-logo";
 import { TracePreviewFrame } from "@/components/landing/trace-preview-frame";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
   title: "See every agent step and token",
@@ -36,14 +43,14 @@ export const metadata: Metadata = {
   },
 };
 
-const PROVIDERS = [
-  "Claude Code",
-  "Codex",
-  "Antigravity",
-  "Gemini CLI",
-  "Cursor",
-  "OpenCode",
-] as const;
+const PROVIDERS: readonly ProviderKey[] = [
+  "claude",
+  "codex",
+  "antigravity",
+  "gemini",
+  "cursor",
+  "opencode",
+];
 
 const PROVIDER_ROLLUP = [
   { provider: "Claude Code", tokens: "1.84M", cache: "68%", width: "82%" },
@@ -73,38 +80,51 @@ const STEPS = [
   },
 ] as const;
 
-const AGENT_SOURCES = [
+interface AgentSource {
+  readonly name: string;
+  readonly detail: string;
+  readonly tag: string;
+  readonly logos: readonly ProviderKey[];
+}
+
+const AGENT_SOURCES: readonly AgentSource[] = [
   {
     name: "Claude Code",
     detail: "Session logs, model spans, token and cache usage, tool calls.",
     tag: "Auto-sync",
+    logos: ["claude"],
   },
   {
     name: "Codex",
     detail: "Local session history rolled into the same project ledger.",
     tag: "Auto-sync",
+    logos: ["codex"],
   },
   {
     name: "Antigravity",
     detail: "T3 and standalone session files, parsed without prompt text.",
     tag: "Auto-sync",
+    logos: ["antigravity"],
   },
   {
     name: "Gemini CLI",
     detail: "Local CLI sessions with per-turn token totals.",
     tag: "Auto-sync",
+    logos: ["gemini"],
   },
   {
     name: "Cursor & OpenCode",
     detail: "SKILL.md discovery, drift diffs, and cross-provider sync.",
     tag: "Skills",
+    logos: ["cursor", "opencode"],
   },
   {
     name: "Your own agents",
     detail: "Zero-dependency @hextrail/sdk or OTLP/HTTP JSON ingest.",
     tag: "SDK / OTLP",
+    logos: [],
   },
-] as const;
+];
 
 const NEVER_STORED = [
   "Raw user prompts",
@@ -224,13 +244,15 @@ export default function LandingPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <CopyCommandButton command="npx hextrail" />
-                  <Link
-                    href="/"
-                    className="inline-flex h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground btn-step hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card sm:flex-none"
+                  <Button
+                    asChild
+                    className="btn-step h-11 flex-1 gap-2 rounded-full px-5 text-sm sm:flex-none"
                   >
-                    Open Dashboard
-                    <ArrowRight aria-hidden="true" className="size-4" />
-                  </Link>
+                    <Link href="/">
+                      Open Dashboard
+                      <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                    </Link>
+                  </Button>
                 </div>
               </div>
 
@@ -251,13 +273,16 @@ export default function LandingPage() {
             <p className="mt-7 text-[13px] font-medium text-muted-foreground">
               Reads sessions from
             </p>
-            <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
+            <ul className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {PROVIDERS.map((provider) => (
-                <li
-                  key={provider}
-                  className="rounded-full border border-border bg-card px-3 py-1 text-[13px] font-medium text-muted-foreground"
-                >
-                  {provider}
+                <li key={provider}>
+                  <Badge
+                    variant="outline"
+                    className="gap-1.5 bg-card px-3 py-1 text-[13px] font-medium text-muted-foreground"
+                  >
+                    <ProviderLogo provider={provider} size="size-3.5" />
+                    {PROVIDER_META[provider].label}
+                  </Badge>
                 </li>
               ))}
             </ul>
@@ -379,9 +404,12 @@ export default function LandingPage() {
                     Cross-provider SKILL.md matrix
                   </h3>
                 </div>
-                <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                <Badge
+                  variant="outline"
+                  className="bg-muted font-mono text-[11px] text-muted-foreground"
+                >
                   /skills
-                </span>
+                </Badge>
               </div>
 
               <div className="mt-4 overflow-x-auto">
@@ -518,9 +546,12 @@ export default function LandingPage() {
                           className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
                         >
                           <span>{item}</span>
-                          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[13px] text-muted-foreground">
+                          <Badge
+                            variant="secondary"
+                            className="font-mono text-[13px] text-muted-foreground"
+                          >
                             excluded
-                          </span>
+                          </Badge>
                         </li>
                       ))}
                     </ul>
@@ -543,9 +574,9 @@ export default function LandingPage() {
                           className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
                         >
                           <span>{item}</span>
-                          <span className="rounded-full bg-accent px-2 py-0.5 font-mono text-[13px] font-medium text-accent-foreground">
+                          <Badge className="bg-accent font-mono text-[13px] font-medium text-accent-foreground">
                             [redacted]
-                          </span>
+                          </Badge>
                         </li>
                       ))}
                     </ul>
@@ -581,17 +612,37 @@ export default function LandingPage() {
                 key={agent.name}
                 className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
               >
-                <div className="min-w-0">
-                  <h3 className="text-lg font-semibold text-foreground">
-                    {agent.name}
-                  </h3>
-                  <p className="mt-1 text-base text-muted-foreground">
-                    {agent.detail}
-                  </p>
+                <div className="flex min-w-0 items-center gap-3">
+                  {agent.logos.length > 0 ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      {agent.logos.map((provider) => (
+                        <ProviderLogo
+                          key={provider}
+                          provider={provider}
+                          size="size-5"
+                        />
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="grid size-5 shrink-0 place-items-center rounded bg-accent text-accent-foreground">
+                      <Terminal aria-hidden="true" className="size-3" />
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-semibold text-foreground">
+                      {agent.name}
+                    </h3>
+                    <p className="mt-1 text-base text-muted-foreground">
+                      {agent.detail}
+                    </p>
+                  </div>
                 </div>
-                <span className="w-fit shrink-0 rounded-full border border-border bg-card px-3 py-1 font-mono text-[11px] text-muted-foreground">
+                <Badge
+                  variant="outline"
+                  className="w-fit shrink-0 bg-card font-mono text-[11px] text-muted-foreground"
+                >
                   {agent.tag}
-                </span>
+                </Badge>
               </li>
             ))}
           </ul>
@@ -606,12 +657,14 @@ export default function LandingPage() {
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {PROVIDERS.slice(0, 4).map((provider) => (
-                  <span
+                  <Badge
                     key={provider}
-                    className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground"
+                    variant="secondary"
+                    className="gap-1 px-2.5 py-1 text-[11px] font-medium text-muted-foreground"
                   >
-                    {provider}
-                  </span>
+                    <ProviderLogo provider={provider} size="size-3" />
+                    {PROVIDER_META[provider].label}
+                  </Badge>
                 ))}
               </div>
             </div>
@@ -754,13 +807,15 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-8">
-                <Link
-                  href="/"
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground btn-step hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                <Button
+                  asChild
+                  className="btn-step h-11 w-full gap-2 rounded-full px-4 text-sm"
                 >
-                  Open Dashboard
-                  <ArrowRight aria-hidden="true" className="size-4" />
-                </Link>
+                  <Link href="/">
+                    Open Dashboard
+                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                  </Link>
+                </Button>
               </div>
             </div>
 
@@ -789,12 +844,13 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-8">
-                <a
-                  href="#connect"
-                  className="inline-flex h-11 w-full items-center justify-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                <Button
+                  asChild
+                  variant="outline"
+                  className="h-11 w-full rounded-full bg-background px-4 text-sm"
                 >
-                  View connect guide
-                </a>
+                  <a href="#connect">View connect guide</a>
+                </Button>
               </div>
             </div>
           </div>
@@ -840,13 +896,15 @@ export default function LandingPage() {
             </p>
 
             <div className="mt-8">
-              <Link
-                href="/"
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-card px-6 text-sm font-medium text-foreground btn-step hover:bg-card/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary sm:w-auto"
+              <Button
+                asChild
+                className="btn-step h-11 w-full gap-2 rounded-full bg-card px-6 text-sm text-foreground hover:bg-card/90 sm:w-auto"
               >
-                Open Dashboard
-                <ArrowRight aria-hidden="true" className="size-4" />
-              </Link>
+                <Link href="/">
+                  Open Dashboard
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                </Link>
+              </Button>
             </div>
 
             <p className="mt-5 font-mono text-xs text-primary-foreground/75">

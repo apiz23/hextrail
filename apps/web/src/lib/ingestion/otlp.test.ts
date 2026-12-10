@@ -65,4 +65,39 @@ describe("convertOtlpToEnvelopes", () => {
       message: "Rate limit exceeded",
     });
   });
+
+  it("caps identifier and name lengths to the SDK schema limit (200)", () => {
+    const long = "x".repeat(500);
+    const envelopes = convertOtlpToEnvelopes({
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [
+              { key: "service.name", value: { stringValue: "svc" } },
+            ],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: long,
+                  spanId: long,
+                  parentSpanId: long,
+                  name: long,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(envelopes).toHaveLength(1);
+    const span = envelopes[0].spans[0];
+    expect(span.name).toHaveLength(200);
+    expect(span.spanId).toHaveLength(200);
+    expect(span.parentSpanId).toHaveLength(200);
+    // Trace id is prefixed with `otlp_`; the raw id is capped at 200.
+    expect(envelopes[0].trace.traceId).toBe(`otlp_${"x".repeat(200)}`);
+  });
 });

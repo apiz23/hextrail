@@ -7,6 +7,20 @@
 export const SESSION_COOKIE = "hx_session";
 
 /**
+ * True when `host` only accepts connections from this machine.
+ *
+ * Used to decide whether local-mode (no-auth) exposure is safe. `undefined`
+ * means no explicit bind host was set, which Next treats as localhost.
+ */
+export function isLoopbackHost(host: string | undefined | null): boolean {
+  if (!host) return true;
+  const h = String(host).trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+  // IPv4 loopback is the whole 127.0.0.0/8 block.
+  return /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/**
  * Returns `true` ONLY when authentication is explicitly required (self-hosted
  * lock mode). In default local mode (`HEXTRAIL_AUTH_MODE` unset and
  * `HEXTRAIL_PASSWORD` unset), localhost opens directly without a login screen.

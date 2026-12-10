@@ -7,14 +7,12 @@ import bcrypt from "bcryptjs";
  * Password and token cryptography.
  *
  * PASSWORDS
- *   Hashed with bcrypt (cost 12). The `hx_users.password_hash` column stores a
- *   standard 60-char bcrypt string, which is what the column's check
- *   constraint expects.
+ *   Hashed with bcrypt (cost 12) into a standard 60-char string stored in
+ *   `hx_users.password_hash` (SQLite; see `apps/web/src/lib/db/sqlite.ts`).
  *
- *   Note: migration 0002 also enables pgcrypto so `crypt()`/`gen_salt()` can
- *   produce hashes in SQL. We hash in Node instead, so the plaintext password
- *   never travels to the database as a query parameter. Both produce verifiable
- *   bcrypt strings, but hashing in Node keeps the plaintext inside one process.
+ *   Hashing happens in Node, not SQL, so the plaintext password never reaches
+ *   SQLite as a query parameter and cannot surface in a WAL segment or a query
+ *   log. Only the resulting bcrypt string is persisted.
  *
  * SESSION TOKENS
  *   A 32-byte random token, base64url. Only the SHA-256 hash is stored in

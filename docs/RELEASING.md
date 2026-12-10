@@ -66,9 +66,12 @@ Require the CI workflow to pass before merge. Required status checks:
 | Check name | Job |
 |---|---|
 | `Typecheck, lint, tests` | `ci.yml` → `quality` |
+| `Tests (macOS)` | `ci.yml` → `quality-macos` |
 | `SDK/server schema contract` | `ci.yml` → `contract` |
 | `Next.js production build` | `ci.yml` → `build-web` |
 | `Package build and tarball inspection` | `ci.yml` → `package` |
+| `Dependency audit (prod)` | `ci.yml` → `security` |
+| `Analyze (javascript-typescript)` | `codeql.yml` → `analyze` |
 
 Require these on PRs **and** on direct pushes to `main`.
 
@@ -190,12 +193,20 @@ Remove the `.tgz` file afterwards (`*.tgz` is gitignored).
 
 ### 5.2 Publish
 
-```bash
-cd packages/cli
-npm publish --access public
-```
+The CLI is published by the **Release CLI** workflow (`.github/workflows/release-cli.yml`), using the same Trusted Publishing (OIDC) path as the SDK — no `NODE_AUTH_TOKEN` lives on a developer machine.
 
-Tag the CLI release:
+Before triggering, complete the same npm/git prerequisites as §1–§3, configuring the Trusted Publisher for the `hextrail` package:
+
+| Field | Value |
+|---|---|
+| Organization / User | the GitHub owner (org or user) |
+| Repository | `hextrail` |
+| Workflow filename | `release-cli.yml` |
+| Environment | `npm-release` |
+
+Then: Actions → **Release CLI** → **Run workflow** → type `publish` in the confirmation field → run. The workflow builds the standalone bundle, verifies the packed tarball contains `bin/hextrail.mjs` and the bundled `server.js`/static assets, and refuses to publish if any `.db` or `.env` file slipped in.
+
+Tag the CLI release after a successful publish:
 
 ```bash
 git tag cli-v<version>

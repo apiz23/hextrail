@@ -177,8 +177,16 @@ export function convertOtlpToEnvelopes(payload: OtlpExportRequest): TraceEnvelop
 
     for (const ss of rs.scopeSpans ?? []) {
       for (const span of ss.spans ?? []) {
-        const traceId = typeof span.traceId === "string" && span.traceId.trim() ? span.traceId.trim() : null;
-        const spanId = typeof span.spanId === "string" && span.spanId.trim() ? span.spanId.trim() : null;
+        // Mirror the SDK schema's length caps (200) so the OTLP path cannot
+        // persist identifiers/names the `/api/v1/traces` validator would reject.
+        const traceId =
+          typeof span.traceId === "string" && span.traceId.trim()
+            ? span.traceId.trim().slice(0, 200)
+            : null;
+        const spanId =
+          typeof span.spanId === "string" && span.spanId.trim()
+            ? span.spanId.trim().slice(0, 200)
+            : null;
         if (!traceId || !spanId) continue;
 
         const startedAt = nanoToIso(span.startTimeUnixNano, nowMs);
@@ -186,13 +194,13 @@ export function convertOtlpToEnvelopes(payload: OtlpExportRequest): TraceEnvelop
         const endedAt = Date.parse(rawEnd) >= Date.parse(startedAt) ? rawEnd : startedAt;
         const rawAttrs = attrsToRecord(span.attributes);
         const attrs = normalizeGenAiAttrs(rawAttrs);
-        const name = (span.name && span.name.trim()) || "otlp.span";
+        const name = ((span.name && span.name.trim()) || "otlp.span").slice(0, 200);
         const errored = isErrorStatus(span.status);
 
         const record: SpanRecord = {
           spanId,
           ...(span.parentSpanId && span.parentSpanId.trim()
-            ? { parentSpanId: span.parentSpanId.trim() }
+            ? { parentSpanId: span.parentSpanId.trim().slice(0, 200) }
             : {}),
           name,
           kind: inferSpanKind(name, attrs),
@@ -249,7 +257,10 @@ export function convertOtlpToEnvelopes(payload: OtlpExportRequest): TraceEnvelop
       schemaVersion: 1,
       trace: {
         traceId: `otlp_${traceId}`,
-        name: rootName ? `${bucket.serviceName}:${rootName}`.slice(0, 120) : bucket.serviceName,
+        name: (rootName
+          ? `${bucket.serviceName}:${rootName}`
+          : bucket.serviceName
+        ).slice(0, 120),
         startedAt: new Date(minStart).toISOString(),
         endedAt: new Date(Math.max(maxEnd, minStart)).toISOString(),
         status: anyError ? "error" : "ok",

@@ -365,7 +365,10 @@ let tarballPath = null;
 try {
   const packOutput = run(resolveBin("npm"), ["pack", "--json", "--pack-destination", packDir], { cwd: SDK_DIR });
   const parsed = JSON.parse(packOutput);
-  const file = parsed?.[0]?.filename;
+  // npm <= 11 returns an array: [{ filename, ... }]. npm >= 12 returns an
+  // object keyed by package name: { "@scope/pkg": { filename, ... } }.
+  const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed ?? {})[0];
+  const file = entry?.filename;
   if (!file) throw new Error("npm pack --json returned no filename");
   tarballPath = join(packDir, file);
   ok("npm pack produced a tarball", file);
