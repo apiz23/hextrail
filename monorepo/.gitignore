@@ -1,0 +1,35 @@
+# Credentials
+.env
+.env.*
+!.env.example
+.npmrc
+client_secret*.json
+*.pem
+*.key
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+
+# Dependencies and generated files
+node_modules/
+.pnpm-store/
+.next/
+.expo/
+.vercel/
+.worktrees/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+env/
+*.pyc
+*.pyo
+*.tsbuildinfo
+*.log
+*.out
+dist/
+build/
+coverage/
+.DS_Store
+Thumbs.db
