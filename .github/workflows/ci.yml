@@ -92,6 +92,36 @@ jobs:
         run: pnpm test
 
   # ---------------------------------------------------------------------------
+  # Windows test coverage. The suite is heavily filesystem- and path-oriented
+  # (skill discovery/sync, SQLite paths, symlink semantics), and Windows brings
+  # its own pitfalls Linux/macOS never see: `\` separators, drive letters,
+  # case-insensitive paths, and CRLF line endings. A Linux/macOS-only run hides
+  # real failures there, so the tests run on Windows too. Lint and typecheck are
+  # OS-agnostic and already covered by the `quality` job.
+  # ---------------------------------------------------------------------------
+  quality-windows:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the SDK (web resolves @hextrail/sdk via dist/)
+        run: pnpm --filter @hextrail/sdk build
+
+      - name: Unit tests (all packages)
+        run: pnpm test
+
+  # ---------------------------------------------------------------------------
   # The SDK/server contract. This is the check that catches drift between the
   # published wire types and the server's runtime validation, so it runs as its
   # own job: a failure here names the contract, not "the tests".
