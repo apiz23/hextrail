@@ -325,13 +325,15 @@ export function LocalStorageCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-muted-foreground">Account</span>
-            <span className="truncate font-mono text-xs">
-              {userDisplayName ? `${userDisplayName} · ` : ""}
-              {userEmail}
-            </span>
-          </div>
+          {authRequired ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">Account</span>
+              <span className="truncate font-mono text-xs">
+                {userDisplayName ? `${userDisplayName} · ` : ""}
+                {userEmail}
+              </span>
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-muted-foreground">

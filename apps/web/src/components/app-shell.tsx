@@ -323,7 +323,11 @@ function TopBar({
             <TimeRangeSelect />
           </div>
           <ThemeSwitcher />
-          <AccountMenu user={user} authRequired={authRequired} />
+          {/* Local mode has no real account. The profile menu only exists for
+              the optional self-hosted password lock, where sign-out matters. */}
+          {authRequired ? (
+            <AccountMenu user={user} authRequired={authRequired} />
+          ) : null}
         </div>
       </header>
 
@@ -369,15 +373,17 @@ export function AppShell({
             <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-6 border-r bg-sidebar p-4 md:flex">
               <Brand />
               <SidebarNav />
-              <div className="mt-auto">
-                <Separator className="mb-4" />
-                <p className="truncate text-xs font-medium text-foreground">
-                  {user.displayName ?? user.email}
-                </p>
-                <p className="mt-1 truncate text-xs text-muted-foreground">
-                  {user.email}
-                </p>
-              </div>
+              {authRequired ? (
+                <div className="mt-auto">
+                  <Separator className="mb-4" />
+                  <p className="truncate text-xs font-medium text-foreground">
+                    {user.displayName ?? user.email}
+                  </p>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {user.email}
+                  </p>
+                </div>
+              ) : null}
             </aside>
 
             <div className="flex min-w-0 flex-1 flex-col">

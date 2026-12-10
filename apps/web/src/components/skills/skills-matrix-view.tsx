@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpDown,
   CheckCircle2,
   CopyPlus,
   Cpu,
@@ -42,7 +43,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -80,6 +80,17 @@ const chartConfig = {
   },
 } satisfies ChartConfig;
 
+type SortKey = "default" | "name" | "drift" | "missing" | "tokens" | "usage";
+
+const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
+  { value: "default", label: "Default" },
+  { value: "name", label: "Name (A–Z)" },
+  { value: "drift", label: "Drift first" },
+  { value: "missing", label: "Most missing" },
+  { value: "tokens", label: "Largest footprint" },
+  { value: "usage", label: "Most used" },
+];
+
 export function SkillsMatrixView({
   discovery,
   skillUsage,
@@ -92,6 +103,7 @@ export function SkillsMatrixView({
   const [filter, setFilter] = useState<"all" | "missing" | "drifted" | "synced">(
     "all",
   );
+  const [sort, setSort] = useState<SortKey>("default");
   const [syncingKey, setSyncingKey] = useState<string | null>(null);
   const [bulkSyncing, setBulkSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{
@@ -249,6 +261,40 @@ export function SkillsMatrixView({
       );
     });
   }, [discovery.skills, filter, query]);
+
+  const usageFor = (skill: { id: string; name: string }) =>
+    skillUsage?.[skill.id] ?? skillUsage?.[skill.name];
+
+  const visibleSkills = useMemo(() => {
+    const list = [...filteredSkills];
+    switch (sort) {
+      case "name":
+        return list.sort((a, b) => a.name.localeCompare(b.name));
+      case "drift":
+        return list.sort(
+          (a, b) =>
+            Number(b.hasDrift) - Number(a.hasDrift) ||
+            b.missingProviders.length - a.missingProviders.length ||
+            a.name.localeCompare(b.name),
+        );
+      case "missing":
+        return list.sort(
+          (a, b) =>
+            b.missingProviders.length - a.missingProviders.length ||
+            a.name.localeCompare(b.name),
+        );
+      case "tokens":
+        return list.sort((a, b) => b.estimatedTokens - a.estimatedTokens);
+      case "usage":
+        return list.sort(
+          (a, b) =>
+            (skillUsage?.[b.id]?.count ?? skillUsage?.[b.name]?.count ?? 0) -
+            (skillUsage?.[a.id]?.count ?? skillUsage?.[a.name]?.count ?? 0),
+        );
+      default:
+        return list;
+    }
+  }, [filteredSkills, sort, skillUsage]);
 
   const selectedSkill = useMemo(
     () =>
@@ -571,9 +617,43 @@ export function SkillsMatrixView({
                 </TabsList>
               </Tabs>
             </div>
+            <Select
+              value={sort}
+              onValueChange={(value) => setSort(value as SortKey)}
+            >
+              <SelectTrigger
+                size="sm"
+                className="h-8 w-44 rounded-lg text-xs"
+                aria-label="Sort skills"
+              >
+                <ArrowUpDown aria-hidden="true" className="size-3.5" />
+                <SelectValue placeholder="Sort" />
+              </SelectTrigger>
+              <SelectContent className="rounded-lg">
+                {SORT_OPTIONS.map((option) => (
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}
+                    className="text-xs"
+                  >
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </CardHeader>
         <CardContent>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>
+              Showing{" "}
+              <span className="font-medium text-foreground">
+                {visibleSkills.length}
+              </span>{" "}
+              of {discovery.skills.length} skills
+            </span>
+            <span>{activeProviders.length} providers</span>
+          </div>
           {filteredSkills.length === 0 ? (
             <StatePanel
               icon={<Puzzle className="size-5" />}
@@ -581,29 +661,37 @@ export function SkillsMatrixView({
               description="Try clearing the search box or switching the filter tab."
             />
           ) : (
-            <div className="overflow-x-auto border">
-              <Table>
-                <TableHeader>
+            <div className="max-h-[70vh] overflow-auto rounded-md border">
+              <table className="w-full caption-bottom text-sm">
+                <TableHeader className="sticky top-0 z-20 bg-card">
                   <TableRow>
-                    <TableHead className="min-w-[260px]">Skill</TableHead>
+                    <TableHead className="sticky left-0 z-30 min-w-[260px] bg-card">
+                      Skill
+                    </TableHead>
                     {activeProviders.map((p) => (
-                      <TableHead key={p.id} className="text-center">
-                        {p.label}
+                      <TableHead key={p.id} className="bg-card text-center">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="size-2 rounded-full"
+                            style={{ backgroundColor: PROVIDER_COLORS[p.id] }}
+                          />
+                          {p.label}
+                        </span>
                       </TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredSkills.map((skill) => {
-                    const usage =
-                      skillUsage?.[skill.id] ?? skillUsage?.[skill.name];
+                  {visibleSkills.map((skill) => {
+                    const usage = usageFor(skill);
 
                     return (
                       <TableRow
                         key={skill.id}
                         className="transition-colors hover:bg-muted/40"
                       >
-                        <TableCell>
+                        <TableCell className="sticky left-0 z-10 bg-card align-top">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
@@ -739,7 +827,7 @@ export function SkillsMatrixView({
                     );
                   })}
                 </TableBody>
-              </Table>
+              </table>
             </div>
           )}
           <p className="mt-2 flex items-center gap-1 text-[11px] text-muted-foreground">

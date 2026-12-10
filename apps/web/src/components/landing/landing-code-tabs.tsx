@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, Copy, Terminal } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type SnippetKey = "cli" | "sdk" | "otlp";
@@ -92,24 +93,29 @@ export function CopyCommandButton({
   }
 
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
       onClick={handleCopy}
       aria-label={`Copy command ${command}`}
-      className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-card px-4 text-base font-medium text-foreground btn-step hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="btn-step h-11 gap-2 rounded-full bg-card px-4 text-base"
     >
       {copied ? (
         <>
-          <Check aria-hidden="true" className="size-4 text-success" />
+          <Check aria-hidden="true" className="text-success" data-icon="inline-start" />
           Copied
         </>
       ) : (
         <>
-          <Copy aria-hidden="true" className="size-4 text-muted-foreground" />
+          <Copy
+            aria-hidden="true"
+            className="text-muted-foreground"
+            data-icon="inline-start"
+          />
           Copy
         </>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -164,26 +170,28 @@ export function LandingCodeTabs() {
           })}
         </div>
 
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={handleCopy}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-foreground btn-step hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="btn-step h-9 shrink-0 gap-1.5 rounded-full bg-card px-3 text-[13px]"
         >
           {copiedId === current.id ? (
             <>
-              <Check aria-hidden="true" className="size-3.5 text-success" />
+              <Check aria-hidden="true" className="text-success" data-icon="inline-start" />
               Copied
             </>
           ) : (
             <>
               <Copy
                 aria-hidden="true"
-                className="size-3.5 text-muted-foreground"
+                className="text-muted-foreground"
+                data-icon="inline-start"
               />
               Copy
             </>
           )}
-        </button>
+        </Button>
       </div>
 
       <div
