@@ -440,7 +440,7 @@ export function SkillInspectorSheet({
 
                 {/* Provider Status & Actions */}
                 <section className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Provider Installations ({skill.installedCount})
                   </h3>
                   <div className="divide-y border">
@@ -585,7 +585,7 @@ export function SkillInspectorSheet({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <GitCompareArrows className="size-4 text-warning" />
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
                           Drift Comparison
                         </h3>
                       </div>
@@ -773,7 +773,7 @@ export function SkillInspectorSheet({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <FileCode2 className="size-4 text-primary" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                         SKILL.md Preview
                       </h3>
                     </div>

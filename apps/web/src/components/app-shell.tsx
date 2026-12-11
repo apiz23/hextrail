@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
+  ChartColumn,
   Clock,
   FolderKanban,
   Gauge,
@@ -50,6 +51,7 @@ export interface ShellUser {
 
 const NAV_ITEMS = [
   { href: "/overview", label: "Overview", icon: Gauge },
+  { href: "/usage", label: "Usage", icon: ChartColumn },
   { href: "/traces", label: "Traces", icon: Waypoints },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/skills", label: "Skills", icon: Puzzle },
@@ -354,7 +356,7 @@ export function AppShell({
 
             <main
               id="main"
-              className="w-full flex-1 px-4 pb-8 md:px-6"
+              className="mx-auto w-full flex-1 px-4 pb-8 md:w-[92%] md:px-6 xl:w-4/5 xl:max-w-[1440px]"
             >
               {children}
             </main>

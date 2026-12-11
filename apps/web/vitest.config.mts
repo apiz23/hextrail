@@ -6,6 +6,8 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.ts"],
     setupFiles: ["./src/test/setup.ts"],
+    // bcrypt hashing tests take 5-14s on loaded CI machines.
+    testTimeout: 20_000,
   },
   resolve: {
     alias: {

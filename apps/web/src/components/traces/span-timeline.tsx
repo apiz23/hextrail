@@ -483,7 +483,7 @@ export function SpanTimeline({ trace }: { trace: TraceDetail }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <h3 className="text-sm font-medium">Span timeline</h3>
+          <h3 className="text-sm font-bold">Span timeline</h3>
           {rows.length > 0 ? (
             <p className="text-[11px] text-muted-foreground">
               Select any span to inspect model usage, attributes, and error payloads.

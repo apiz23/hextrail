@@ -865,6 +865,115 @@ export async function getActivity(
   }
 }
 
+export interface ProviderSeriesPoint {
+  label: string;
+  provider: string;
+  traces: number;
+  tokens: number;
+  costUsd: number;
+}
+
+/** Bucketed per-provider usage series across the FULL window via direct SQL aggregation. */
+export async function getProviderSeries(
+  user: SessionUser,
+  params: { projectId: string | null; since: string; buckets: number },
+): Promise<QueryResult<ProviderSeriesPoint[]>> {
+  if (!user?.id) return unauthorizedError();
+
+  const buckets = Math.max(1, Math.floor(params.buckets));
+  const sinceMs = Date.parse(params.since);
+  const windowMs = Math.max(Date.now() - sinceMs, 1);
+  const bucketMs = Math.max(Math.floor(windowMs / buckets), 1);
+
+  const scopeResult = await resolveScope(user, params.projectId);
+  if (!scopeResult.ok) return scopeResult;
+  const scope = scopeResult.data;
+  if (scope.length === 0) return { ok: true, data: [] };
+
+  try {
+    const db = getDb();
+    const { whereSql, sqlParams } = buildTraceFilterWhere(scope, {
+      since: params.since,
+    });
+
+    const rows = db
+      .prepare(
+        `SELECT
+           MIN(
+             MAX(
+               CAST(((julianday(t.started_at) - julianday(?)) * 86400000.0) / ? AS INTEGER),
+               0
+             ),
+             ?
+           ) AS bucket_idx,
+           COALESCE(NULLIF(TRIM(t.provider), ''), 'unknown') AS provider,
+           COUNT(*) AS traces,
+           SUM(
+             COALESCE(t.total_input_tokens, 0) +
+             COALESCE(t.total_output_tokens, 0) +
+             COALESCE(t.total_cache_read_tokens, 0) +
+             COALESCE(t.total_cache_write_tokens, 0)
+           ) AS tokens,
+           SUM(COALESCE(t.total_cost_usd, 0)) AS cost_usd
+         FROM hx_traces t
+         WHERE ${whereSql}
+         GROUP BY bucket_idx, provider
+         ORDER BY bucket_idx ASC, provider ASC`,
+      )
+      .all(params.since, bucketMs, buckets - 1, ...sqlParams) as {
+      bucket_idx: number;
+      provider: string;
+      traces: number;
+      tokens: number | null;
+      cost_usd: number | null;
+    }[];
+
+    const byBucketProvider = new Map<
+      string,
+      { traces: number; tokens: number; costUsd: number }
+    >();
+    const providers = new Set<string>();
+
+    for (const row of rows) {
+      const idx = Number(row.bucket_idx);
+      if (idx < 0 || idx >= buckets) continue;
+      const traces = Number(row.traces ?? 0);
+      const tokens = Number(row.tokens ?? 0);
+      const costUsd = Number(row.cost_usd ?? 0);
+      if (traces <= 0 && tokens <= 0 && costUsd <= 0) continue;
+
+      const provider = row.provider || "unknown";
+      providers.add(provider);
+      byBucketProvider.set(`${idx}\u0000${provider}`, {
+        traces,
+        tokens,
+        costUsd,
+      });
+    }
+
+    // Emit a dense grid so empty buckets stay on the time axis (a sparse
+    // series draws a misleading ramp between active buckets).
+    const points: ProviderSeriesPoint[] = [];
+    for (let idx = 0; idx < buckets; idx += 1) {
+      const label = new Date(sinceMs + idx * bucketMs).toISOString();
+      for (const provider of providers) {
+        const value = byBucketProvider.get(`${idx}\u0000${provider}`);
+        points.push({
+          label,
+          provider,
+          traces: value?.traces ?? 0,
+          tokens: value?.tokens ?? 0,
+          costUsd: value?.costUsd ?? 0,
+        });
+      }
+    }
+
+    return { ok: true, data: points };
+  } catch {
+    return databaseError("Could not load provider series.");
+  }
+}
+
 function readNumber(
   obj: Record<string, unknown>,
   keys: readonly string[],

@@ -15,6 +15,9 @@ const patchSettingsSchema = z.object({
   dailyBudgetUsd: z.number().positive().max(100_000).optional(),
   retentionDays: z.number().int().min(1).max(3650).optional(),
   customPricing: z.record(z.string().min(1).max(120), customPriceSchema).optional(),
+  providerLimitsUsd: z
+    .record(z.string().min(1).max(60), z.number().positive().max(100_000))
+    .optional(),
 });
 
 export async function GET() {

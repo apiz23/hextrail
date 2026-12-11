@@ -43,7 +43,7 @@ export function StatePanel({
           {icon}
         </span>
       ) : null}
-      <p className="text-sm font-medium">{title}</p>
+      <p className="font-heading text-sm font-bold">{title}</p>
       {description ? (
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
           {description}

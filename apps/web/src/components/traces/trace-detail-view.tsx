@@ -309,7 +309,7 @@ export function TraceDetailView({
         <>
           <Separator />
           <div className="space-y-2">
-            <h3 className="text-sm font-medium">Metadata</h3>
+            <h3 className="text-sm font-bold">Metadata</h3>
             <p className="text-xs text-muted-foreground">
               Credential-shaped fields are masked at ingestion; anything under an
               unrecognised key is stored as sent.

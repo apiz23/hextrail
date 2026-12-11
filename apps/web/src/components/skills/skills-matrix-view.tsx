@@ -351,7 +351,7 @@ export function SkillsMatrixView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-extrabold tracking-tight">
             Providers &amp; Skills Hub
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -372,7 +372,7 @@ export function SkillsMatrixView({
           return (
             <Card key={card.label} className="rounded-lg">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
+                <CardTitle className="font-sans text-sm font-medium text-muted-foreground">
                   {card.label}
                 </CardTitle>
                 <Icon

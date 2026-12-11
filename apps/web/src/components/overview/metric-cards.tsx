@@ -115,7 +115,7 @@ export function MetricCards({
         return (
           <Card key={card.label} className="rounded-lg">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
+              <CardTitle className="font-sans text-sm font-medium text-muted-foreground">
                 {card.label}
               </CardTitle>
               <Icon aria-hidden="true" className="size-4 text-muted-foreground" />

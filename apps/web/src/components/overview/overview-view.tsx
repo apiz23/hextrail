@@ -179,7 +179,7 @@ function Header({ scopedToProject }: { scopedToProject: boolean }) {
 
   return (
     <div className="space-y-1">
-      <h1 className="text-2xl font-semibold tracking-tight">Agent overview</h1>
+      <h1 className="text-2xl font-extrabold tracking-tight">Agent overview</h1>
       <p className="text-sm text-muted-foreground">
         {scopedToProject ? (
           <>
