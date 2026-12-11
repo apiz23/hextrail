@@ -396,19 +396,21 @@ export function getAllSettings(db: DatabaseSync = getDb()): LocalSettings {
   };
 }
 
+const FORBIDDEN_LIMIT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /** Keep only `{ provider: positive finite dollars }` entries. */
 function sanitizeProviderLimits(value: unknown): Record<string, number> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const limits: Record<string, number> = {};
+  const limits = new Map<string, number>();
   for (const [rawKey, rawValue] of Object.entries(value)) {
     const key = rawKey.trim().toLowerCase();
-    if (!key || key.length > 60) continue;
+    if (!key || key.length > 60 || FORBIDDEN_LIMIT_KEYS.has(key)) continue;
     if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
       continue;
     }
-    limits[key] = Math.round(rawValue * 100) / 100;
+    limits.set(key, Math.round(rawValue * 100) / 100);
   }
-  return limits;
+  return Object.fromEntries(limits);
 }
 
 export function updateSettings(

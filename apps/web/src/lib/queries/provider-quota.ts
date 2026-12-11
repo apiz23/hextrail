@@ -1,6 +1,14 @@
 import "server-only";
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -192,17 +200,59 @@ function extractCodexWindow(raw: unknown): RawPlanWindow {
   };
 }
 
-function parseCodexRolloutFile(
-  candidate: FileCandidate,
-): RawProviderQuota | null {
-  let content: string;
+/**
+ * Open once and validate size/type via `fstatSync` on the descriptor so the file
+ * cannot be swapped or grow past `maxBytes` between check and read.
+ */
+function readBoundedTextFile(
+  filePath: string,
+  maxBytes: number = MAX_FILE_BYTES,
+): { content: string; mtimeMs: number } | null {
+  let fd: number | null = null;
   try {
-    content = readFileSync(candidate.filePath, "utf8");
+    fd = openSync(filePath, "r");
+    const stats = fstatSync(fd);
+    if (!stats.isFile() || stats.size > maxBytes) return null;
+    return {
+      content: readFileSync(fd, "utf8"),
+      mtimeMs: stats.mtimeMs,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore descriptor close errors on read-only handles.
+      }
+    }
+  }
+}
+
+function readBoundedJsonFile(
+  filePath: string,
+  maxBytes: number = MAX_FILE_BYTES,
+): { data: unknown; mtimeMs: number } | null {
+  const file = readBoundedTextFile(filePath, maxBytes);
+  if (!file) return null;
+  try {
+    return {
+      data: JSON.parse(file.content),
+      mtimeMs: file.mtimeMs,
+    };
   } catch {
     return null;
   }
+}
 
-  const lines = content.split("\n");
+function parseCodexRolloutFile(
+  candidate: FileCandidate,
+): RawProviderQuota | null {
+  const file = readBoundedTextFile(candidate.filePath);
+  if (!file) return null;
+
+  const lines = file.content.split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]?.trim();
     if (!line || !line.includes("rate_limits") || !line.includes("token_count")) {
@@ -310,22 +360,9 @@ function hasAnyWindowData(
 }
 
 function parseClaudeConfigFile(filePath: string): RawProviderQuota | null {
-  if (!existsSync(filePath)) return null;
-  let mtimeMs: number;
-  try {
-    const stats = statSync(filePath);
-    if (stats.size > MAX_FILE_BYTES) return null;
-    mtimeMs = stats.mtimeMs;
-  } catch {
-    return null;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
+  const file = readBoundedJsonFile(filePath);
+  if (!file) return null;
+  const { data: parsed, mtimeMs } = file;
 
   if (!isRecord(parsed)) return null;
   const cached = parsed.cachedUsageUtilization;
@@ -355,22 +392,9 @@ function parseClaudeConfigFile(filePath: string): RawProviderQuota | null {
 }
 
 function parseClaudeStatuslineCache(filePath: string): RawProviderQuota | null {
-  if (!existsSync(filePath)) return null;
-  let mtimeMs: number;
-  try {
-    const stats = statSync(filePath);
-    if (stats.size > MAX_FILE_BYTES) return null;
-    mtimeMs = stats.mtimeMs;
-  } catch {
-    return null;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
+  const file = readBoundedJsonFile(filePath);
+  if (!file) return null;
+  const { data: parsed, mtimeMs } = file;
 
   if (!isRecord(parsed)) return null;
   const container = isRecord(parsed.rate_limits)
