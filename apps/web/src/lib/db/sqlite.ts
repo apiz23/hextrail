@@ -327,12 +327,15 @@ export interface LocalSettings {
   dailyBudgetUsd: number;
   retentionDays: number;
   customPricing: Record<string, CustomModelPrice>;
+  /** Optional daily spend cap per provider, keyed by provider id. */
+  providerLimitsUsd: Record<string, number>;
 }
 
 export const DEFAULT_SETTINGS: LocalSettings = {
   dailyBudgetUsd: 5,
   retentionDays: 30,
   customPricing: {},
+  providerLimitsUsd: {},
 };
 
 export function getSetting<T = unknown>(
@@ -374,6 +377,7 @@ export function getAllSettings(db: DatabaseSync = getDb()): LocalSettings {
   const budget = map.get("dailyBudgetUsd");
   const retention = map.get("retentionDays");
   const pricing = map.get("customPricing");
+  const providerLimits = map.get("providerLimitsUsd");
 
   return {
     dailyBudgetUsd:
@@ -388,7 +392,23 @@ export function getAllSettings(db: DatabaseSync = getDb()): LocalSettings {
       pricing && typeof pricing === "object" && !Array.isArray(pricing)
         ? (pricing as Record<string, CustomModelPrice>)
         : {},
+    providerLimitsUsd: sanitizeProviderLimits(providerLimits),
   };
+}
+
+/** Keep only `{ provider: positive finite dollars }` entries. */
+function sanitizeProviderLimits(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const limits: Record<string, number> = {};
+  for (const [rawKey, rawValue] of Object.entries(value)) {
+    const key = rawKey.trim().toLowerCase();
+    if (!key || key.length > 60) continue;
+    if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
+      continue;
+    }
+    limits[key] = Math.round(rawValue * 100) / 100;
+  }
+  return limits;
 }
 
 export function updateSettings(
@@ -405,6 +425,13 @@ export function updateSettings(
     }
     if (patch.customPricing !== undefined) {
       setSetting("customPricing", patch.customPricing, db);
+    }
+    if (patch.providerLimitsUsd !== undefined) {
+      setSetting(
+        "providerLimitsUsd",
+        sanitizeProviderLimits(patch.providerLimitsUsd),
+        db,
+      );
     }
     db.exec("COMMIT");
   } catch (err) {
