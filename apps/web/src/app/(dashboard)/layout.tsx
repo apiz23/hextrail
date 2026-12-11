@@ -9,9 +9,10 @@ import { listProjects } from "@/lib/queries/traces";
 /**
  * Authenticated dashboard layout.
  *
- * A route group, so `(dashboard)` contributes no URL segment: `/`,
- * `/traces`, `/projects` and `/settings` keep exactly the paths they had.
- * It exists so the dashboard shell — sidebar, top bar, account menu — is
+ * A route group, so `(dashboard)` contributes no URL segment: `/overview`,
+ * `/traces`, `/projects`, `/skills`, and `/settings` keep exactly the paths
+ * they had.
+ * It exists so the dashboard shell — menubar, account menu — is
  * rendered by the layout that owns authentication, and never by the root
  * layout, which every route including `/login` inherits.
  *
@@ -19,7 +20,7 @@ import { listProjects } from "@/lib/queries/traces";
  *   `requireSession()` performs the real server-side check against
  *   `hx_sessions` — not a cookie-presence test. A null result redirects before
  *   any dashboard markup is produced, so a signed-out visitor receives a 307 to
- *   `/login` and no sidebar. This is the authoritative gate; `middleware.ts`
+ *   `/login` and no menubar. This is the authoritative gate; `middleware.ts`
  *   only short-circuits the common case earlier using cookie presence, because
  *   the edge runtime cannot reach the database.
  *

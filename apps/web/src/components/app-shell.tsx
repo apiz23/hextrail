@@ -5,12 +5,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Clock,
-  Ellipsis,
   FolderKanban,
   Gauge,
   Hexagon,
   LogOut,
-  Menu,
   Puzzle,
   Settings,
   Waypoints,
@@ -34,14 +32,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import { Separator } from "@/components/ui/separator";
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -59,64 +49,103 @@ export interface ShellUser {
 }
 
 const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: Gauge },
+  { href: "/overview", label: "Overview", icon: Gauge },
   { href: "/traces", label: "Traces", icon: Waypoints },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/skills", label: "Skills", icon: Puzzle },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-function pageTitle(pathname: string): string {
-  const match = NAV_ITEMS.find((item) =>
-    item.href === "/" ? pathname === "/" : pathname.startsWith(item.href),
-  );
-  return match?.label ?? "Overview";
+function isActivePath(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function Brand() {
+function DockDivider() {
   return (
-    <Link
-      href="/"
-      className="flex items-center gap-2 px-1 text-base font-semibold tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <span
-        aria-hidden="true"
-        className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground"
-      >
-        <Hexagon className="size-4" />
-      </span>
-      hextrail
-    </Link>
+    <div
+      aria-hidden="true"
+      className="mx-0.5 h-8 w-px shrink-0 bg-border md:mx-0 md:my-1 md:h-px md:w-8"
+    />
   );
 }
 
-function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+/**
+ * Floating macOS-style dock on the left edge. On narrow screens it becomes a
+ * bottom dock so it does not eat horizontal space from the dashboard.
+ */
+function FloatingDock({
+  user,
+  authRequired,
+}: {
+  user: ShellUser;
+  authRequired: boolean;
+}) {
   const pathname = usePathname();
 
   return (
-    <nav aria-label="Main navigation" className="flex flex-col gap-1">
-      {NAV_ITEMS.map((item) => {
-        const active =
-          item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0",
-              active &&
-                "bg-accent font-medium text-accent-foreground",
-            )}
-          >
-            <Icon aria-hidden="true" className="size-4" />
-            {item.label}
-          </Link>
-        );
-      })}
-    </nav>
+    <aside
+      aria-label="Primary"
+      className="fixed inset-x-0 bottom-3 z-40 flex justify-center px-2 md:inset-x-auto md:bottom-auto md:left-5 md:top-1/2 md:-translate-y-1/2 md:px-0"
+    >
+      <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-background/80 p-1.5 shadow-xl backdrop-blur-xl [scrollbar-width:none] md:flex-col md:gap-1 md:overflow-visible md:p-2 [&::-webkit-scrollbar]:hidden">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Link
+              href="/overview"
+              aria-label="Hextrail overview"
+              className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-11"
+            >
+              <Hexagon aria-hidden="true" className="size-5" />
+            </Link>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={10} className="hidden md:block">
+            Hextrail
+          </TooltipContent>
+        </Tooltip>
+
+        <DockDivider />
+
+        <nav
+          aria-label="Main navigation"
+          className="flex shrink-0 items-center gap-1 md:flex-col"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = isActivePath(pathname, item.href);
+            const Icon = item.icon;
+            return (
+              <Tooltip key={item.href}>
+                <TooltipTrigger asChild>
+                  <Link
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={item.label}
+                    className={cn(
+                      "grid size-10 shrink-0 place-items-center rounded-xl text-muted-foreground transition-transform hover:scale-110 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-11",
+                      active &&
+                        "bg-accent text-accent-foreground shadow-sm hover:bg-accent",
+                    )}
+                  >
+                    <Icon aria-hidden="true" className="size-5" />
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="right"
+                  sideOffset={10}
+                  className="hidden md:block"
+                >
+                  {item.label}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </nav>
+
+        <DockDivider />
+
+        <ThemeSwitcher />
+        {authRequired ? <AccountMenu user={user} authRequired={authRequired} /> : null}
+      </div>
+    </aside>
   );
 }
 
@@ -129,7 +158,7 @@ function TimeRangeSelect() {
       onValueChange={(value) => setRange(value as TimeRangeKey)}
     >
       <SelectTrigger
-        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[168px]"
+        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[140px] xl:w-[156px]"
         aria-label="Time range"
       >
         <Clock aria-hidden="true" className="size-3.5 opacity-60" />
@@ -158,7 +187,7 @@ function ProjectSelect() {
       onValueChange={(value) => setProjectId(value === "all" ? null : value)}
     >
       <SelectTrigger
-        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[168px]"
+        className="min-h-10 w-full gap-1.5 text-xs md:h-9 md:min-h-0 md:w-[140px] xl:w-[156px]"
         aria-label="Select project"
       >
         <FolderKanban aria-hidden="true" className="size-3.5 opacity-60" />
@@ -182,7 +211,7 @@ function SignedInBadge({ dbPath }: { dbPath?: string }) {
       <TooltipTrigger asChild>
         <Badge
           variant="outline"
-          className="hidden border-success/30 bg-success/10 text-success sm:inline-flex"
+          className="hidden border-success/30 bg-success/10 text-success xl:inline-flex"
         >
           Local SQLite
         </Badge>
@@ -224,21 +253,20 @@ function AccountMenu({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
+          size="icon"
           aria-label="Account menu"
-          className="min-h-10 min-w-10 gap-2 rounded-lg text-xs text-muted-foreground sm:min-h-8 sm:min-w-0"
+          title="Account menu"
+          className="size-10 shrink-0 rounded-xl text-xs text-muted-foreground md:size-11"
         >
           <span
             aria-hidden="true"
-            className="grid size-5 place-items-center rounded-lg bg-muted text-[10px] font-semibold text-foreground"
+            className="grid size-6 place-items-center rounded-lg bg-muted text-[10px] font-semibold text-foreground"
           >
             {initial}
           </span>
-          <span className="hidden max-w-[160px] truncate sm:inline">{label}</span>
-          <Ellipsis aria-hidden="true" className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
+      <DropdownMenuContent side="right" align="start" className="w-60">
         <DropdownMenuLabel className="font-normal">
           <span className="block truncate text-xs font-medium text-foreground">
             {label}
@@ -268,79 +296,30 @@ function AccountMenu({
   );
 }
 
-function TopBar({
-  user,
-  dbPath,
-  authRequired,
-}: {
-  user: ShellUser;
-  dbPath?: string;
-  authRequired: boolean;
-}) {
-  const pathname = usePathname();
+/**
+ * Global project, time-range and local-storage controls. Kept as a compact
+ * floating pill instead of a full-width top bar.
+ */
+function FilterPod({ dbPath }: { dbPath?: string }) {
   const { projects } = useProject();
-  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <>
-      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur sm:gap-3 sm:px-4 md:px-6">
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="min-h-11 min-w-11 shrink-0 rounded-lg md:hidden"
-              aria-label="Open navigation menu"
-            >
-              <Menu aria-hidden="true" className="size-5" />
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="w-64 p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Navigation</SheetTitle>
-            </SheetHeader>
-            <div className="flex flex-col gap-6 p-4">
-              <Brand />
-              <SidebarNav onNavigate={() => setMenuOpen(false)} />
-            </div>
-          </SheetContent>
-        </Sheet>
-
-        <div className="flex min-w-0 items-center gap-1.5 text-sm">
-          <span className="hidden text-muted-foreground sm:inline">Workspace</span>
-          <span aria-hidden="true" className="hidden text-muted-foreground/60 sm:inline">
-            /
-          </span>
-          <span className="truncate font-medium text-foreground">
-            {pageTitle(pathname)}
-          </span>
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+    <div className="sticky top-0 z-20">
+      <div className="flex w-full justify-end px-3 pb-2 pt-3 sm:px-4 md:px-6">
+        <div className="flex w-full items-center gap-2 rounded-2xl border border-border/70 bg-background/80 p-1.5 shadow-lg backdrop-blur-xl md:w-auto">
           <SignedInBadge dbPath={dbPath} />
-          <div className="hidden items-center gap-2 md:flex">
+          <div
+            className={cn(
+              "grid flex-1 gap-2 md:flex md:flex-none md:items-center",
+              projects.length > 1 ? "grid-cols-2" : "grid-cols-1",
+            )}
+          >
             <ProjectSelect />
             <TimeRangeSelect />
           </div>
-          <ThemeSwitcher />
-          {/* Local mode has no real account. The profile menu only exists for
-              the optional self-hosted password lock, where sign-out matters. */}
-          {authRequired ? (
-            <AccountMenu user={user} authRequired={authRequired} />
-          ) : null}
         </div>
-      </header>
-
-      <div
-        className={cn(
-          "grid gap-2 border-b bg-background/95 px-4 py-2 md:hidden",
-          projects.length > 1 ? "grid-cols-2" : "grid-cols-1",
-        )}
-      >
-        <ProjectSelect />
-        <TimeRangeSelect />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -361,8 +340,8 @@ export function AppShell({
   return (
     <ProjectProvider projects={projects}>
       <TimeRangeProvider>
-        <TooltipProvider delayDuration={250}>
-          <div className="flex min-h-screen w-full">
+        <TooltipProvider delayDuration={200}>
+          <div className="min-h-screen w-full pb-24 md:pb-0 md:pl-24">
             <a
               href="#main"
               className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-lg"
@@ -370,31 +349,15 @@ export function AppShell({
               Skip to content
             </a>
 
-            <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-6 border-r bg-sidebar p-4 md:flex">
-              <Brand />
-              <SidebarNav />
-              {authRequired ? (
-                <div className="mt-auto">
-                  <Separator className="mb-4" />
-                  <p className="truncate text-xs font-medium text-foreground">
-                    {user.displayName ?? user.email}
-                  </p>
-                  <p className="mt-1 truncate text-xs text-muted-foreground">
-                    {user.email}
-                  </p>
-                </div>
-              ) : null}
-            </aside>
+            <FloatingDock user={user} authRequired={authRequired} />
+            <FilterPod dbPath={dbPath} />
 
-            <div className="flex min-w-0 flex-1 flex-col">
-              <TopBar user={user} dbPath={dbPath} authRequired={authRequired} />
-              <main
-                id="main"
-                className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-6"
-              >
-                {children}
-              </main>
-            </div>
+            <main
+              id="main"
+              className="w-full flex-1 px-4 pb-8 md:px-6"
+            >
+              {children}
+            </main>
           </div>
         </TooltipProvider>
       </TimeRangeProvider>

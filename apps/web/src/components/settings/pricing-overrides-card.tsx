@@ -373,64 +373,58 @@ export function PricingOverridesCard({
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Active custom overrides
             </p>
-            <div className="overflow-x-auto border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs">Model match</TableHead>
-                    <TableHead className="text-right text-xs">
-                      Input / 1M
-                    </TableHead>
-                    <TableHead className="text-right text-xs">
-                      Output / 1M
-                    </TableHead>
-                    <TableHead className="text-right text-xs">
-                      Cache R
-                    </TableHead>
-                    <TableHead className="text-right text-xs">
-                      Cache W
-                    </TableHead>
-                    <TableHead className="w-16 text-right text-xs">
-                      Remove
-                    </TableHead>
+            <Table containerClassName="max-h-72 overflow-y-auto overscroll-contain rounded-md border">
+              <TableHeader className="sticky top-0 z-10 bg-card [&_th]:bg-card">
+                <TableRow>
+                  <TableHead className="text-xs">Model match</TableHead>
+                  <TableHead className="text-right text-xs">
+                    Input / 1M
+                  </TableHead>
+                  <TableHead className="text-right text-xs">
+                    Output / 1M
+                  </TableHead>
+                  <TableHead className="text-right text-xs">Cache R</TableHead>
+                  <TableHead className="text-right text-xs">Cache W</TableHead>
+                  <TableHead className="w-16 text-right text-xs">
+                    Remove
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {overrideEntries.map(([key, rates]) => (
+                  <TableRow key={key}>
+                    <TableCell className="font-mono text-xs font-medium">
+                      {key}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                      {formatRate(rates.inputPer1M)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                      {formatRate(rates.outputPer1M)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                      {formatRate(rates.cacheReadPer1M)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                      {formatRate(rates.cacheWritePer1M)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        disabled={saving}
+                        aria-label={`Remove custom price for ${key}`}
+                        onClick={() => setPendingRemoveKey(key)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {overrideEntries.map(([key, rates]) => (
-                    <TableRow key={key}>
-                      <TableCell className="font-mono text-xs font-medium">
-                        {key}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatRate(rates.inputPer1M)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatRate(rates.outputPer1M)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatRate(rates.cacheReadPer1M)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatRate(rates.cacheWritePer1M)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          disabled={saving}
-                          aria-label={`Remove custom price for ${key}`}
-                          onClick={() => setPendingRemoveKey(key)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         ) : null}
 

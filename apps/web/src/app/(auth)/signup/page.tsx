@@ -26,7 +26,7 @@ export default async function SignupPage({
   if (!isSignupAllowed()) redirect("/login");
 
   const session = await getSession();
-  if (session) redirect("/");
+  if (session) redirect("/overview");
 
   const params = await searchParams;
 

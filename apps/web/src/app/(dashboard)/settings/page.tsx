@@ -57,7 +57,10 @@ export default async function SettingsPage({
   const autoSync = getBackgroundSyncStatus();
 
   return (
-    <div className="max-w-4xl space-y-6">
+    // Proton Pass and similar password managers inject attributes such as
+    // `data-protonpass-form` into form-like containers after SSR. Suppress the
+    // resulting attribute mismatch on this wrapper; app state is unchanged.
+    <div className="w-full space-y-6" suppressHydrationWarning>
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">

@@ -35,7 +35,7 @@ export const metadata: Metadata = {
  * and the client's first render could differ — a hydration mismatch with no
  * way to fix it except by removing the session read from here.
  */
-const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("hextrail-theme-mode");var marketing=location.pathname.indexOf("/landing")===0;var d=m==="dark"?true:m==="light"?false:!marketing;document.documentElement.classList.toggle("dark",d);document.documentElement.removeAttribute("data-theme");}catch(e){document.documentElement.classList.add("dark");}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem("hextrail-theme-mode");var marketing=location.pathname==="/"||location.pathname.indexOf("/landing")===0;var d=m==="dark"?true:m==="light"?false:!marketing;document.documentElement.classList.toggle("dark",d);document.documentElement.removeAttribute("data-theme");}catch(e){document.documentElement.classList.add("dark");}})();`;
 
 export default function RootLayout({
   children,

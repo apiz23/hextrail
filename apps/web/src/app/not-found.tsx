@@ -12,7 +12,7 @@ export default function NotFound() {
       description="That route does not exist. It may have been renamed, or the link may be mistyped."
       action={
         <Button variant="outline" size="sm" asChild>
-          <Link href="/">Back to overview</Link>
+          <Link href="/overview">Back to overview</Link>
         </Button>
       }
     />

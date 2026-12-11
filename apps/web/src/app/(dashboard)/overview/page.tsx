@@ -36,7 +36,7 @@ export default async function OverviewPage({
   const loaded = await loadDashboardContext(params);
 
   if (!loaded.ok) {
-    if (loaded.reason === "unauthorized") redirect("/login?next=/");
+    if (loaded.reason === "unauthorized") redirect("/login?next=/overview");
     return (
       <StatePanel
         tone="error"

@@ -28,7 +28,7 @@ npm install -g hextrail
 hextrail
 ```
 
-Hextrail starts on `http://127.0.0.1:3737`, stores everything locally in `~/.hextrail/hextrail.db`, and opens the dashboard in your browser.
+Hextrail starts on `http://127.0.0.1:3737`, stores everything locally in `~/.hextrail/hextrail.db`, and opens the landing page in your browser. The dashboard lives at `/overview`.
 
 Useful CLI subcommands:
 
@@ -48,7 +48,7 @@ pnpm install
 pnpm dev
 ```
 
-Open `http://localhost:3000`. In local development, localhost opens directly with no login screen.
+Open `http://localhost:3000` for the landing page; the dashboard is at `http://localhost:3000/overview`. In local development, localhost opens directly with no login screen.
 
 ### 3. Optional Docker (self-hosted)
 

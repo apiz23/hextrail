@@ -22,6 +22,13 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
+  // Next 15.5's draggable dev indicator calls `releasePointerCapture()`
+  // unconditionally. On Firefox/touch, the browser has already released the
+  // pointer by the time the drag ends, which throws:
+  //   NotFoundError: Element.releasePointerCapture: Invalid pointer id
+  // Upstream fix: vercel/next.js#98506. Until this app moves to a fixed Next
+  // release, disabling the indicator removes the failing draggable element.
+  devIndicators: false,
   outputFileTracingExcludes: {
     "/*": [".hextrail/**", "**/.hextrail/**", "**/*.db", "**/*.db-wal", "**/*.db-shm"],
   },
