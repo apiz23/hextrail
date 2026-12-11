@@ -219,7 +219,7 @@ export default function LandingPage() {
 
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
-            <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
+            <h1 className="text-balance text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
               See every agent step and token.
             </h1>
 
@@ -323,7 +323,7 @@ export default function LandingPage() {
       <section id="product">
         <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               The whole run, one screen.
             </h2>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
@@ -342,7 +342,7 @@ export default function LandingPage() {
       <section id="features">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Spend and skills, kept in one ledger.
             </h2>
             <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
@@ -357,7 +357,7 @@ export default function LandingPage() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Coins aria-hidden="true" className="size-4 text-primary" />
-                  <h3 className="text-sm font-medium text-foreground">
+                  <h3 className="text-sm font-bold text-foreground">
                     Today&apos;s local spend
                   </h3>
                 </div>
@@ -402,7 +402,7 @@ export default function LandingPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <GitCompare aria-hidden="true" className="size-4 text-primary" />
-                  <h3 className="text-sm font-medium text-foreground">
+                  <h3 className="text-sm font-bold text-foreground">
                     Cross-provider SKILL.md matrix
                   </h3>
                 </div>
@@ -460,7 +460,7 @@ export default function LandingPage() {
       {/* Three steps */}
       <section className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
-          <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+          <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
             Up to speed in three steps.
           </h2>
 
@@ -473,7 +473,7 @@ export default function LandingPage() {
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <h3 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
+                <h3 className="mt-3 text-lg font-bold tracking-tight text-foreground">
                   {step.title}
                 </h3>
                 <p className="mt-2 text-base leading-relaxed text-muted-foreground">
@@ -490,7 +490,7 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
             <div className="lg:col-span-5">
-              <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Your prompts stay yours.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
@@ -506,7 +506,7 @@ export default function LandingPage() {
                       <promise.icon aria-hidden="true" className="size-4" />
                     </span>
                     <div>
-                      <h3 className="text-sm font-semibold text-foreground">
+                      <h3 className="text-sm font-bold text-foreground">
                         {promise.title}
                       </h3>
                       <p className="mt-1 text-base leading-relaxed text-muted-foreground">
@@ -599,7 +599,7 @@ export default function LandingPage() {
       <section id="agents" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Works with the agents you already run.
             </h2>
             <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
@@ -631,7 +631,7 @@ export default function LandingPage() {
                     </span>
                   )}
                   <div className="min-w-0">
-                    <h3 className="text-lg font-semibold text-foreground">
+                    <h3 className="text-lg font-bold text-foreground">
                       {agent.name}
                     </h3>
                     <p className="mt-1 text-base text-muted-foreground">
@@ -721,7 +721,7 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-4">
-              <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Connect any runtime in one file.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
@@ -773,7 +773,7 @@ export default function LandingPage() {
       <section id="deploy" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="max-w-2xl">
-            <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Run solo on localhost, or self-host for a team.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">
@@ -787,7 +787,7 @@ export default function LandingPage() {
             <div className="flex flex-col justify-between rounded-xl border-2 border-primary/70 bg-card p-6">
               <div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-border pb-4">
-                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                  <h3 className="text-lg font-bold tracking-tight text-foreground">
                     Local Solo
                   </h3>
                   <span className="font-mono text-xs font-medium text-primary">
@@ -824,7 +824,7 @@ export default function LandingPage() {
             <div className="flex flex-col justify-between rounded-xl border border-border bg-card p-6">
               <div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-border pb-4">
-                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                  <h3 className="text-lg font-bold tracking-tight text-foreground">
                     Self-Hosted
                   </h3>
                   <span className="font-mono text-xs font-medium text-muted-foreground">
@@ -862,14 +862,14 @@ export default function LandingPage() {
       {/* FAQ */}
       <section id="faq">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
-          <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+          <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
             Questions before you boot it.
           </h2>
 
           <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-2">
             {FAQS.map((item) => (
               <div key={item.q} className="border-t border-border pt-4">
-                <h3 className="text-base font-medium text-foreground">
+                <h3 className="text-base font-bold text-foreground">
                   {item.q}
                 </h3>
                 <p className="mt-2 max-w-[62ch] text-base leading-relaxed text-muted-foreground">
@@ -889,7 +889,7 @@ export default function LandingPage() {
             className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
           />
           <div className="relative max-w-2xl">
-            <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
+            <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
               Give Hextrail a run. It stays on your machine.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-primary-foreground/85">
