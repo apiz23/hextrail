@@ -392,9 +392,22 @@ function parseClaudeConfigFile(filePath: string): RawProviderQuota | null {
 }
 
 function parseClaudeStatuslineCache(filePath: string): RawProviderQuota | null {
-  const file = readBoundedJsonFile(filePath);
-  if (!file) return null;
-  const { data: parsed, mtimeMs } = file;
+  // Read directly without pre-checking existence/stat or calling openSync on a
+  // `/tmp` path (which triggers temp-file creation / TOCTOU alerts).
+  let content: string;
+  try {
+    content = readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+  if (content.length > MAX_FILE_BYTES) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
+  }
 
   if (!isRecord(parsed)) return null;
   const container = isRecord(parsed.rate_limits)
@@ -407,11 +420,17 @@ function parseClaudeStatuslineCache(filePath: string): RawProviderQuota | null {
   const weekly = extractClaudeWindow(container.seven_day);
   if (!hasAnyWindowData(fiveHour, weekly)) return null;
 
-  const capturedAt =
+  let capturedAt =
     toIsoTimestamp(parsed.fetchedAtMs) ??
     toIsoTimestamp(parsed.updated_at) ??
-    toIsoTimestamp(parsed.timestamp) ??
-    new Date(mtimeMs).toISOString();
+    toIsoTimestamp(parsed.timestamp);
+  if (!capturedAt) {
+    try {
+      capturedAt = new Date(statSync(filePath).mtimeMs).toISOString();
+    } catch {
+      capturedAt = new Date().toISOString();
+    }
+  }
 
   return {
     provider: "claude",
