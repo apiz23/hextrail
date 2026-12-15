@@ -19,19 +19,11 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { providerChartColor } from "@/components/usage/provider-colors";
+import {
+  providerChartColor,
+  providerLabel,
+} from "@/components/usage/provider-colors";
 import type { ProviderUsagePoint } from "@/lib/queries/types";
-
-const PROVIDER_LABELS: Record<string, string> = {
-  claude: "Claude",
-  "claude-code": "Claude",
-  codex: "Codex",
-  antigravity: "Antigravity",
-  gemini: "Gemini",
-  sdk: "SDK / OTLP",
-  otlp: "SDK / OTLP",
-  custom: "SDK / OTLP",
-};
 
 const tokenMixConfig = {
   input: {
@@ -73,8 +65,7 @@ export function formatTokenCount(n: number): string {
 }
 
 export function formatProviderName(raw: string): string {
-  const key = raw.trim().toLowerCase();
-  return PROVIDER_LABELS[key] ?? raw;
+  return providerLabel(raw);
 }
 
 function providerCombinedTokens(point: ProviderUsagePoint): number {

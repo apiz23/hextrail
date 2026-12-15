@@ -1,24 +1,69 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { ActivityChart } from "@/components/overview/activity-chart";
 import { BudgetGuardCard } from "@/components/overview/budget-guard-card";
 import { FirstRunCard } from "@/components/overview/first-run-card";
-import { LatencyBarChart } from "@/components/overview/latency-bar-chart";
 import { MetricCards } from "@/components/overview/metric-cards";
-import { ModelUsageChart } from "@/components/overview/model-usage-chart";
-import { ProviderUsageChart } from "@/components/overview/provider-usage-chart";
 import { RecentTraces } from "@/components/overview/recent-traces";
-import { SeedDemoButton } from "@/components/overview/seed-demo-button";
-import { SpanKindChart } from "@/components/overview/span-kind-chart";
-import { StatusDonutChart } from "@/components/overview/status-donut-chart";
 import { SyncLocalButton } from "@/components/overview/sync-local-button";
-import { ToolLeaderboardChart } from "@/components/overview/tool-leaderboard-chart";
 import { LiveTailToggle } from "@/components/states/live-tail-toggle";
 import { RefreshButton } from "@/components/states/refresh-button";
 import { StatePanel } from "@/components/states/state-panel";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+const ChartSkeleton = () => <Skeleton className="h-64 w-full rounded-lg" />;
+
+const ActivityChart = dynamic(
+  () =>
+    import("@/components/overview/activity-chart").then((m) => m.ActivityChart),
+  { ssr: false, loading: ChartSkeleton },
+);
+const StatusDonutChart = dynamic(
+  () =>
+    import("@/components/overview/status-donut-chart").then(
+      (m) => m.StatusDonutChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
+const ProviderUsageChart = dynamic(
+  () =>
+    import("@/components/overview/provider-usage-chart").then(
+      (m) => m.ProviderUsageChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
+const ModelUsageChart = dynamic(
+  () =>
+    import("@/components/overview/model-usage-chart").then(
+      (m) => m.ModelUsageChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
+const ToolLeaderboardChart = dynamic(
+  () =>
+    import("@/components/overview/tool-leaderboard-chart").then(
+      (m) => m.ToolLeaderboardChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
+const LatencyBarChart = dynamic(
+  () =>
+    import("@/components/overview/latency-bar-chart").then(
+      (m) => m.LatencyBarChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
+const SpanKindChart = dynamic(
+  () =>
+    import("@/components/overview/span-kind-chart").then(
+      (m) => m.SpanKindChart,
+    ),
+  { ssr: false, loading: ChartSkeleton },
+);
 import type { TimeRangeKey } from "@/lib/data/time-ranges";
 import type {
   ActivityPoint,
@@ -62,6 +107,7 @@ export function OverviewView({
   totalLocalSkills = 0,
   initialDailyCapUsd,
 }: OverviewViewProps) {
+  const [activeTab, setActiveTab] = useState("traffic");
   const isFirstRun = noProjects || traces.length === 0;
 
   if (loadError) {
@@ -84,12 +130,7 @@ export function OverviewView({
         <Header scopedToProject={scopedToProject} />
         <div className="flex flex-wrap items-center gap-2">
           <LiveTailToggle />
-          {!isFirstRun ? (
-            <>
-              <SyncLocalButton variant="default" />
-              <SeedDemoButton variant="outline" />
-            </>
-          ) : null}
+          {!isFirstRun ? <SyncLocalButton variant="default" /> : null}
           <RefreshButton />
         </div>
       </div>
@@ -120,7 +161,11 @@ export function OverviewView({
             initialDailyCapUsd={initialDailyCapUsd}
           />
 
-          <Tabs defaultValue="traffic" className="space-y-4">
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className="space-y-4"
+          >
             <div className="overflow-x-auto">
               <TabsList className="h-9 rounded-lg">
                 <TabsTrigger value="traffic" className="rounded-lg px-3 text-xs">
@@ -136,28 +181,38 @@ export function OverviewView({
             </div>
 
             <TabsContent value="traffic" className="mt-0">
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                <div className="lg:col-span-2">
-                  <ActivityChart points={activity} range={rangeLabel} />
+              {activeTab === "traffic" ? (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div className="lg:col-span-2">
+                    <ActivityChart points={activity} range={rangeLabel} />
+                  </div>
+                  <StatusDonutChart data={analytics.statusBreakdown} />
                 </div>
-                <StatusDonutChart data={analytics.statusBreakdown} />
-              </div>
+              ) : null}
             </TabsContent>
 
             <TabsContent value="spend" className="mt-0 space-y-4">
-              <ProviderUsageChart data={analytics.providerUsage} />
-              <ModelUsageChart
-                data={analytics.modelUsage}
-                totalCostUsd={analytics.totalCostUsd}
-              />
+              {activeTab === "spend" ? (
+                <>
+                  <ProviderUsageChart data={analytics.providerUsage} />
+                  <ModelUsageChart
+                    data={analytics.modelUsage}
+                    totalCostUsd={analytics.totalCostUsd}
+                  />
+                </>
+              ) : null}
             </TabsContent>
 
             <TabsContent value="tools" className="mt-0 space-y-4">
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <ToolLeaderboardChart data={analytics.toolLeaderboard} />
-                <LatencyBarChart data={analytics.agentLatency} />
-              </div>
-              <SpanKindChart data={analytics.spanKinds} />
+              {activeTab === "tools" ? (
+                <>
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <ToolLeaderboardChart data={analytics.toolLeaderboard} />
+                    <LatencyBarChart data={analytics.agentLatency} />
+                  </div>
+                  <SpanKindChart data={analytics.spanKinds} />
+                </>
+              ) : null}
             </TabsContent>
           </Tabs>
 

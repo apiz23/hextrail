@@ -44,12 +44,26 @@ function flattenSpans(spans: readonly TraceSpan[]): SpanRow[] {
   });
 }
 
-/** Bar color carries meaning: neutral = ok, red = error, amber = running. */
-const BAR_COLORS: Record<TraceStatus, string> = {
-  ok: "bg-muted-foreground/50",
-  error: "bg-destructive",
-  running: "bg-warning animate-pulse motion-reduce:animate-none",
-};
+/** Bar color carries meaning: error = red, running = amber, ok = kind-tinted (llm vs tool/agent). */
+function spanBarColor(status: TraceStatus, kind: string): string {
+  if (status === "error") return "bg-destructive";
+  if (status === "running") {
+    return "bg-warning animate-pulse motion-reduce:animate-none";
+  }
+  const normalized = kind.trim().toLowerCase();
+  if (normalized === "llm") return "bg-primary";
+  if (normalized === "tool" || normalized === "agent") return "bg-success/80";
+  return "bg-muted-foreground/50";
+}
+
+function spanDotColor(status: TraceStatus, kind: string): string {
+  if (status === "error") return "bg-destructive";
+  if (status === "running") return "bg-warning";
+  const normalized = kind.trim().toLowerCase();
+  if (normalized === "llm") return "bg-primary";
+  if (normalized === "tool" || normalized === "agent") return "bg-success";
+  return "bg-muted-foreground/60";
+}
 
 function readNumberAttr(
   attrs: Record<string, unknown>,
@@ -237,10 +251,8 @@ function SpanTimelineRow({
             <span
               aria-hidden="true"
               className={cn(
-                "size-2 shrink-0 rounded-lg",
-                span.status === "ok" && "bg-muted-foreground/60",
-                span.status === "error" && "bg-destructive",
-                span.status === "running" && "bg-warning",
+                "size-2 shrink-0 rounded-full",
+                spanDotColor(span.status, span.kind),
               )}
             />
             <span className="truncate font-mono text-xs text-foreground">
@@ -254,12 +266,12 @@ function SpanTimelineRow({
 
           <div
             aria-hidden="true"
-            className="relative hidden h-3 w-28 shrink-0 rounded-lg bg-muted sm:block lg:w-44"
+            className="relative hidden h-3 w-28 shrink-0 rounded-full bg-muted sm:block lg:w-44"
           >
             <div
               className={cn(
-                "absolute top-0 h-full rounded-lg",
-                BAR_COLORS[span.status],
+                "absolute top-0 h-full rounded-full",
+                spanBarColor(span.status, span.kind),
               )}
               style={{ left: `${startPct}%`, width: `${widthPct}%` }}
             />
@@ -280,12 +292,12 @@ function SpanTimelineRow({
           </span>
           <div
             aria-hidden="true"
-            className="relative h-2 flex-1 rounded-lg bg-muted"
+            className="relative h-2 flex-1 rounded-full bg-muted"
           >
             <div
               className={cn(
-                "absolute top-0 h-full rounded-lg",
-                BAR_COLORS[span.status],
+                "absolute top-0 h-full rounded-full",
+                spanBarColor(span.status, span.kind),
               )}
               style={{ left: `${startPct}%`, width: `${widthPct}%` }}
             />
@@ -307,7 +319,7 @@ function SpanTimelineRow({
       {expanded ? (
         <div
           id={panelId}
-          className="mx-1.5 mb-2.5 mt-1 space-y-3 border border-border bg-muted/20 p-3 text-xs sm:ml-6"
+          className="mx-1.5 mb-2.5 mt-1 space-y-3 rounded-lg border border-border bg-muted/20 p-3 text-xs sm:ml-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
             <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
@@ -323,7 +335,7 @@ function SpanTimelineRow({
           {hasSummaryMetrics ? (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {metrics.model ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Model
                   </p>
@@ -333,7 +345,7 @@ function SpanTimelineRow({
                 </div>
               ) : null}
               {metrics.inputTokens !== null ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Input tokens
                   </p>
@@ -343,7 +355,7 @@ function SpanTimelineRow({
                 </div>
               ) : null}
               {metrics.outputTokens !== null ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Output tokens
                   </p>
@@ -353,7 +365,7 @@ function SpanTimelineRow({
                 </div>
               ) : null}
               {metrics.cacheReadTokens !== null && metrics.cacheReadTokens > 0 ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Cache read
                   </p>
@@ -363,7 +375,7 @@ function SpanTimelineRow({
                 </div>
               ) : null}
               {metrics.cacheWriteTokens !== null && metrics.cacheWriteTokens > 0 ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Cache write
                   </p>
@@ -373,7 +385,7 @@ function SpanTimelineRow({
                 </div>
               ) : null}
               {metrics.estimatedCost !== null ? (
-                <div className="border bg-card px-2.5 py-1.5">
+                <div className="rounded-md border bg-card px-2.5 py-1.5">
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     Est. cost
                   </p>
@@ -386,7 +398,7 @@ function SpanTimelineRow({
           ) : null}
 
           {span.error ? (
-            <div className="border border-destructive/30 bg-destructive/10 p-3">
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
                 <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0" />
                 {span.error.name}
@@ -402,11 +414,11 @@ function SpanTimelineRow({
               Span attributes ({attrEntries.length})
             </p>
             {attrEntries.length === 0 ? (
-              <p className="border bg-card px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
                 No attributes recorded on this span.
               </p>
             ) : (
-              <div className="overflow-x-auto border bg-card">
+              <div className="overflow-x-auto rounded-md border bg-card">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
                     <tr>
@@ -491,17 +503,21 @@ export function SpanTimeline({ trace }: { trace: TraceDetail }) {
           ) : null}
         </div>
         {rows.length > 0 ? (
-          <ul className="flex items-center gap-3 text-[11px] text-muted-foreground">
+          <ul className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
             <li className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-2 rounded-lg bg-muted-foreground/60" />
-              Success
+              <span aria-hidden="true" className="size-2 rounded-full bg-primary" />
+              LLM
             </li>
             <li className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-2 rounded-lg bg-destructive" />
+              <span aria-hidden="true" className="size-2 rounded-full bg-success" />
+              Agent / Tool
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
               Error
             </li>
             <li className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-2 rounded-lg bg-warning" />
+              <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
               Running
             </li>
           </ul>
@@ -524,11 +540,8 @@ export function SpanTimeline({ trace }: { trace: TraceDetail }) {
         </ol>
       )}
 
-      <div className="flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
-        <span>
-          {rows.length} span{rows.length === 1 ? "" : "s"} · status{" "}
-        </span>
-        <StatusBadge status={trace.status} />
+      <div className="border-t pt-3 text-xs text-muted-foreground">
+        {rows.length} span{rows.length === 1 ? "" : "s"}
       </div>
     </div>
   );

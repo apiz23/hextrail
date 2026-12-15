@@ -53,7 +53,11 @@ export function TraceTable({
         {traces.map((trace) => (
           <TableRow
             key={trace.id}
-            className={onSelect ? "cursor-pointer" : undefined}
+            className={
+              onSelect
+                ? "cursor-pointer focus-within:bg-muted/50"
+                : undefined
+            }
             onClick={onSelect ? () => onSelect(trace) : undefined}
           >
             <TableCell>
@@ -61,20 +65,28 @@ export function TraceTable({
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto p-0 font-mono text-xs"
+                  className="-ml-1.5 min-h-8 max-w-[230px] justify-start px-1.5 font-mono text-xs"
                   onClick={(event) => {
                     event.stopPropagation();
                     onSelect(trace);
                   }}
                   aria-label={`Open trace ${trace.externalId}`}
+                  title={trace.externalId}
                 >
-                  {trace.externalId}
+                  <span className="truncate">{trace.externalId}</span>
                 </Button>
               ) : (
-                <span className="font-mono text-xs">{trace.externalId}</span>
+                <span
+                  className="block max-w-[230px] truncate font-mono text-xs"
+                  title={trace.externalId}
+                >
+                  {trace.externalId}
+                </span>
               )}
             </TableCell>
-            <TableCell className="text-sm">{trace.name}</TableCell>
+            <TableCell className="max-w-[240px] truncate text-sm" title={trace.name}>
+              {trace.name}
+            </TableCell>
             {showProject ? (
               <TableCell className="text-xs text-muted-foreground">
                 {trace.projectName}

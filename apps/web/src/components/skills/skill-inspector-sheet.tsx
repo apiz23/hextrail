@@ -75,6 +75,18 @@ export function formatUsageSummary(usage: SkillUsageStat | undefined | null): st
   return rel && rel !== "—" ? `Used ${usage.count}x · ${rel}` : `Used ${usage.count}x`;
 }
 
+function formatDisplayPath(targetPath: string): string {
+  const macOrLinux = targetPath.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+  if (macOrLinux) {
+    return `~${macOrLinux[1] ?? ""}`;
+  }
+  const win = targetPath.match(/^[A-Za-z]:\\Users\\[^\\]+(\\.*)?$/);
+  if (win) {
+    return `~${win[1] ?? ""}`;
+  }
+  return targetPath;
+}
+
 function buildSplitRows(diff: SkillDiffLine[]): Array<{
   left: SkillDiffLine | null;
   right: SkillDiffLine | null;
@@ -161,7 +173,17 @@ export function SkillInspectorSheet({
     [providers],
   );
 
-  // Initialize or repair selected source & compare providers when skill changes.
+  const skillId = skill?.id ?? null;
+
+  function handleSourceChange(next: ProviderId) {
+    setSourceProvider(next);
+    if (compareProvider === next) {
+      const alt = installedProviders.find((p) => p.id !== next)?.id ?? null;
+      setCompareProvider(alt);
+    }
+  }
+
+  // Initialize selected source & compare providers when the inspected skill changes.
   useEffect(() => {
     if (!skill) {
       setSourceProvider(null);
@@ -178,19 +200,10 @@ export function SkillInspectorSheet({
       return;
     }
 
-    const nextSource =
-      sourceProvider && installedIds.includes(sourceProvider)
-        ? sourceProvider
-        : installedIds[0];
+    const nextSource = installedIds[0];
+    let nextCompare: ProviderId | null = null;
 
-    let nextCompare =
-      compareProvider &&
-      compareProvider !== nextSource &&
-      installedIds.includes(compareProvider)
-        ? compareProvider
-        : null;
-
-    if (!nextCompare && installedIds.length > 1) {
+    if (installedIds.length > 1) {
       const sourceHash = skill.providers[nextSource]?.contentHash;
       const driftedPeer = installedIds.find(
         (pid) =>
@@ -203,18 +216,14 @@ export function SkillInspectorSheet({
 
     setSourceProvider(nextSource);
     setCompareProvider(nextCompare);
-  }, [skill, installedProviders, sourceProvider, compareProvider]);
-
-  const skillId = skill?.id ?? null;
-
-  useEffect(() => {
     setActionNotice(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skillId]);
 
   // Fetch SKILL.md content (and optional comparison diff) from server.
   useEffect(() => {
     if (!open || !skillId || !sourceProvider) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function load() {
       if (!skillId || !sourceProvider) return;
@@ -230,27 +239,28 @@ export function SkillInspectorSheet({
         }
         const res = await fetch(`/api/skills/content?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         const body = await res.json().catch(() => null);
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (!res.ok) {
           setContentError(body?.error?.message ?? "Could not read SKILL.md.");
           setContentData(null);
           return;
         }
         setContentData(body as ContentResponse);
-      } catch {
-        if (!cancelled) {
-          setContentError("Could not reach server to read SKILL.md.");
-        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setContentError("Could not reach server to read SKILL.md.");
       } finally {
-        if (!cancelled) setLoadingContent(false);
+        if (!controller.signal.aborted) setLoadingContent(false);
       }
     }
 
     void load();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [open, skillId, sourceProvider, compareProvider, reloadNonce]);
 
@@ -296,11 +306,15 @@ export function SkillInspectorSheet({
         });
         return;
       }
+      const displayPath =
+        typeof body?.targetPath === "string" && body.targetPath.length > 0
+          ? ` (${formatDisplayPath(body.targetPath)})`
+          : "";
       setActionNotice({
         tone: "success",
         text: overwrite
-          ? `Overwrote "${skill.name}" on ${providerLabel(target)} from ${providerLabel(src)}.`
-          : `Copied "${skill.name}" to ${providerLabel(target)}.`,
+          ? `Overwrote "${skill.name}" on ${providerLabel(target)}${displayPath} from ${providerLabel(src)}. Start a new chat or reload the agent to load newly copied skills.`
+          : `Copied "${skill.name}" to ${providerLabel(target)}${displayPath}. Start a new chat or reload the agent to load newly copied skills.`,
       });
       setReloadNonce((n) => n + 1);
       onRefresh();
@@ -413,7 +427,7 @@ export function SkillInspectorSheet({
                 {actionNotice ? (
                   <div
                     role="status"
-                    className={`border px-3 py-2 text-xs font-medium ${
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium ${
                       actionNotice.tone === "error"
                         ? "border-destructive/40 bg-destructive/10 text-destructive"
                         : "border-success/40 bg-success/10 text-success"
@@ -425,7 +439,7 @@ export function SkillInspectorSheet({
 
                 {/* Frontmatter Lint Warnings */}
                 {skill.frontmatterIssues.length > 0 ? (
-                  <div className="border border-warning/40 bg-warning/10 p-3">
+                  <div className="rounded-lg border border-warning/40 bg-warning/10 p-3">
                     <div className="flex items-center gap-2 text-xs font-semibold text-warning">
                       <AlertTriangle className="size-3.5" />
                       Frontmatter &amp; Prompt Audit
@@ -443,7 +457,7 @@ export function SkillInspectorSheet({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Provider Installations ({skill.installedCount})
                   </h3>
-                  <div className="divide-y border">
+                  <div className="divide-y overflow-hidden rounded-lg border">
                     {visibleProviders.map((p) => {
                       const st = skill.providers[p.id];
                       const isInstalled = st?.installed;
@@ -469,7 +483,8 @@ export function SkillInspectorSheet({
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex items-center gap-2">
                               <span
-                                className="inline-block size-2 shrink-0"
+                                aria-hidden="true"
+                                className="inline-block size-2 shrink-0 rounded-full"
                                 style={{
                                   backgroundColor: isInstalled
                                     ? providerColors[p.id]
@@ -481,12 +496,27 @@ export function SkillInspectorSheet({
                                 {p.label}
                               </span>
                               {isInstalled ? (
-                                <Badge
-                                  variant="secondary"
-                                  className="h-4 rounded-lg px-1.5 text-[10px]"
-                                >
-                                  Installed
-                                </Badge>
+                                <>
+                                  <Badge
+                                    variant="secondary"
+                                    className="h-4 rounded-lg px-1.5 text-[10px]"
+                                  >
+                                    Installed
+                                  </Badge>
+                                  {st.isSymlink ? (
+                                    <Badge
+                                      variant="outline"
+                                      title={
+                                        st.sourcePath
+                                          ? `Symlinked skill (${formatDisplayPath(st.sourcePath)})`
+                                          : "Symlinked skill"
+                                      }
+                                      className="h-4 rounded-lg px-1.5 text-[10px] font-normal text-muted-foreground"
+                                    >
+                                      Symlink
+                                    </Badge>
+                                  ) : null}
+                                </>
                               ) : (
                                 <span className="text-[11px] text-muted-foreground">
                                   Missing
@@ -511,6 +541,14 @@ export function SkillInspectorSheet({
                                     {formatRelativeTime(st.updatedAt)}
                                   </span>
                                 ) : null}
+                                {st.isSymlink && st.sourcePath ? (
+                                  <span
+                                    title={st.sourcePath}
+                                    className="max-w-[280px] truncate"
+                                  >
+                                    {formatDisplayPath(st.sourcePath)}
+                                  </span>
+                                ) : null}
                               </div>
                             ) : null}
                           </div>
@@ -519,9 +557,9 @@ export function SkillInspectorSheet({
                             {canCopyHere ? (
                               <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="outline"
-                                className="rounded-lg"
+                                className="rounded-lg text-xs"
                                 disabled={busyAction !== null}
                                 onClick={() => handleSync(copySource, p.id, false)}
                               >
@@ -537,9 +575,9 @@ export function SkillInspectorSheet({
                             {canOverwriteHere && sourceProvider ? (
                               <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="outline"
-                                className="rounded-lg border-warning/50 text-warning hover:bg-warning/10"
+                                className="rounded-lg border-warning/50 text-xs text-warning hover:bg-warning/10"
                                 disabled={busyAction !== null}
                                 onClick={() =>
                                   setConfirmOverwrite({
@@ -556,9 +594,9 @@ export function SkillInspectorSheet({
                             {canRemove ? (
                               <Button
                                 type="button"
-                                size="xs"
+                                size="sm"
                                 variant="ghost"
-                                className="rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                className="rounded-lg text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                 disabled={busyAction !== null}
                                 title={`Remove "${skill.name}" from ${p.label}`}
                                 onClick={() =>
@@ -581,7 +619,7 @@ export function SkillInspectorSheet({
 
                 {/* Drift Diff Viewer */}
                 {skill.hasDrift && installedProviders.length >= 2 ? (
-                  <section className="space-y-2.5 border p-3 bg-card">
+                  <section className="space-y-2.5 rounded-lg border bg-card p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <GitCompareArrows className="size-4 text-warning" />
@@ -592,18 +630,18 @@ export function SkillInspectorSheet({
                       <div className="flex items-center gap-1.5">
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant={diffMode === "unified" ? "default" : "outline"}
-                          className="rounded-lg"
+                          className="rounded-lg text-xs"
                           onClick={() => setDiffMode("unified")}
                         >
                           Unified
                         </Button>
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant={diffMode === "split" ? "default" : "outline"}
-                          className="rounded-lg"
+                          className="rounded-lg text-xs"
                           onClick={() => setDiffMode("split")}
                         >
                           Side-by-side
@@ -615,7 +653,7 @@ export function SkillInspectorSheet({
                       <span className="text-muted-foreground">Source (-):</span>
                       <Select
                         value={sourceProvider ?? ""}
-                        onValueChange={(v) => setSourceProvider(v as ProviderId)}
+                        onValueChange={(v) => handleSourceChange(v as ProviderId)}
                       >
                         <SelectTrigger
                           size="sm"
@@ -693,13 +731,13 @@ export function SkillInspectorSheet({
                         Computing line diff…
                       </div>
                     ) : !hashesDiffer ? (
-                      <p className="border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                      <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                         The selected provider pair has identical normalized
                         content. Pick another provider above to view differences.
                       </p>
                     ) : contentData?.diff ? (
                       diffMode === "unified" ? (
-                        <div className="max-h-72 overflow-auto border bg-muted/20 font-mono text-[11px] leading-5">
+                        <div className="max-h-72 overflow-auto rounded-md border bg-muted/20 font-mono text-[11px] leading-5">
                           {contentData.diff.map((d, idx) => (
                             <div
                               key={idx}
@@ -725,7 +763,7 @@ export function SkillInspectorSheet({
                           ))}
                         </div>
                       ) : (
-                        <div className="max-h-72 overflow-auto border bg-muted/20 font-mono text-[11px] leading-5">
+                        <div className="max-h-72 overflow-auto rounded-md border bg-muted/20 font-mono text-[11px] leading-5">
                           <div className="sticky top-0 grid grid-cols-1 border-b bg-card text-[10px] font-semibold uppercase tracking-wider text-muted-foreground md:grid-cols-2">
                             <div className="border-b px-2 py-1 md:border-b-0 md:border-r">
                               {sourceProvider ? providerLabel(sourceProvider) : "Left"}
@@ -781,7 +819,7 @@ export function SkillInspectorSheet({
                       {installedProviders.length > 1 ? (
                         <Select
                           value={sourceProvider ?? ""}
-                          onValueChange={(v) => setSourceProvider(v as ProviderId)}
+                          onValueChange={(v) => handleSourceChange(v as ProviderId)}
                         >
                           <SelectTrigger
                             size="sm"
@@ -805,9 +843,9 @@ export function SkillInspectorSheet({
                       ) : null}
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         variant="outline"
-                        className="rounded-lg"
+                        className="rounded-lg text-xs"
                         disabled={!contentData?.content}
                         onClick={handleCopyContent}
                       >
@@ -822,16 +860,16 @@ export function SkillInspectorSheet({
                   </div>
 
                   {loadingContent && !contentData ? (
-                    <div className="flex items-center gap-2 border p-4 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-2 rounded-lg border p-4 text-xs text-muted-foreground">
                       <Loader2 className="size-3.5 animate-spin" />
                       Loading SKILL.md…
                     </div>
                   ) : contentError ? (
-                    <div className="border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
                       {contentError}
                     </div>
                   ) : contentData ? (
-                    <div className="border bg-card">
+                    <div className="overflow-hidden rounded-lg border bg-card">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
                         <span>
                           {providerLabel(contentData.provider)} · ~

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -50,6 +51,65 @@ const PROVIDERS: readonly ProviderKey[] = [
   "gemini",
   "cursor",
   "opencode",
+];
+
+interface ProductShot {
+  readonly src: string;
+  readonly alt: string;
+  readonly width: number;
+  readonly height: number;
+  readonly title: string;
+  readonly route: string;
+  readonly href: string;
+  readonly caption: string;
+}
+
+const FEATURED_SHOT: ProductShot = {
+  src: "/shots/widget-hud.png",
+  alt: "Hextrail Flight-Recorder widget HUD displaying local spend curve, hourly burn rate, provider mix, and recent trace activity",
+  width: 956,
+  height: 1082,
+  title: "Flight-Recorder widget HUD",
+  route: "/widget",
+  href: "/widget",
+  caption:
+    "Keep a compact telemetry HUD pinned beside your editor. Live spend, hourly burn rate, provider share, and error spikes refresh from SQLite across 1h to 30d windows.",
+};
+
+const GALLERY_SHOTS: readonly ProductShot[] = [
+  {
+    src: "/shots/overview.png",
+    alt: "Hextrail dashboard overview showing token totals, cache hit rate, estimated spend, latency, and recent agent traces",
+    width: 1440,
+    height: 900,
+    title: "Overview",
+    route: "/overview",
+    href: "/overview",
+    caption:
+      "Token volume, cache hit rate, latency, and estimated USD spend rolled up across every local provider.",
+  },
+  {
+    src: "/shots/traces.png",
+    alt: "Hextrail trace explorer listing recorded agent runs with provider filters, status badges, and span waterfalls",
+    width: 1440,
+    height: 900,
+    title: "Trace Explorer",
+    route: "/traces",
+    href: "/traces",
+    caption:
+      "Filter multi-span runs by provider, model, or status and inspect every tool call and redacted attribute.",
+  },
+  {
+    src: "/shots/skills.png",
+    alt: "Hextrail skills matrix comparing local SKILL.md files, content drift status, and token footprint across AI providers",
+    width: 1440,
+    height: 900,
+    title: "Skills Matrix",
+    route: "/skills",
+    href: "/skills",
+    caption:
+      "Audit local SKILL.md files across providers, diff content drift, and sync missing placements from one table.",
+  },
 ];
 
 const PROVIDER_ROLLUP = [
@@ -211,12 +271,7 @@ export default function LandingPage() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden pt-16 sm:pt-24">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-70 blur-3xl"
-        />
-
+      <section className="relative overflow-hidden pt-12 sm:pt-20">
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
             <h1 className="text-balance text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
@@ -290,7 +345,7 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <dl className="mx-auto mt-10 hidden w-full max-w-3xl grid-cols-3 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid">
+          <dl className="mx-auto mt-10 grid w-full max-w-3xl grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border border-border bg-background sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="bg-background px-4 py-3 text-left">
               <dt className="text-[13px] font-medium text-foreground">
                 Local SQLite
@@ -327,13 +382,108 @@ export default function LandingPage() {
               The whole run, one screen.
             </h2>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
-              Span waterfalls, attributes, cache, and cost — the exact view the
-              local server opens.
+              Span waterfalls, attributes, cache, and cost — inspected straight
+              from your local server.
             </p>
           </div>
 
           <div className="mt-8">
             <TracePreviewFrame />
+          </div>
+        </div>
+      </section>
+
+      {/* Product screens */}
+      <section id="screens" className="bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
+              Inside the local workbench.
+            </h2>
+            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+              Real screens from 127.0.0.1:3737 — a live flight-recorder HUD
+              alongside overview, trace, and skills views.
+            </p>
+          </div>
+
+          <figure className="mt-10 grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-md lg:grid-cols-12">
+            <div className="relative flex items-center justify-center overflow-hidden border-b border-border bg-muted/30 p-4 sm:p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
+              <Image
+                src={FEATURED_SHOT.src}
+                alt={FEATURED_SHOT.alt}
+                width={FEATURED_SHOT.width}
+                height={FEATURED_SHOT.height}
+                sizes="(min-width: 1024px) 540px, 100vw"
+                className="block max-h-[520px] w-auto rounded-lg object-contain shadow-sm"
+              />
+            </div>
+
+            <figcaption className="flex flex-col justify-between gap-6 p-5 sm:p-6 lg:col-span-5">
+              <div>
+                <Badge
+                  variant="outline"
+                  className="bg-muted font-mono text-[11px] text-muted-foreground"
+                >
+                  {FEATURED_SHOT.route}
+                </Badge>
+                <h3 className="mt-3 text-xl font-bold tracking-tight text-foreground">
+                  {FEATURED_SHOT.title}
+                </h3>
+                <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+                  {FEATURED_SHOT.caption}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  15s local poll · SQLite
+                </span>
+                <Link
+                  href={FEATURED_SHOT.href}
+                  className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Open widget HUD
+                  <ArrowRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              </div>
+            </figcaption>
+          </figure>
+
+          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
+            {GALLERY_SHOTS.map((shot) => (
+              <figure
+                key={shot.src}
+                className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-md"
+              >
+                <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-muted/40">
+                  <Image
+                    src={shot.src}
+                    alt={shot.alt}
+                    width={shot.width}
+                    height={shot.height}
+                    sizes="(min-width: 1024px) 360px, 100vw"
+                    className="block h-full w-full object-cover object-top"
+                  />
+                </div>
+
+                <figcaption className="flex flex-1 flex-col gap-2 p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-foreground">
+                      {shot.title}
+                    </h3>
+                    <Link
+                      href={shot.href}
+                      className="rounded-sm font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {shot.route}
+                    </Link>
+                  </div>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {shot.caption}
+                  </p>
+                </figcaption>
+              </figure>
+            ))}
           </div>
         </div>
       </section>
@@ -726,11 +876,11 @@ export default function LandingPage() {
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Start with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   npx hextrail
                 </code>
                 , wrap a TypeScript agent with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   @hextrail/sdk
                 </code>
                 , or stream spans into the OTLP receiver. Ingest is idempotent on
@@ -884,10 +1034,6 @@ export default function LandingPage() {
       {/* Final CTA */}
       <section className="px-4 pb-16 pt-4 md:px-6">
         <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
-          />
           <div className="relative max-w-2xl">
             <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
               Give Hextrail a run. It stays on your machine.

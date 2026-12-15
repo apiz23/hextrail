@@ -181,14 +181,32 @@ describe("buildWidgetSnapshot", () => {
       costUsd: 0,
       todayCostUsd: 0,
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      cacheHitPct: 0,
       traces: { total: 0, ok: 0, error: 0, running: 0, errorRate: 0 },
       burnUsdPerHour: 0,
       budget: { dailyUsd: 5, spentTodayUsd: 0, remainingUsd: 5, usedPct: 0 },
       topModel: null,
       topProvider: null,
+      comparison: {
+        prevCostUsd: 0,
+        costDeltaPct: 0,
+        prevTraces: 0,
+        tracesDeltaPct: 0,
+        prevTokens: 0,
+        tokensDeltaPct: 0,
+      },
+      providers: [],
+      models: [],
       syncedAt: null,
       stale: true,
     });
+    expect(snap.series).toHaveLength(8);
+    for (const point of snap.series) {
+      expect(Number.isFinite(Date.parse(point.label))).toBe(true);
+      expect(point.costUsd).toBe(0);
+      expect(point.traces).toBe(0);
+      expect(point.tokens).toBe(0);
+    }
   });
 
   it("summarizes seeded usage, picks the top model by cost, and reads budget and sync", async () => {
@@ -247,8 +265,275 @@ describe("buildWidgetSnapshot", () => {
       costUsd: 0.9,
       sharePct: 90,
     });
+    expect(snap.cacheHitPct).toBe(3);
+    expect(snap.comparison).toEqual({
+      prevCostUsd: 0,
+      costDeltaPct: null,
+      prevTraces: 0,
+      tracesDeltaPct: null,
+      prevTokens: 0,
+      tokensDeltaPct: null,
+    });
+    expect(snap.providers).toEqual([
+      { name: "codex", costUsd: 0.9, tokens: 150, sharePct: 90 },
+      { name: "claude", costUsd: 0.1, tokens: 12_340, sharePct: 10 },
+    ]);
+    expect(snap.models).toEqual([
+      { name: "pricey-model", costUsd: 0.9, tokens: 150, sharePct: 90 },
+      { name: "cheap-model", costUsd: 0.1, tokens: 12_340, sharePct: 10 },
+    ]);
+    expect(snap.series).toHaveLength(8);
+    expect(snap.series[7]).toMatchObject({
+      costUsd: 1,
+      traces: 2,
+      tokens: 12_490,
+    });
     expect(snap.syncedAt).toBe(syncedAt);
     expect(snap.stale).toBe(false);
+  });
+
+  it("compares current window against the previous equal-length window", async () => {
+    const now = Date.now();
+    const hour = 3_600_000;
+    const addTrace = (
+      projectId: string,
+      id: string,
+      hoursAgo: number,
+      costUsd: number,
+      inputTokens: number,
+    ) => {
+      const started = new Date(now - hoursAgo * hour).toISOString();
+      const ended = new Date(now - hoursAgo * hour + 1_000).toISOString();
+      ingestTrace({
+        projectId,
+        externalTraceId: id,
+        name: id,
+        status: "ok",
+        startedAt: started,
+        endedAt: ended,
+        provider: "claude",
+        spans: [
+          {
+            externalSpanId: `${id}_s1`,
+            name: "llm",
+            kind: "llm",
+            status: "ok",
+            startedAt: started,
+            endedAt: ended,
+            attributes: { model: "claude-sonnet-4-5", inputTokens, costUsd },
+          },
+        ],
+      });
+    };
+
+    // Previous 24h window: [now - 48h, now - 24h) => cost 2.0, traces 4, tokens 4000
+    addTrace(PROJECT_A, "prev_1", 30, 0.5, 1_000);
+    addTrace(PROJECT_A, "prev_2", 34, 0.5, 1_000);
+    addTrace(PROJECT_A, "prev_3", 38, 0.5, 1_000);
+    addTrace(PROJECT_A, "prev_4", 42, 0.5, 1_000);
+    // Older than previous window (must be excluded)
+    addTrace(PROJECT_A, "too_old", 60, 99, 99_000);
+    // Another user's previous-window trace (must never leak)
+    addTrace(PROJECT_B, "prev_other", 32, 50, 50_000);
+
+    // Current 24h window => cost 1.5, traces 2, tokens 6000
+    addTrace(PROJECT_A, "curr_1", 2, 1.0, 4_000);
+    addTrace(PROJECT_A, "curr_2", 5, 0.5, 2_000);
+
+    const result = await buildWidgetSnapshot(USER_A, { window: "24h" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.comparison).toEqual({
+      prevCostUsd: 2,
+      costDeltaPct: -25,
+      prevTraces: 4,
+      tracesDeltaPct: -50,
+      prevTokens: 4_000,
+      tokensDeltaPct: 50,
+    });
+  });
+
+  it("buckets current-window spend, traces, and tokens into 8 evenly-spaced series points", async () => {
+    const now = Date.now();
+    const hour = 3_600_000;
+    const add = (
+      projectId: string,
+      id: string,
+      hoursAgo: number,
+      costUsd: number,
+      inputTokens: number,
+    ) => {
+      const started = new Date(now - hoursAgo * hour).toISOString();
+      const ended = new Date(now - hoursAgo * hour + 1_000).toISOString();
+      ingestTrace({
+        projectId,
+        externalTraceId: id,
+        name: id,
+        status: "ok",
+        startedAt: started,
+        endedAt: ended,
+        provider: "claude",
+        spans: [
+          {
+            externalSpanId: `${id}_s1`,
+            name: "llm",
+            kind: "llm",
+            status: "ok",
+            startedAt: started,
+            endedAt: ended,
+            attributes: { model: "claude-opus-4-5", inputTokens, costUsd },
+          },
+        ],
+      });
+    };
+
+    // 24h window -> 3h per bucket:
+    // bucket 0: [24h..21h ago] -> 22.5h ago
+    // bucket 4: [12h..9h ago]  -> 10.5h ago
+    // bucket 7: [3h..0h ago]   -> 1h ago
+    add(PROJECT_A, "b0", 22.5, 0.25, 1_000);
+    add(PROJECT_A, "b4a", 10.5, 0.5, 2_000);
+    add(PROJECT_A, "b4b", 10.0, 0.75, 3_000);
+    add(PROJECT_A, "b7", 1.0, 1.5, 4_000);
+    // Out of window and other-user noise
+    add(PROJECT_A, "outside", 26, 10, 10_000);
+    add(PROJECT_B, "other_user", 1.0, 20, 20_000);
+
+    const result = await buildWidgetSnapshot(USER_A, { window: "24h" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const { series } = result.data;
+    expect(series).toHaveLength(8);
+    // Labels are evenly spaced by 3 hours
+    const stepMs = Date.parse(series[1].label) - Date.parse(series[0].label);
+    expect(stepMs).toBe(3 * hour);
+    for (let i = 1; i < series.length; i += 1) {
+      expect(Date.parse(series[i].label) - Date.parse(series[i - 1].label)).toBe(stepMs);
+    }
+
+    expect(series[0]).toMatchObject({ costUsd: 0.25, traces: 1, tokens: 1_000 });
+    expect(series[1]).toMatchObject({ costUsd: 0, traces: 0, tokens: 0 });
+    expect(series[4]).toMatchObject({ costUsd: 1.25, traces: 2, tokens: 5_000 });
+    expect(series[7]).toMatchObject({ costUsd: 1.5, traces: 1, tokens: 4_000 });
+  });
+
+  it("ranks top 4 providers and top 4 models by cost descending", async () => {
+    const started = new Date(Date.now() - 5_000).toISOString();
+    const ended = new Date(Date.now() - 1_000).toISOString();
+    const items = [
+      { provider: "p-cheap", model: "m-cheap", cost: 0.05, input: 50_000, cacheRead: 10_000 },
+      { provider: "p-mid", model: "m-mid", cost: 0.3, input: 5_000, cacheRead: 1_000 },
+      { provider: "p-top", model: "m-top", cost: 0.5, input: 1_000, cacheRead: 500 },
+      { provider: "p-fourth", model: "m-fourth", cost: 0.1, input: 2_000, cacheRead: 0 },
+      { provider: "p-fifth", model: "m-fifth", cost: 0.05, input: 100, cacheRead: 0 },
+    ];
+
+    for (const [idx, item] of items.entries()) {
+      ingestTrace({
+        projectId: PROJECT_A,
+        externalTraceId: `rank_${idx}`,
+        name: `rank_${idx}`,
+        status: "ok",
+        startedAt: started,
+        endedAt: ended,
+        provider: item.provider,
+        spans: [
+          {
+            externalSpanId: `s_${idx}`,
+            name: "llm",
+            kind: "llm",
+            status: "ok",
+            startedAt: started,
+            endedAt: ended,
+            attributes: {
+              model: item.model,
+              inputTokens: item.input,
+              cacheReadTokens: item.cacheRead,
+              costUsd: item.cost,
+            },
+          },
+        ],
+      });
+    }
+
+    const result = await buildWidgetSnapshot(USER_A, { window: "24h" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.providers).toHaveLength(4);
+    expect(result.data.providers.map((p) => p.name)).toEqual([
+      "p-top",
+      "p-mid",
+      "p-fourth",
+      "p-cheap",
+    ]);
+    expect(result.data.providers[0]).toEqual({
+      name: "p-top",
+      costUsd: 0.5,
+      tokens: 1_500,
+      sharePct: 50,
+    });
+    expect(result.data.providers[3]).toEqual({
+      name: "p-cheap",
+      costUsd: 0.05,
+      tokens: 60_000,
+      sharePct: 5,
+    });
+
+    expect(result.data.models).toHaveLength(4);
+    expect(result.data.models.map((m) => m.name)).toEqual([
+      "m-top",
+      "m-mid",
+      "m-fourth",
+      "m-cheap",
+    ]);
+    expect(result.data.models[0]).toEqual({
+      name: "m-top",
+      costUsd: 0.5,
+      tokens: 1_500,
+      sharePct: 50,
+    });
+  });
+
+  it("computes cacheHitPct using max(input, cacheRead + cacheWrite)", async () => {
+    const started = new Date(Date.now() - 2_000).toISOString();
+    const ended = new Date(Date.now() - 1_000).toISOString();
+    // Anthropic-style: non-cached input is small, cacheRead + cacheWrite is larger.
+    ingestTrace({
+      projectId: PROJECT_A,
+      externalTraceId: "cache_anthropic",
+      name: "cache_test",
+      status: "ok",
+      startedAt: started,
+      endedAt: ended,
+      provider: "claude",
+      spans: [
+        {
+          externalSpanId: "c1",
+          name: "llm",
+          kind: "llm",
+          status: "ok",
+          startedAt: started,
+          endedAt: ended,
+          attributes: {
+            model: "claude-opus-4-5",
+            inputTokens: 100,
+            outputTokens: 50,
+            cacheReadTokens: 800,
+            cacheWriteTokens: 200,
+            costUsd: 0.2,
+          },
+        },
+      ],
+    });
+
+    const result = await buildWidgetSnapshot(USER_A, { window: "24h" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // 800 / max(100, 800 + 200) * 100 = 80.0%
+    expect(result.data.cacheHitPct).toBe(80);
   });
 
   it("keeps today's budget spend for the 1h window", async () => {
