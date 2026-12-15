@@ -21,6 +21,7 @@ import {
   join,
   relative,
   resolve,
+  sep,
 } from "node:path";
 
 import {
@@ -280,6 +281,7 @@ export function syncSkillToProvider(
   }
   const targetRoot = resolveCanonicalPath(rawTargetRoot);
 
+  const targetPrefix = targetRoot.endsWith(sep) ? targetRoot : `${targetRoot}${sep}`;
   let rawTargetDir = resolve(targetRoot, slug);
   if (overwrite) {
     const existingTargetStatus = skill.providers[targetProvider];
@@ -290,7 +292,7 @@ export function syncSkillToProvider(
         if (existingStat.isSymbolicLink()) {
           const parentCanonical = resolveCanonicalPath(dirname(existingRawDir));
           if (parentCanonical === targetRoot) {
-            rawTargetDir = join(targetRoot, basename(existingRawDir));
+            rawTargetDir = resolve(targetRoot, basename(existingRawDir));
           }
         } else {
           const existingCanonical = realpathSync(existingRawDir);
@@ -302,6 +304,14 @@ export function syncSkillToProvider(
     }
   }
 
+  if (!rawTargetDir.startsWith(targetPrefix)) {
+    return {
+      ok: false,
+      code: "invalid_target",
+      message: "Target path escapes skills root.",
+    };
+  }
+
   // Use lstatSync (not existsSync) so dangling symlinks are detected and rejected.
   const targetStat = lstatOrNull(rawTargetDir);
   let targetIsLiveSymlink = false;
@@ -310,11 +320,12 @@ export function syncSkillToProvider(
   if (targetStat?.isSymbolicLink()) {
     const parentCanonical = resolveCanonicalPath(dirname(rawTargetDir));
     const entryName = basename(rawTargetDir);
-    const linkLocation = join(parentCanonical, entryName);
+    const linkLocation = resolve(parentCanonical, entryName);
     if (
       !entryName ||
       entryName === "." ||
       entryName === ".." ||
+      !linkLocation.startsWith(targetPrefix) ||
       (parentCanonical !== targetRoot &&
         !isStrictlyInsideRoot(targetRoot, parentCanonical))
     ) {
@@ -328,8 +339,8 @@ export function syncSkillToProvider(
     let followStat: ReturnType<typeof statSync> | null = null;
     let resolvedLinkTarget: string | null = null;
     try {
-      followStat = statSync(rawTargetDir);
-      resolvedLinkTarget = realpathSync(rawTargetDir);
+      followStat = statSync(linkLocation);
+      resolvedLinkTarget = realpathSync(linkLocation);
     } catch {
       followStat = null;
       resolvedLinkTarget = null;
@@ -413,9 +424,19 @@ export function syncSkillToProvider(
   try {
     mkdirSync(rawTargetRoot, { recursive: true });
     const canonicalTargetRoot = realpathSync(rawTargetRoot);
+    const canonicalPrefix = canonicalTargetRoot.endsWith(sep)
+      ? canonicalTargetRoot
+      : `${canonicalTargetRoot}${sep}`;
     finalTargetDir = targetStat
-      ? targetDir
-      : join(canonicalTargetRoot, basename(targetDir));
+      ? resolve(targetDir)
+      : resolve(canonicalTargetRoot, basename(targetDir));
+    if (!finalTargetDir.startsWith(canonicalPrefix)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Target path escapes skills root.",
+      };
+    }
 
     const uniqueSuffix = `${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}`;
     stagingDir = join(canonicalTargetRoot, `.hx-stage-${uniqueSuffix}`);
@@ -615,13 +636,15 @@ export function removeSkillFromProvider(
   }
 
   if (targetDirStat.isSymbolicLink()) {
+    const targetPrefix = targetRoot.endsWith(sep) ? targetRoot : `${targetRoot}${sep}`;
     const parentCanonical = resolveCanonicalPath(dirname(rawTargetDir));
     const entryName = basename(rawTargetDir);
-    const linkLocation = join(parentCanonical, entryName);
+    const linkLocation = resolve(parentCanonical, entryName);
     if (
       !entryName ||
       entryName === "." ||
       entryName === ".." ||
+      !linkLocation.startsWith(targetPrefix) ||
       (parentCanonical !== targetRoot &&
         !isStrictlyInsideRoot(targetRoot, parentCanonical))
     ) {
@@ -635,8 +658,8 @@ export function removeSkillFromProvider(
     let followStat: ReturnType<typeof statSync> | null = null;
     let resolvedTarget: string | null = null;
     try {
-      followStat = statSync(rawTargetDir);
-      resolvedTarget = realpathSync(rawTargetDir);
+      followStat = statSync(linkLocation);
+      resolvedTarget = realpathSync(linkLocation);
     } catch {
       followStat = null;
       resolvedTarget = null;
