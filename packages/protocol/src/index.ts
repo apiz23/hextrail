@@ -1,0 +1,120 @@
+/**
+ * @hextrail/protocol — pinned Phase 1 contract types, Zod v4 schemas, guards, and parsers.
+ * See docs/agent-monitor-design.md §5–§6 and docs/agent-monitor-phase1-contract.md.
+ */
+
+export {
+  THREAD_STATUSES,
+  EVENT_KINDS,
+  APPROVAL_STATUSES,
+  RISK_LEVELS,
+  PROVIDERS,
+  DEVICE_STATUSES,
+  APPROVAL_DECISIONS,
+  ERROR_CODES,
+  ERROR_CODE_VALUES,
+} from './types.js';
+
+export type {
+  ThreadStatus,
+  EventKind,
+  ApprovalStatus,
+  RiskLevel,
+  Provider,
+  DeviceStatus,
+  ApprovalDecision,
+  ErrorCode,
+  ThreadRow,
+  EventRow,
+  ApprovalRow,
+  DeviceRow,
+  HelloFrame,
+  SendPromptFrame,
+  ResolveApprovalFrame,
+  InterruptThreadFrame,
+  WsClientFrame,
+  AckFrame,
+  ServerEventFrame,
+  ReplayBatchFrame,
+  PingFrame,
+  WsServerFrame,
+  SummaryItem,
+  SummaryResponse,
+} from './types.js';
+
+export { ProtocolParseError, isProtocolParseError } from './errors.js';
+export type { ProtocolValidationIssue } from './errors.js';
+
+export {
+  threadStatusSchema,
+  eventKindSchema,
+  approvalStatusSchema,
+  riskLevelSchema,
+  providerSchema,
+  deviceStatusSchema,
+  approvalDecisionSchema,
+  errorCodeSchema,
+  threadRowSchema,
+  eventRowSchema,
+  approvalRowSchema,
+  deviceRowSchema,
+  helloFrameSchema,
+  sendPromptFrameSchema,
+  resolveApprovalFrameSchema,
+  interruptThreadFrameSchema,
+  wsClientFrameSchema,
+  ackFrameSchema,
+  serverEventFrameSchema,
+  replayBatchFrameSchema,
+  pingFrameSchema,
+  wsServerFrameSchema,
+  summaryHostSchema,
+  summaryCountsSchema,
+  summaryItemSchema,
+  summaryResponseSchema,
+} from './schemas.js';
+
+export {
+  isThreadStatus,
+  isEventKind,
+  isApprovalStatus,
+  isRiskLevel,
+  isProvider,
+  isDeviceStatus,
+  isApprovalDecision,
+  isErrorCode,
+  isThreadRow,
+  isEventRow,
+  isApprovalRow,
+  isDeviceRow,
+  isHelloFrame,
+  isSendPromptFrame,
+  isResolveApprovalFrame,
+  isInterruptThreadFrame,
+  isWsClientFrame,
+  isAckFrame,
+  isServerEventFrame,
+  isReplayBatchFrame,
+  isPingFrame,
+  isWsServerFrame,
+  isSummaryItem,
+  isSummaryResponse,
+} from './guards.js';
+
+export {
+  parseWsClientFrame,
+  parseWsClientFrameJson,
+  parseWsServerFrame,
+  parseWsServerFrameJson,
+  parseSummaryResponse,
+  parseSummaryResponseJson,
+  parseThreadRow,
+  parseEventRow,
+  parseApprovalRow,
+  parseDeviceRow,
+  safeParseWsClientFrame,
+  safeParseWsServerFrame,
+  safeParseSummaryResponse,
+  serializeWsFrame,
+} from './parse.js';
+export type { ParseResult } from './parse.js';

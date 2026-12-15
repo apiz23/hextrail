@@ -1,0 +1,27 @@
+{
+  "name": "@hextrail/daemon",
+  "version": "0.1.0",
+  "description": "agentd — local-first coding agent monitor daemon (Phase 1, loopback only).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agentd": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hextrail/policy": "workspace:*",
+    "@hextrail/protocol": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.4"
+  }
+}
