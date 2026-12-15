@@ -6,10 +6,12 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
+  type Stats,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /**
  * Local-first AI provider & skills scanner.
@@ -42,6 +44,7 @@ export interface ProviderInfo {
 export interface SkillProviderStatus {
   installed: boolean;
   sourcePath: string | null;
+  isSymlink?: boolean;
   contentHash?: string | null;
   sizeBytes?: number | null;
   estimatedTokens?: number | null;
@@ -123,43 +126,133 @@ function isDir(p: string): boolean {
   }
 }
 
-function isRealDir(p: string): boolean {
+function shouldSkipEntryName(name: string): boolean {
+  return (
+    name === "node_modules" ||
+    name === ".git" ||
+    name === ".trash" ||
+    name.startsWith(".hx-stage-") ||
+    name.startsWith(".hx-backup-")
+  );
+}
+
+function resolveCanonicalPath(targetPath: string): string {
+  const abs = resolve(targetPath);
+  if (existsSync(abs)) {
+    return realpathSync(abs);
+  }
+  const missingSegments: string[] = [];
+  let current = abs;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) {
+      return abs;
+    }
+    missingSegments.unshift(basename(current));
+    current = parent;
+  }
+  return join(realpathSync(current), ...missingSegments);
+}
+
+function isStrictlyInsideRoot(root: string, candidate: string): boolean {
+  const canonicalRoot = resolveCanonicalPath(root);
+  const canonicalCandidate = resolveCanonicalPath(candidate);
+  const rel = relative(canonicalRoot, canonicalCandidate);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function isAllowedSkillRoot(dir: string, allowedRoot: string): boolean {
   try {
-    const st = lstatSync(p);
-    return st.isDirectory() && !st.isSymbolicLink();
+    if (!statSync(dir).isDirectory()) return false;
+    const canonical = realpathSync(dir);
+    return isStrictlyInsideRoot(allowedRoot, canonical);
   } catch {
     return false;
   }
 }
 
-/** Finds `SKILL.md` files up to `maxDepth` levels deep without following symlinks. */
-function findSkillFiles(root: string, maxDepth = 3): string[] {
-  if (!isRealDir(root)) return [];
-  const results: string[] = [];
+interface DiscoveredSkillFile {
+  path: string;
+  isSymlink: boolean;
+}
 
-  function walk(dir: string, depth: number) {
+/**
+ * Finds `SKILL.md` files up to `maxDepth` levels deep.
+ * Follows symlinks only when their canonical target stays strictly inside `allowedRoot`,
+ * and tracks visited canonical directories to avoid cycles.
+ */
+function findSkillFiles(
+  root: string,
+  allowedRoot: string,
+  maxDepth = 3,
+): DiscoveredSkillFile[] {
+  let rootLstat: Stats;
+  let rootStat: Stats;
+  let canonicalRootDir: string;
+  try {
+    rootLstat = lstatSync(root);
+    rootStat = statSync(root);
+    if (!rootStat.isDirectory()) return [];
+    canonicalRootDir = realpathSync(root);
+  } catch {
+    return [];
+  }
+
+  if (!isStrictlyInsideRoot(allowedRoot, canonicalRootDir)) {
+    return [];
+  }
+
+  const results: DiscoveredSkillFile[] = [];
+  const visitedDirs = new Set<string>();
+
+  function walk(dir: string, depth: number, viaSymlink: boolean) {
     if (depth > maxDepth) return;
+    let canonicalDir: string;
+    try {
+      canonicalDir = realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (!isStrictlyInsideRoot(allowedRoot, canonicalDir)) return;
+    if (visitedDirs.has(canonicalDir)) return;
+    visitedDirs.add(canonicalDir);
+
     for (const entry of safeReaddir(dir)) {
-      if (entry === "node_modules" || entry === ".git") continue;
+      if (shouldSkipEntryName(entry)) continue;
       const full = join(dir, entry);
-      let st;
+      let lst: Stats;
       try {
-        st = lstatSync(full);
+        lst = lstatSync(full);
       } catch {
         continue;
       }
-      if (st.isSymbolicLink()) continue;
-      if (entry.toLowerCase() === "skill.md") {
-        if (st.isFile()) {
-          results.push(full);
+
+      const entryIsSymlink = lst.isSymbolicLink();
+      let targetStat: Stats = lst;
+      if (entryIsSymlink) {
+        try {
+          const realTarget = realpathSync(full);
+          if (!isStrictlyInsideRoot(allowedRoot, realTarget)) continue;
+          targetStat = statSync(full);
+        } catch {
+          continue;
         }
-      } else if (depth < maxDepth && st.isDirectory()) {
-        walk(full, depth + 1);
+      }
+
+      if (entry.toLowerCase() === "skill.md") {
+        if (targetStat.isFile()) {
+          results.push({
+            path: full,
+            isSymlink: viaSymlink || entryIsSymlink,
+          });
+        }
+      } else if (depth < maxDepth && targetStat.isDirectory()) {
+        walk(full, depth + 1, viaSymlink || entryIsSymlink);
       }
     }
   }
 
-  walk(root, 0);
+  walk(root, 0, rootLstat.isSymbolicLink());
   return results;
 }
 
@@ -244,6 +337,7 @@ export function lintSkillFrontmatter(
 
 function collectAntigravitySkillDirs(home: string): string[] {
   const dirs: string[] = [
+    join(home, ".gemini", "config", "skills"),
     join(home, ".gemini", "antigravity", "skills"),
     join(home, ".gemini", "skills"),
   ];
@@ -251,6 +345,7 @@ function collectAntigravitySkillDirs(home: string): string[] {
   const t3AgyRoot = join(home, ".t3", "userdata", "providers", "antigravity");
   if (existsSync(t3AgyRoot) && isDir(t3AgyRoot)) {
     for (const hashDir of safeReaddir(t3AgyRoot)) {
+      if (shouldSkipEntryName(hashDir)) continue;
       const base = join(t3AgyRoot, hashDir);
       if (!isDir(base)) continue;
       dirs.push(join(base, "config", "skills"));
@@ -263,7 +358,21 @@ function collectAntigravitySkillDirs(home: string): string[] {
 }
 
 export function resolveDefaultWorkspaceDir(): string {
-  return process.env.HEXTRAIL_WORKSPACE_DIR?.trim() || process.cwd();
+  const fromEnv = process.env.HEXTRAIL_WORKSPACE_DIR?.trim();
+  if (fromEnv) return fromEnv;
+
+  const start = process.cwd();
+  let current = start;
+  while (true) {
+    if (existsSync(join(current, ".git"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return start;
+    }
+    current = parent;
+  }
 }
 
 export function buildDefaultSpecs(
@@ -345,10 +454,9 @@ export function buildDefaultSpecs(
 export function discoverLocalSkills(
   options: { home?: string; cwd?: string } = {},
 ): SkillsDiscoveryResult {
-  const specs = buildDefaultSpecs(
-    options.home ?? homedir(),
-    options.cwd ?? resolveDefaultWorkspaceDir(),
-  );
+  const home = options.home ?? homedir();
+  const cwd = options.cwd ?? resolveDefaultWorkspaceDir();
+  const specs = buildDefaultSpecs(home, cwd);
 
   const skillMap = new Map<
     string,
@@ -360,27 +468,35 @@ export function discoverLocalSkills(
   >();
 
   const emptyProviders = (): Record<ProviderId, SkillProviderStatus> => ({
-    claude: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    codex: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    antigravity: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    agents: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    cursor: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    opencode: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
-    workspace: { installed: false, sourcePath: null, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    claude: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    codex: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    antigravity: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    agents: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    cursor: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    opencode: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
+    workspace: { installed: false, sourcePath: null, isSymlink: false, contentHash: null, sizeBytes: null, estimatedTokens: null, updatedAt: null, frontmatterIssues: [] },
   });
 
   const providers: ProviderInfo[] = [];
 
   for (const spec of specs) {
-    const existingRoots = spec.skillDirs.filter((d) => existsSync(d) && isDir(d));
+    const allowedRoot = spec.id === "workspace" ? cwd : home;
+    const existingRoots = spec.skillDirs.filter((d) =>
+      isAllowedSkillRoot(d, allowedRoot),
+    );
     const detected =
       existingRoots.length > 0 ||
-      spec.detectDirs.some((d) => existsSync(d) && isDir(d));
+      spec.detectDirs.some((d) =>
+        spec.id === "workspace"
+          ? isAllowedSkillRoot(d, cwd)
+          : existsSync(d) && isDir(d),
+      );
 
     const seenInProvider = new Set<string>();
 
     for (const root of existingRoots) {
-      for (const skillFile of findSkillFiles(root, 3)) {
+      for (const found of findSkillFiles(root, allowedRoot, 3)) {
+        const skillFile = found.path;
         const folderName = basename(join(skillFile, ".."));
         let parsed = { name: folderName, description: null as string | null };
         let contentHash: string | null = null;
@@ -423,6 +539,7 @@ export function discoverLocalSkills(
           entry.providers[spec.id] = {
             installed: true,
             sourcePath: skillFile,
+            isSymlink: found.isSymlink,
             contentHash,
             sizeBytes,
             estimatedTokens,

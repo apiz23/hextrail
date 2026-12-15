@@ -11,6 +11,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -25,6 +26,7 @@ import {
 import {
   ALL_PROVIDER_IDS,
   discoverLocalSkills,
+  resolveDefaultWorkspaceDir,
   type ProviderId,
 } from "@/lib/skills/discover";
 
@@ -72,7 +74,7 @@ export function getTargetSkillsRoot(
     case "codex":
       return join(home, ".codex", "skills");
     case "antigravity":
-      return join(home, ".gemini", "antigravity", "skills");
+      return join(home, ".gemini", "config", "skills");
     case "agents":
       return join(home, ".agents", "skills");
     case "cursor":
@@ -177,7 +179,8 @@ export function syncSkillToProvider(
   }
 
   const home = options.home ?? homedir();
-  const discovery = discoverLocalSkills({ home, cwd: options.cwd });
+  const cwd = options.cwd ?? resolveDefaultWorkspaceDir();
+  const discovery = discoverLocalSkills({ home, cwd });
   const skill = discovery.skills.find((s) => s.id === skillId);
   const sourceStatus = skill?.providers[sourceProvider];
 
@@ -191,14 +194,66 @@ export function syncSkillToProvider(
 
   const rawSourceDir = dirname(sourceStatus.sourcePath);
   const sourceDirStat = lstatOrNull(rawSourceDir);
-  if (!sourceDirStat || sourceDirStat.isSymbolicLink() || !sourceDirStat.isDirectory()) {
+  if (!sourceDirStat) {
     return {
       ok: false,
       code: "invalid_target",
-      message: "Source skill directory is missing or a symbolic link.",
+      message: "Source skill directory is missing.",
     };
   }
-  const sourceDir = realpathSync(rawSourceDir);
+
+  const allowedSourceRoot = sourceProvider === "workspace" ? cwd : home;
+  let sourceDir: string;
+  if (sourceDirStat.isSymbolicLink()) {
+    try {
+      const followStat = statSync(rawSourceDir);
+      if (!followStat.isDirectory()) {
+        return {
+          ok: false,
+          code: "invalid_target",
+          message: "Source skill symbolic link does not target a directory.",
+        };
+      }
+      sourceDir = realpathSync(rawSourceDir);
+    } catch {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Source skill directory is a dangling symbolic link.",
+      };
+    }
+    if (!isStrictlyInsideRoot(allowedSourceRoot, sourceDir)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Source skill symbolic link escapes allowed root.",
+      };
+    }
+  } else {
+    if (!sourceDirStat.isDirectory()) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Source skill path is not a directory.",
+      };
+    }
+    sourceDir = realpathSync(rawSourceDir);
+    if (!isStrictlyInsideRoot(allowedSourceRoot, sourceDir)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Source skill directory escapes allowed root.",
+      };
+    }
+  }
+
+  if (!hasDirectSkillMarkdown(sourceDir)) {
+    return {
+      ok: false,
+      code: "invalid_target",
+      message: "Source skill directory does not directly contain SKILL.md.",
+    };
+  }
 
   const rawSlug = basename(rawSourceDir)
     .toLowerCase()
@@ -231,10 +286,17 @@ export function syncSkillToProvider(
     if (existingTargetStatus?.installed && existingTargetStatus.sourcePath) {
       const existingRawDir = resolve(dirname(existingTargetStatus.sourcePath));
       const existingStat = lstatOrNull(existingRawDir);
-      if (existingStat && !existingStat.isSymbolicLink()) {
-        const existingCanonical = realpathSync(existingRawDir);
-        if (isStrictlyInsideRoot(targetRoot, existingCanonical)) {
-          rawTargetDir = existingCanonical;
+      if (existingStat) {
+        if (existingStat.isSymbolicLink()) {
+          const parentCanonical = resolveCanonicalPath(dirname(existingRawDir));
+          if (parentCanonical === targetRoot) {
+            rawTargetDir = join(targetRoot, basename(existingRawDir));
+          }
+        } else {
+          const existingCanonical = realpathSync(existingRawDir);
+          if (isStrictlyInsideRoot(targetRoot, existingCanonical)) {
+            rawTargetDir = existingCanonical;
+          }
         }
       }
     }
@@ -242,48 +304,104 @@ export function syncSkillToProvider(
 
   // Use lstatSync (not existsSync) so dangling symlinks are detected and rejected.
   const targetStat = lstatOrNull(rawTargetDir);
+  let targetIsLiveSymlink = false;
+  let targetDir: string;
+
   if (targetStat?.isSymbolicLink()) {
-    return {
-      ok: false,
-      code: "invalid_target",
-      message: `Refusing to operate on symbolic link "${basename(rawTargetDir)}".`,
-    };
-  }
+    const parentCanonical = resolveCanonicalPath(dirname(rawTargetDir));
+    const entryName = basename(rawTargetDir);
+    const linkLocation = join(parentCanonical, entryName);
+    if (
+      !entryName ||
+      entryName === "." ||
+      entryName === ".." ||
+      (parentCanonical !== targetRoot &&
+        !isStrictlyInsideRoot(targetRoot, parentCanonical))
+    ) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Target path escapes skills root.",
+      };
+    }
 
-  const targetDir = targetStat ? realpathSync(rawTargetDir) : rawTargetDir;
+    let followStat: ReturnType<typeof statSync> | null = null;
+    let resolvedLinkTarget: string | null = null;
+    try {
+      followStat = statSync(rawTargetDir);
+      resolvedLinkTarget = realpathSync(rawTargetDir);
+    } catch {
+      followStat = null;
+      resolvedLinkTarget = null;
+    }
 
-  // Containment check: ensure canonical targetDir stays strictly inside targetRoot.
-  if (!isStrictlyInsideRoot(targetRoot, targetDir)) {
-    return {
-      ok: false,
-      code: "invalid_target",
-      message: "Target path escapes skills root.",
-    };
-  }
+    if (
+      !followStat ||
+      !followStat.isDirectory() ||
+      !resolvedLinkTarget ||
+      !isStrictlyInsideRoot(home, resolvedLinkTarget)
+    ) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: `Refusing to operate on symbolic link "${basename(rawTargetDir)}".`,
+      };
+    }
 
-  if (sourceDir === resolveCanonicalPath(targetDir)) {
-    return {
-      ok: false,
-      code: "invalid_target",
-      message: "Source and target directories are identical.",
-    };
-  }
-
-  if (targetStat) {
     if (!overwrite) {
       return {
         ok: false,
         code: "already_exists",
-        message: `Skill "${basename(targetDir)}" already exists in ${targetProvider}.`,
+        message: `Skill "${basename(linkLocation)}" already exists in ${targetProvider}.`,
       };
     }
 
-    if (!hasDirectSkillMarkdown(targetDir)) {
+    if (!hasDirectSkillMarkdown(resolvedLinkTarget)) {
       return {
         ok: false,
         code: "invalid_target",
-        message: `Refusing to overwrite "${basename(targetDir)}" because target directory does not directly contain SKILL.md.`,
+        message: `Refusing to overwrite "${basename(linkLocation)}" because target directory does not directly contain SKILL.md.`,
       };
+    }
+
+    targetIsLiveSymlink = true;
+    targetDir = linkLocation;
+  } else {
+    targetDir = targetStat ? realpathSync(rawTargetDir) : rawTargetDir;
+
+    // Containment check: ensure canonical targetDir stays strictly inside targetRoot.
+    if (!isStrictlyInsideRoot(targetRoot, targetDir)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Target path escapes skills root.",
+      };
+    }
+
+    if (sourceDir === resolveCanonicalPath(targetDir)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: "Source and target directories are identical.",
+      };
+    }
+
+    if (targetStat) {
+      if (!overwrite) {
+        return {
+          ok: false,
+          code: "already_exists",
+          message: `Skill "${basename(targetDir)}" already exists in ${targetProvider}.`,
+        };
+      }
+
+      if (!hasDirectSkillMarkdown(targetDir)) {
+        return {
+          ok: false,
+          code: "invalid_target",
+          message: `Refusing to overwrite "${basename(targetDir)}" because target directory does not directly contain SKILL.md.`,
+        };
+      }
     }
   }
 
@@ -308,6 +426,7 @@ export function syncSkillToProvider(
       force: false,
       errorOnExist: true,
       filter: (src) => {
+        if (src === sourceDir) return true;
         const name = basename(src);
         if (name === "node_modules" || name === ".git") return false;
         const st = lstatOrNull(src);
@@ -316,7 +435,11 @@ export function syncSkillToProvider(
       },
     });
 
-    if (targetStat) {
+    if (targetIsLiveSymlink) {
+      unlinkSync(finalTargetDir);
+      renameSync(stagingDir, finalTargetDir);
+      stagingDir = null;
+    } else if (targetStat) {
       renameSync(finalTargetDir, backupDir);
       movedOldToBackup = true;
       renameSync(stagingDir, finalTargetDir);
@@ -483,13 +606,75 @@ export function removeSkillFromProvider(
 
   const rawTargetDir = resolve(dirname(status.sourcePath));
   const targetDirStat = lstatOrNull(rawTargetDir);
-  if (!targetDirStat || targetDirStat.isSymbolicLink()) {
+  if (!targetDirStat) {
     return {
       ok: false,
       code: "invalid_target",
-      message: `Refusing to remove "${skillId}": target is missing or a symbolic link.`,
+      message: `Refusing to remove "${skillId}": target is missing.`,
     };
   }
+
+  if (targetDirStat.isSymbolicLink()) {
+    const parentCanonical = resolveCanonicalPath(dirname(rawTargetDir));
+    const entryName = basename(rawTargetDir);
+    const linkLocation = join(parentCanonical, entryName);
+    if (
+      !entryName ||
+      entryName === "." ||
+      entryName === ".." ||
+      (parentCanonical !== targetRoot &&
+        !isStrictlyInsideRoot(targetRoot, parentCanonical))
+    ) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: `Refusing to remove "${skillId}": path is outside ${provider} managed skills root.`,
+      };
+    }
+
+    let followStat: ReturnType<typeof statSync> | null = null;
+    let resolvedTarget: string | null = null;
+    try {
+      followStat = statSync(rawTargetDir);
+      resolvedTarget = realpathSync(rawTargetDir);
+    } catch {
+      followStat = null;
+      resolvedTarget = null;
+    }
+
+    if (
+      !followStat ||
+      !followStat.isDirectory() ||
+      !resolvedTarget ||
+      !isStrictlyInsideRoot(home, resolvedTarget)
+    ) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: `Refusing to remove "${skillId}": symbolic link is dangling or points outside home.`,
+      };
+    }
+
+    if (!hasDirectSkillMarkdown(resolvedTarget)) {
+      return {
+        ok: false,
+        code: "invalid_target",
+        message: `Refusing to remove "${skillId}": target directory does not directly contain SKILL.md.`,
+      };
+    }
+
+    try {
+      unlinkSync(linkLocation);
+      return { ok: true, skillId: skill.id, removedPath: linkLocation };
+    } catch (err) {
+      return {
+        ok: false,
+        code: "io_error",
+        message: err instanceof Error ? err.message : "Failed to remove skill symlink.",
+      };
+    }
+  }
+
   const targetDir = realpathSync(rawTargetDir);
 
   if (!isStrictlyInsideRoot(targetRoot, targetDir)) {

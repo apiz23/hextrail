@@ -143,6 +143,38 @@ export function TraceExplorer({
     setModelDraft(model);
   }, [model]);
 
+  useEffect(() => {
+    const trimmed = queryDraft.trim();
+    if (trimmed === query) return;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (trimmed) params.set("q", trimmed);
+      else params.delete("q");
+      params.delete("cursor");
+      const queryString = params.toString();
+      startTransition(() => {
+        router.push(queryString ? `${pathname}?${queryString}` : pathname);
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [queryDraft, query, pathname, router, searchParams]);
+
+  useEffect(() => {
+    const trimmed = modelDraft.trim();
+    if (trimmed === model) return;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (trimmed) params.set("model", trimmed);
+      else params.delete("model");
+      params.delete("cursor");
+      const queryString = params.toString();
+      startTransition(() => {
+        router.push(queryString ? `${pathname}?${queryString}` : pathname);
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [modelDraft, model, pathname, router, searchParams]);
+
   const providerSelectOptions = PROVIDER_OPTIONS.some(
     (option) => option.value === provider,
   )
@@ -369,36 +401,38 @@ export function TraceExplorer({
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <CardTitle>Traces</CardTitle>
             <div className="flex flex-wrap items-center gap-2">
-              <form
-                className="flex w-full items-center gap-1 sm:w-64"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  applyQuery();
-                }}
-              >
-                <div className="relative flex-1">
-                  <Search
-                    aria-hidden="true"
-                    className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                  />
-                  <Input
-                    value={queryDraft}
-                    onChange={(event) => setQueryDraft(event.target.value)}
-                    placeholder="Search traces…"
-                    aria-label="Search traces"
-                    className="h-9 rounded-lg pl-8 text-xs"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  variant="outline"
-                  size="sm"
-                  className="h-9 shrink-0 rounded-lg px-2.5 text-xs"
-                  disabled={pending}
-                >
-                  Search
-                </Button>
-              </form>
+              <div className="relative w-full sm:w-56">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  value={queryDraft}
+                  onChange={(event) => setQueryDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applyQuery();
+                    }
+                  }}
+                  placeholder="Search traces…"
+                  aria-label="Search traces"
+                  className="h-9 rounded-lg pl-8 pr-8 text-xs"
+                />
+                {queryDraft ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search text"
+                    onClick={() => {
+                      setQueryDraft("");
+                      pushParams((params) => params.delete("q"));
+                    }}
+                    className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
 
               <Select
                 value={provider}
@@ -410,7 +444,7 @@ export function TraceExplorer({
                 }
               >
                 <SelectTrigger
-                  className="h-9 w-full rounded-lg text-xs sm:w-40"
+                  className="h-9 w-full rounded-lg text-xs sm:w-36"
                   aria-label="Filter by provider"
                 >
                   <SelectValue placeholder="Provider" />
@@ -428,36 +462,38 @@ export function TraceExplorer({
                 </SelectContent>
               </Select>
 
-              <form
-                className="flex w-full items-center gap-1 sm:w-56"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  applyModel();
-                }}
-              >
-                <div className="relative flex-1">
-                  <Cpu
-                    aria-hidden="true"
-                    className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  />
-                  <Input
-                    value={modelDraft}
-                    onChange={(event) => setModelDraft(event.target.value)}
-                    placeholder="Filter model…"
-                    aria-label="Filter by model"
-                    className="h-9 rounded-lg pl-8 font-mono text-xs"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  variant="outline"
-                  size="sm"
-                  className="h-9 shrink-0 rounded-lg px-2.5 text-xs"
-                  disabled={pending}
-                >
-                  Apply
-                </Button>
-              </form>
+              <div className="relative w-full sm:w-44">
+                <Cpu
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  value={modelDraft}
+                  onChange={(event) => setModelDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applyModel();
+                    }
+                  }}
+                  placeholder="Filter model…"
+                  aria-label="Filter by model"
+                  className="h-9 rounded-lg pl-8 pr-8 font-mono text-xs"
+                />
+                {modelDraft ? (
+                  <button
+                    type="button"
+                    aria-label="Clear model text"
+                    onClick={() => {
+                      setModelDraft("");
+                      pushParams((params) => params.delete("model"));
+                    }}
+                    className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
 
               <Select
                 value={status}
@@ -469,7 +505,7 @@ export function TraceExplorer({
                 }
               >
                 <SelectTrigger
-                  className="h-9 w-full rounded-lg text-xs sm:w-36"
+                  className="h-9 w-full rounded-lg text-xs sm:w-32"
                   aria-label="Filter by status"
                 >
                   <SelectValue placeholder="Status" />
@@ -506,26 +542,26 @@ export function TraceExplorer({
               {query ? (
                 <Badge
                   variant="secondary"
-                  className="gap-1 rounded-lg text-[11px]"
+                  className="min-h-7 gap-1 rounded-lg py-0.5 pl-2.5 pr-1 text-[11px]"
                 >
                   search: {query}
                   <button
                     type="button"
                     aria-label="Clear search filter"
-                    className="ml-0.5 hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => {
                       setQueryDraft("");
                       pushParams((params) => params.delete("q"));
                     }}
                   >
-                    <X className="size-3" />
+                    <X aria-hidden="true" className="size-3" />
                   </button>
                 </Badge>
               ) : null}
               {status !== "all" ? (
                 <Badge
                   variant="secondary"
-                  className="gap-1 rounded-lg text-[11px]"
+                  className="min-h-7 gap-1 rounded-lg py-0.5 pl-2.5 pr-1 text-[11px]"
                 >
                   status:{" "}
                   {STATUS_OPTIONS.find((o) => o.value === status)?.label ??
@@ -533,38 +569,38 @@ export function TraceExplorer({
                   <button
                     type="button"
                     aria-label="Clear status filter"
-                    className="ml-0.5 hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() =>
                       pushParams((params) => params.delete("status"))
                     }
                   >
-                    <X className="size-3" />
+                    <X aria-hidden="true" className="size-3" />
                   </button>
                 </Badge>
               ) : null}
               {model ? (
                 <Badge
                   variant="secondary"
-                  className="gap-1 rounded-lg font-mono text-[11px]"
+                  className="min-h-7 gap-1 rounded-lg py-0.5 pl-2.5 pr-1 font-mono text-[11px]"
                 >
                   model: {model}
                   <button
                     type="button"
                     aria-label="Clear model filter"
-                    className="ml-0.5 hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => {
                       setModelDraft("");
                       pushParams((params) => params.delete("model"));
                     }}
                   >
-                    <X className="size-3" />
+                    <X aria-hidden="true" className="size-3" />
                   </button>
                 </Badge>
               ) : null}
               {provider !== "all" ? (
                 <Badge
                   variant="secondary"
-                  className="gap-1 rounded-lg text-[11px]"
+                  className="min-h-7 gap-1 rounded-lg py-0.5 pl-2.5 pr-1 text-[11px]"
                 >
                   provider:{" "}
                   {providerSelectOptions.find((o) => o.value === provider)
@@ -572,30 +608,30 @@ export function TraceExplorer({
                   <button
                     type="button"
                     aria-label="Clear provider filter"
-                    className="ml-0.5 hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() =>
                       pushParams((params) => params.delete("provider"))
                     }
                   >
-                    <X className="size-3" />
+                    <X aria-hidden="true" className="size-3" />
                   </button>
                 </Badge>
               ) : null}
               {loopsOnly ? (
                 <Badge
                   variant="secondary"
-                  className="gap-1 rounded-lg text-[11px]"
+                  className="min-h-7 gap-1 rounded-lg py-0.5 pl-2.5 pr-1 text-[11px]"
                 >
                   loops (&ge;20 spans)
                   <button
                     type="button"
                     aria-label="Clear loops filter"
-                    className="ml-0.5 hover:text-foreground"
+                    className="inline-flex size-6 items-center justify-center rounded-md hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() =>
                       pushParams((params) => params.delete("loops"))
                     }
                   >
-                    <X className="size-3" />
+                    <X aria-hidden="true" className="size-3" />
                   </button>
                 </Badge>
               ) : null}
@@ -603,7 +639,7 @@ export function TraceExplorer({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="min-h-7 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
                 onClick={clearFilters}
               >
                 Clear all

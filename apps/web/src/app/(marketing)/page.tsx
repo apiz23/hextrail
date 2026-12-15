@@ -211,12 +211,7 @@ export default function LandingPage() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden pt-16 sm:pt-24">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-70 blur-3xl"
-        />
-
+      <section className="relative overflow-hidden pt-12 sm:pt-20">
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
             <h1 className="text-balance text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
@@ -290,7 +285,7 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <dl className="mx-auto mt-10 hidden w-full max-w-3xl grid-cols-3 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid">
+          <dl className="mx-auto mt-10 grid w-full max-w-3xl grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border border-border bg-background sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="bg-background px-4 py-3 text-left">
               <dt className="text-[13px] font-medium text-foreground">
                 Local SQLite
@@ -327,8 +322,8 @@ export default function LandingPage() {
               The whole run, one screen.
             </h2>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
-              Span waterfalls, attributes, cache, and cost — the exact view the
-              local server opens.
+              Span waterfalls, attributes, cache, and cost — inspected straight
+              from your local server.
             </p>
           </div>
 
@@ -726,11 +721,11 @@ export default function LandingPage() {
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Start with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   npx hextrail
                 </code>
                 , wrap a TypeScript agent with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   @hextrail/sdk
                 </code>
                 , or stream spans into the OTLP receiver. Ingest is idempotent on
@@ -884,10 +879,6 @@ export default function LandingPage() {
       {/* Final CTA */}
       <section className="px-4 pb-16 pt-4 md:px-6">
         <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
-          />
           <div className="relative max-w-2xl">
             <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
               Give Hextrail a run. It stays on your machine.

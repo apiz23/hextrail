@@ -15,7 +15,13 @@ import { Label } from "@/components/ui/label";
  * in anything long-lived. Errors are shown as a single message so the form
  * cannot be used to enumerate registered emails.
  */
-export function LoginForm({ next }: { next: string }) {
+export function LoginForm({
+  next,
+  signupAllowed = false,
+}: {
+  next: string;
+  signupAllowed?: boolean;
+}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -92,15 +98,21 @@ export function LoginForm({ next }: { next: string }) {
         {pending ? "Signing in…" : "Sign in"}
       </Button>
 
-      <p className="text-center text-xs text-muted-foreground">
-        New to Hextrail?{" "}
-        <Link
-          href={next !== "/" ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
-          className="font-medium text-foreground underline underline-offset-4"
-        >
-          Create an account
-        </Link>
-      </p>
+      {signupAllowed ? (
+        <p className="text-center text-xs text-muted-foreground">
+          New to Hextrail?{" "}
+          <Link
+            href={
+              next !== "/"
+                ? `/signup?next=${encodeURIComponent(next)}`
+                : "/signup"
+            }
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Create an account
+          </Link>
+        </p>
+      ) : null}
     </form>
   );
 }

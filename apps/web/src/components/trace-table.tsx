@@ -53,7 +53,11 @@ export function TraceTable({
         {traces.map((trace) => (
           <TableRow
             key={trace.id}
-            className={onSelect ? "cursor-pointer" : undefined}
+            className={
+              onSelect
+                ? "cursor-pointer focus-within:bg-muted/50"
+                : undefined
+            }
             onClick={onSelect ? () => onSelect(trace) : undefined}
           >
             <TableCell>
@@ -61,7 +65,7 @@ export function TraceTable({
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto p-0 font-mono text-xs"
+                  className="-ml-1.5 min-h-8 px-1.5 font-mono text-xs"
                   onClick={(event) => {
                     event.stopPropagation();
                     onSelect(trace);

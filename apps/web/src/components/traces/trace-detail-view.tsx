@@ -320,11 +320,6 @@ export function TraceDetailView({
           </div>
         </>
       ) : null}
-
-      <div className="flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
-        <span className="font-mono">{trace.id}</span>
-        <StatusBadge status={trace.status} />
-      </div>
     </div>
   );
 }

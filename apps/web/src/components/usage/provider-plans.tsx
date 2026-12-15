@@ -354,9 +354,12 @@ function OpenCodeDailyCap({
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-3">
       <div className="flex items-center gap-2">
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <label
+          htmlFor="opencode-daily-cap"
+          className="shrink-0 text-xs text-muted-foreground"
+        >
           Daily cost cap
-        </span>
+        </label>
         <div className="relative ml-auto w-24 shrink-0">
           <span
             aria-hidden="true"
@@ -365,6 +368,7 @@ function OpenCodeDailyCap({
             $
           </span>
           <Input
+            id="opencode-daily-cap"
             type="number"
             inputMode="decimal"
             min={0}
