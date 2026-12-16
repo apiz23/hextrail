@@ -1,11 +1,25 @@
+import { createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from 'node:http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { parseDpopHeader, verifyRequestSignature } from '@hextrail/crypto';
 import {
   ERROR_CODES,
   PROVIDERS,
+  devicePublicKeySchema,
+  pairExchangeRequestSchema,
+  pairPollRequestSchema,
   type AckFrame,
+  type DevicePublicKey,
+  type PairExchangeResponse,
+  type PairPollResponse,
   type PingFrame,
   type Provider,
   type ReplayBatchFrame,
@@ -18,7 +32,7 @@ import {
 } from '@hextrail/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import { redactSecrets, redactValue } from './redact.js';
-import { sha256Hex, type DaemonStore } from './store.js';
+import { sha256Hex, type AuthDeviceResult, type DaemonStore } from './store.js';
 import {
   ThreadNotFoundError,
   WorkspaceContainmentError,
@@ -47,6 +61,16 @@ export interface DaemonServerOptions {
   pingIntervalMs?: number;
   maxMissedPongs?: number;
   hostName?: string;
+  tls?: { certPem: string; keyPem: string };
+  allowedHosts?: string[];
+  pairingTokenTtlMs?: number;
+  pairingSessionTtlMs?: number;
+  dpopSkewMs?: number;
+  dpopNonceTtlMs?: number;
+  revocationPollIntervalMs?: number;
+  pairingFailureLimit?: number;
+  pairingFailureWindowMs?: number;
+  now?: () => number;
 }
 
 interface WsClientState {
@@ -72,11 +96,23 @@ export class DaemonServer {
   private readonly pingIntervalMs: number;
   private readonly maxMissedPongs: number;
   private readonly hostName: string;
+  private readonly tls?: { certPem: string; keyPem: string };
+  private readonly allowedHostSet: Set<string>;
+  private readonly pairingSessionTtlMs: number;
+  private readonly dpopSkewMs: number;
+  private readonly dpopNonceTtlMs: number;
+  private readonly revocationPollIntervalMs: number;
+  private readonly pairingFailureLimit: number;
+  private readonly pairingFailureWindowMs: number;
+  private readonly now: () => number;
 
-  private httpServer: Server | null = null;
+  private httpServer: HttpServer | HttpsServer | null = null;
   private wss: WebSocketServer | null = null;
   private readonly clients = new Set<WsClientState>();
+  private readonly dpopNonces = new Map<string, number>();
+  private readonly pairingFailures = new Map<string, number[]>();
   private pingTimer: NodeJS.Timeout | null = null;
+  private revocationTimer: NodeJS.Timeout | null = null;
   private unsubscribeSupervisor: (() => void) | null = null;
 
   constructor(options: DaemonServerOptions) {
@@ -88,28 +124,59 @@ export class DaemonServer {
     this.pingIntervalMs = options.pingIntervalMs ?? 15_000;
     this.maxMissedPongs = options.maxMissedPongs ?? 3;
     this.hostName = options.hostName ?? os.hostname();
+    this.tls = options.tls;
+    this.pairingSessionTtlMs = options.pairingSessionTtlMs ?? 300_000;
+    this.dpopSkewMs = options.dpopSkewMs ?? 60_000;
+    this.dpopNonceTtlMs = options.dpopNonceTtlMs ?? 120_000;
+    this.revocationPollIntervalMs = options.revocationPollIntervalMs ?? 1_000;
+    this.pairingFailureLimit = options.pairingFailureLimit ?? 5;
+    this.pairingFailureWindowMs = options.pairingFailureWindowMs ?? 300_000;
+    this.now = options.now ?? (() => Date.now());
 
     if (!isLoopbackHost(this.host) && !this.unsafeBind) {
       throw new Error(
         `Refusing to bind non-loopback address "${this.host}" without --unsafe-bind`,
       );
     }
+
+    this.allowedHostSet = new Set<string>(['localhost', '127.0.0.1', '::1']);
+    const candidates = [
+      this.host,
+      this.hostName,
+      this.hostName.endsWith('.local') ? this.hostName : `${this.hostName}.local`,
+      ...(options.allowedHosts ?? []),
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeAllowedHost(candidate);
+      if (normalized) {
+        this.allowedHostSet.add(normalized);
+      }
+    }
   }
 
-  async start(): Promise<{ host: string; port: number }> {
+  async start(): Promise<{ host: string; port: number; tls: boolean }> {
     if (this.httpServer) {
       const addr = this.httpServer.address();
       if (addr && typeof addr === 'object') {
-        return { host: this.host, port: addr.port };
+        return { host: this.host, port: addr.port, tls: Boolean(this.tls) };
       }
     }
 
-    const httpServer = createServer((req, res) => {
+    const requestListener = (req: IncomingMessage, res: ServerResponse) => {
       void this.handleHttpRequest(req, res);
-    });
+    };
+    const httpServer: HttpServer | HttpsServer = this.tls
+      ? createHttpsServer({ cert: this.tls.certPem, key: this.tls.keyPem }, requestListener)
+      : createHttpServer(requestListener);
     const wss = new WebSocketServer({ noServer: true });
 
     httpServer.on('upgrade', (req, socket, head) => {
+      if (!this.isOriginAndHostValid(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
       const url = parseUrl(req);
       if (url.pathname !== '/ws') {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
@@ -131,6 +198,11 @@ export class DaemonServer {
     }, this.pingIntervalMs);
     this.pingTimer.unref();
 
+    this.revocationTimer = setInterval(() => {
+      this.checkRevokedClients();
+    }, this.revocationPollIntervalMs);
+    this.revocationTimer.unref();
+
     this.httpServer = httpServer;
     this.wss = wss;
 
@@ -150,13 +222,17 @@ export class DaemonServer {
 
     const address = httpServer.address();
     const boundPort = address && typeof address === 'object' ? address.port : this.port;
-    return { host: this.host, port: boundPort };
+    return { host: this.host, port: boundPort, tls: Boolean(this.tls) };
   }
 
   async stop(): Promise<void> {
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+    if (this.revocationTimer) {
+      clearInterval(this.revocationTimer);
+      this.revocationTimer = null;
     }
     if (this.unsubscribeSupervisor) {
       this.unsubscribeSupervisor();
@@ -195,40 +271,113 @@ export class DaemonServer {
     }
   }
 
+  private isOriginAndHostValid(req: IncomingMessage): boolean {
+    if (req.headers.origin !== undefined) {
+      return false;
+    }
+    const rawHost = req.headers.host;
+    if (typeof rawHost !== 'string') {
+      return false;
+    }
+    const normalized = extractHostFromHeader(rawHost);
+    if (!normalized) {
+      return false;
+    }
+    return this.allowedHostSet.has(normalized);
+  }
+
+  private checkRevokedClients(): void {
+    if (!this.store.isOpen || this.clients.size === 0) return;
+    for (const client of this.clients) {
+      if (!this.store.isDeviceActive(client.deviceId)) {
+        try {
+          client.ws.close(1008, 'Device revoked');
+        } catch {
+          // ignore
+        }
+        this.clients.delete(client);
+      }
+    }
+  }
+
   private async handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.isOriginAndHostValid(req)) {
+      sendJson(res, 403, {
+        error: ERROR_CODES.FORBIDDEN,
+        message: 'Forbidden Host or Origin header',
+      });
+      return;
+    }
+
     const url = parseUrl(req);
+    const pathWithQuery = `${url.pathname}${url.search}`;
     const method = (req.method ?? 'GET').toUpperCase();
 
+    if (method === 'POST' && url.pathname === '/api/pair/exchange') {
+      await this.handlePairExchange(req, res);
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/pair/poll') {
+      await this.handlePairPoll(req, res);
+      return;
+    }
+
     if (method === 'GET' && url.pathname === '/api/summary') {
-      const auth = this.authenticateHttp(req, res, 'widget');
+      const auth = this.authenticateBearer(req, res, 'widget');
       if (!auth) return;
+      const dpop = this.verifyDpopIfRequired(req, auth, pathWithQuery, Buffer.alloc(0));
+      if (!dpop.ok) {
+        sendJson(res, 401, { error: ERROR_CODES.UNAUTHORIZED, message: dpop.reason });
+        return;
+      }
       this.handleSummary(req, res);
       return;
     }
 
     if (method === 'GET' && url.pathname === '/api/threads') {
-      const auth = this.authenticateHttp(req, res, 'full');
+      const auth = this.authenticateBearer(req, res, 'full');
       if (!auth) return;
+      const dpop = this.verifyDpopIfRequired(req, auth, pathWithQuery, Buffer.alloc(0));
+      if (!dpop.ok) {
+        sendJson(res, 401, { error: ERROR_CODES.UNAUTHORIZED, message: dpop.reason });
+        return;
+      }
       const threads = this.store.listThreads().map(redactThread);
       sendJson(res, 200, { threads });
       return;
     }
 
     if (method === 'POST' && url.pathname === '/api/threads') {
-      const auth = this.authenticateHttp(req, res, 'full');
+      const auth = this.authenticateBearer(req, res, 'full');
       if (!auth) return;
-      await this.handleCreateThread(req, res);
+      let rawBody: Buffer;
+      try {
+        rawBody = await readRawBody(req, MAX_BODY_BYTES);
+      } catch (err) {
+        sendJson(res, 400, {
+          error: ERROR_CODES.BAD_REQUEST,
+          message: err instanceof Error ? err.message : 'Failed to read request body',
+        });
+        return;
+      }
+      const dpop = this.verifyDpopIfRequired(req, auth, pathWithQuery, rawBody);
+      if (!dpop.ok) {
+        sendJson(res, 401, { error: ERROR_CODES.UNAUTHORIZED, message: dpop.reason });
+        return;
+      }
+      this.handleCreateThread(rawBody, res);
       return;
     }
 
     sendJson(res, 404, { error: ERROR_CODES.NOT_FOUND, message: 'Not found' });
   }
 
-  private authenticateHttp(
+  private authenticateBearer(
     req: IncomingMessage,
     res: ServerResponse,
     requiredScope: 'full' | 'widget',
-  ): { deviceId: string; scope: 'full' | 'widget' } | null {
+  ): AuthDeviceResult | null {
     const token = extractBearerToken(req);
     if (!token) {
       sendJson(res, 401, { error: ERROR_CODES.UNAUTHORIZED, message: 'Missing bearer token' });
@@ -249,7 +398,256 @@ export class DaemonServer {
       return null;
     }
 
-    return { deviceId: auth.device.id, scope: auth.scope };
+    return auth;
+  }
+
+  private verifyDpopIfRequired(
+    req: IncomingMessage,
+    auth: AuthDeviceResult,
+    pathWithQuery: string,
+    rawBody: Buffer,
+  ): { ok: true } | { ok: false; reason: string } {
+    // Widget scope is bearer-only; legacy Phase 1 devices with `{}` JWK are bearer-only.
+    if (auth.scope !== 'full') {
+      return { ok: true };
+    }
+    const rawJwk = auth.device.public_key_jwk;
+    if (rawJwk === '{}' || rawJwk.trim() === '') {
+      return { ok: true };
+    }
+
+    let publicKey: DevicePublicKey;
+    try {
+      const parsedJwk = JSON.parse(rawJwk) as unknown;
+      const checked = devicePublicKeySchema.safeParse(parsedJwk);
+      if (!checked.success) {
+        return { ok: false, reason: 'Invalid stored device public key' };
+      }
+      publicKey = checked.data;
+    } catch {
+      return { ok: false, reason: 'Invalid stored device public key' };
+    }
+
+    const dpopHeader = req.headers['dpop'];
+    if (typeof dpopHeader !== 'string' || dpopHeader.length === 0) {
+      return { ok: false, reason: 'Missing DPoP header' };
+    }
+
+    const parsedDpop = parseDpopHeader(dpopHeader);
+    if (!parsedDpop) {
+      return { ok: false, reason: 'Malformed DPoP header' };
+    }
+
+    if (parsedDpop.deviceId !== auth.device.id) {
+      return { ok: false, reason: 'DPoP deviceId mismatch' };
+    }
+
+    const now = this.now();
+    if (Math.abs(now - parsedDpop.timestampMs) > this.dpopSkewMs) {
+      return { ok: false, reason: 'DPoP timestamp outside allowed skew' };
+    }
+
+    const validSig = verifyRequestSignature({
+      method: (req.method ?? 'GET').toUpperCase(),
+      path: pathWithQuery,
+      timestampMs: parsedDpop.timestampMs,
+      nonce: parsedDpop.nonce,
+      body: rawBody,
+      signature: parsedDpop.signature,
+      publicKey,
+    });
+    if (!validSig) {
+      return { ok: false, reason: 'Invalid DPoP signature' };
+    }
+
+    const nonceKey = `${auth.device.id}\0${parsedDpop.nonce}`;
+    const existingExpiry = this.dpopNonces.get(nonceKey);
+    if (existingExpiry !== undefined && existingExpiry > now) {
+      return { ok: false, reason: 'DPoP nonce replay' };
+    }
+
+    this.dpopNonces.set(nonceKey, now + this.dpopNonceTtlMs);
+    if (this.dpopNonces.size > 1024) {
+      this.pruneDpopNonces(now);
+    }
+
+    return { ok: true };
+  }
+
+  private pruneDpopNonces(now: number): void {
+    for (const [key, expiresAt] of this.dpopNonces) {
+      if (expiresAt <= now) {
+        this.dpopNonces.delete(key);
+      }
+    }
+  }
+
+  private isPairingRateLimited(endpoint: 'exchange' | 'poll', ip: string, now: number): boolean {
+    const key = `${endpoint}:${ip}`;
+    const timestamps = this.pairingFailures.get(key);
+    if (!timestamps || timestamps.length === 0) return false;
+    const cutoff = now - this.pairingFailureWindowMs;
+    const active = timestamps.filter((ts) => ts > cutoff);
+    if (active.length === 0) {
+      this.pairingFailures.delete(key);
+      return false;
+    }
+    if (active.length !== timestamps.length) {
+      this.pairingFailures.set(key, active);
+    }
+    return active.length >= this.pairingFailureLimit;
+  }
+
+  private recordPairingFailure(endpoint: 'exchange' | 'poll', ip: string, now: number): void {
+    const key = `${endpoint}:${ip}`;
+    const cutoff = now - this.pairingFailureWindowMs;
+    const existing = this.pairingFailures.get(key) ?? [];
+    const active = existing.filter((ts) => ts > cutoff);
+    active.push(now);
+    this.pairingFailures.set(key, active);
+  }
+
+  private async handlePairExchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const now = this.now();
+    const clientIp = req.socket.remoteAddress ?? 'unknown';
+
+    if (this.isPairingRateLimited('exchange', clientIp, now)) {
+      sendJson(res, 429, {
+        error: ERROR_CODES.RATE_LIMITED,
+        message: 'Too many failed pairing attempts',
+      });
+      return;
+    }
+
+    let rawJson: Record<string, unknown>;
+    try {
+      const rawBody = await readRawBody(req, MAX_BODY_BYTES);
+      rawJson = parseJsonObjectBuffer(rawBody);
+    } catch (err) {
+      this.recordPairingFailure('exchange', clientIp, now);
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: err instanceof Error ? err.message : 'Invalid JSON body',
+      });
+      return;
+    }
+
+    const parsed = pairExchangeRequestSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      this.recordPairingFailure('exchange', clientIp, now);
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'Invalid pair exchange request',
+      });
+      return;
+    }
+
+    if (!isValidEcP256PublicKey(parsed.data.devicePubKey)) {
+      this.recordPairingFailure('exchange', clientIp, now);
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'Invalid EC P-256 public key',
+      });
+      return;
+    }
+
+    const consumed = this.store.consumePairingTokenAndCreateSession({
+      pairToken: parsed.data.pairToken,
+      deviceName: parsed.data.deviceName,
+      devicePubKey: parsed.data.devicePubKey,
+      sessionTtlMs: this.pairingSessionTtlMs,
+      now,
+    });
+
+    if (!consumed.ok) {
+      this.recordPairingFailure('exchange', clientIp, now);
+      sendJson(res, 401, {
+        error: ERROR_CODES.UNAUTHORIZED,
+        message: 'Invalid or expired pairing token',
+      });
+      return;
+    }
+
+    console.log(
+      `[agentd] Pairing request ${consumed.session.id} (${redactSecrets(consumed.session.device_name)}) — SAS: ${consumed.session.sas_code}`,
+    );
+
+    const response: PairExchangeResponse = {
+      pairingId: consumed.session.id,
+      pollToken: consumed.pollToken,
+      sasCode: consumed.session.sas_code,
+      expiresAt: consumed.session.expires_at,
+    };
+    sendJson(res, 202, response);
+  }
+
+  private async handlePairPoll(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const now = this.now();
+    const clientIp = req.socket.remoteAddress ?? 'unknown';
+
+    if (this.isPairingRateLimited('poll', clientIp, now)) {
+      sendJson(res, 429, {
+        error: ERROR_CODES.RATE_LIMITED,
+        message: 'Too many failed pairing attempts',
+      });
+      return;
+    }
+
+    let rawJson: Record<string, unknown>;
+    try {
+      const rawBody = await readRawBody(req, MAX_BODY_BYTES);
+      rawJson = parseJsonObjectBuffer(rawBody);
+    } catch (err) {
+      this.recordPairingFailure('poll', clientIp, now);
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: err instanceof Error ? err.message : 'Invalid JSON body',
+      });
+      return;
+    }
+
+    const parsed = pairPollRequestSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      this.recordPairingFailure('poll', clientIp, now);
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'Invalid pair poll request',
+      });
+      return;
+    }
+
+    const result = this.store.finalizePairingPoll(
+      parsed.data.pairingId,
+      parsed.data.pollToken,
+      now,
+    );
+
+    if (!result.ok) {
+      this.recordPairingFailure('poll', clientIp, now);
+      sendJson(res, 401, {
+        error: ERROR_CODES.UNAUTHORIZED,
+        message: 'Invalid pairing credentials',
+      });
+      return;
+    }
+
+    if (result.status === 'paired') {
+      for (const revokedId of result.revokedDeviceIds) {
+        this.disconnectDevice(revokedId);
+      }
+      const payload: PairPollResponse = {
+        status: 'paired',
+        deviceId: result.deviceId,
+        bearerToken: result.bearerToken,
+        widgetToken: result.widgetToken,
+        hostName: this.hostName,
+      };
+      sendJson(res, 200, payload);
+      return;
+    }
+
+    const payload: PairPollResponse = { status: result.status };
+    sendJson(res, 200, payload);
   }
 
   private handleSummary(req: IncomingMessage, res: ServerResponse): void {
@@ -324,10 +722,10 @@ export class DaemonServer {
     res.end(body);
   }
 
-  private async handleCreateThread(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private handleCreateThread(rawBody: Buffer, res: ServerResponse): void {
     let body: Record<string, unknown>;
     try {
-      body = await readJsonBody(req);
+      body = parseJsonObjectBuffer(rawBody);
     } catch (err) {
       sendJson(res, 400, {
         error: ERROR_CODES.BAD_REQUEST,
@@ -398,6 +796,18 @@ export class DaemonServer {
 
     const auth = this.store.authenticateToken(token, req.socket.remoteAddress ?? null);
     if (!auth || auth.scope !== 'full') {
+      ws.close(1008, 'Unauthorized');
+      return;
+    }
+
+    const url = parseUrl(req);
+    const dpop = this.verifyDpopIfRequired(
+      req,
+      auth,
+      `${url.pathname}${url.search}`,
+      Buffer.alloc(0),
+    );
+    if (!dpop.ok) {
       ws.close(1008, 'Unauthorized');
       return;
     }
@@ -636,18 +1046,60 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(json);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+function normalizeAllowedHost(candidate: string): string | null {
+  const trimmed = candidate.trim().toLowerCase();
+  if (!trimmed || /[\s@/\\?#]/.test(trimmed)) return null;
+  if (trimmed.startsWith('[')) {
+    const match = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(trimmed);
+    if (!match?.[1]) return null;
+    if (match[2] !== undefined && Number(match[2]) > 65535) return null;
+    return match[1];
+  }
+  const firstColon = trimmed.indexOf(':');
+  const lastColon = trimmed.lastIndexOf(':');
+  if (firstColon !== -1 && firstColon === lastColon) {
+    const hostPart = trimmed.slice(0, firstColon);
+    const portPart = trimmed.slice(firstColon + 1);
+    if (!/^\d{1,5}$/.test(portPart) || Number(portPart) > 65535) return null;
+    return hostPart || null;
+  }
+  return trimmed;
+}
+
+function extractHostFromHeader(header: string): string | null {
+  return normalizeAllowedHost(header);
+}
+
+function isValidEcP256PublicKey(jwk: DevicePublicKey): boolean {
+  try {
+    const key = createPublicKey({
+      key: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+      format: 'jwk',
+    });
+    return (
+      key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       throw new Error('Request body too large');
     }
     chunks.push(buf);
   }
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return Buffer.concat(chunks);
+}
+
+function parseJsonObjectBuffer(buf: Buffer): Record<string, unknown> {
+  const raw = buf.toString('utf8').trim();
   if (!raw) return {};
   const parsed = JSON.parse(raw) as unknown;
   if (!isRecord(parsed)) {

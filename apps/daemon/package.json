@@ -14,6 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@hextrail/crypto": "workspace:*",
     "@hextrail/policy": "workspace:*",
     "@hextrail/protocol": "workspace:*",
     "ws": "^8.18.0"

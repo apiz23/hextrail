@@ -1,9 +1,16 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import {
+  generatePairToken,
+  generatePollSecret,
+  generateSasCode,
+  hashPairToken,
+} from '@hextrail/crypto';
 import type {
   ApprovalRow,
+  DevicePublicKey,
   DeviceRow,
   EventKind,
   EventRow,
@@ -93,6 +100,26 @@ CREATE TABLE IF NOT EXISTS pairing_tokens (
 );
 `;
 
+/**
+ * Phase 2 additive schema (user_version 2). Creates `pairing_sessions` without
+ * touching any Phase 1 tables.
+ */
+const PAIRING_SESSIONS_SQL = `
+CREATE TABLE IF NOT EXISTS pairing_sessions (
+  id              TEXT PRIMARY KEY,
+  poll_token_hash TEXT NOT NULL UNIQUE,
+  sas_code        TEXT NOT NULL,
+  device_name     TEXT NOT NULL,
+  public_key_jwk  TEXT NOT NULL,
+  status          TEXT NOT NULL,
+  device_id       TEXT REFERENCES devices(id),
+  created_at      INTEGER NOT NULL,
+  expires_at      INTEGER NOT NULL,
+  resolved_at     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pairing_sessions_status ON pairing_sessions(status, created_at DESC);
+`;
+
 export interface CreateThreadInput {
   id?: string;
   title: string;
@@ -133,6 +160,47 @@ export interface AuthDeviceResult {
   scope: 'full' | 'widget';
 }
 
+export type PairingSessionStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'paired';
+
+export interface PairingSessionRow {
+  id: string;
+  poll_token_hash: string;
+  sas_code: string;
+  device_name: string;
+  public_key_jwk: string;
+  status: PairingSessionStatus;
+  device_id: string | null;
+  created_at: number;
+  expires_at: number;
+  resolved_at: number | null;
+}
+
+export interface CreatePairingTokenResult {
+  pairToken: string;
+  tokenHash: string;
+  expiresAt: number;
+}
+
+export type ConsumePairingTokenResult =
+  | { ok: true; session: PairingSessionRow; pollToken: string }
+  | { ok: false; reason: 'invalid_or_expired' };
+
+export type PairingDecisionResult =
+  | { ok: true; session: PairingSessionRow }
+  | { ok: false; code: 'not_found' | 'expired' | 'invalid_state'; message: string };
+
+export type FinalizePairingPollResult =
+  | { ok: false; code: 'unauthorized' }
+  | { ok: true; status: 'pending' | 'rejected' | 'expired' }
+  | {
+      ok: true;
+      status: 'paired';
+      deviceId: string;
+      bearerToken: string;
+      widgetToken: string;
+      revokedDeviceIds: string[];
+    };
+
 export class DaemonStore {
   private readonly db: DatabaseSync;
   private txDepth = 0;
@@ -155,10 +223,13 @@ export class DaemonStore {
 
   private migrate(): void {
     this.transaction(() => {
-      this.db.exec(SCHEMA_SQL);
       const row = this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
-      if ((row?.user_version ?? 0) < 1) {
-        this.db.exec('PRAGMA user_version = 1;');
+      const version = row?.user_version ?? 0;
+      // Phase 1 tables are idempotent (CREATE TABLE IF NOT EXISTS).
+      this.db.exec(SCHEMA_SQL);
+      if (version < 2) {
+        this.db.exec(PAIRING_SESSIONS_SQL);
+        this.db.exec('PRAGMA user_version = 2;');
       }
     });
   }
@@ -166,6 +237,11 @@ export class DaemonStore {
   getJournalMode(): string {
     const row = this.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string } | undefined;
     return row?.journal_mode ?? '';
+  }
+
+  getSchemaVersion(): number {
+    const row = this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+    return row?.user_version ?? 0;
   }
 
   /**
@@ -603,6 +679,288 @@ export class DaemonStore {
         .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE id = ?")
         .run(now, id);
       return this.db.prepare('SELECT * FROM devices WHERE id = ?').get(id) as unknown as DeviceRow;
+    });
+  }
+
+  getDevice(id: string): DeviceRow | undefined {
+    return this.db.prepare('SELECT * FROM devices WHERE id = ?').get(id) as DeviceRow | undefined;
+  }
+
+  isDeviceActive(id: string): boolean {
+    const row = this.db.prepare('SELECT status FROM devices WHERE id = ?').get(id) as
+      | { status: string }
+      | undefined;
+    return row?.status === 'active';
+  }
+
+  createPairingToken(opts?: { ttlMs?: number; now?: number }): CreatePairingTokenResult {
+    const now = opts?.now ?? Date.now();
+    const ttlMs = opts?.ttlMs ?? 60_000;
+    const pairToken = generatePairToken();
+    const tokenHash = hashPairToken(pairToken);
+    const sasCode = generateSasCode();
+    const expiresAt = now + ttlMs;
+
+    this.db
+      .prepare(
+        `INSERT INTO pairing_tokens (token_hash, sas_code, expires_at, consumed_at)
+         VALUES (?, ?, ?, NULL)`,
+      )
+      .run(tokenHash, sasCode, expiresAt);
+
+    return { pairToken, tokenHash, expiresAt };
+  }
+
+  consumePairingTokenAndCreateSession(input: {
+    pairToken: string;
+    deviceName: string;
+    devicePubKey: DevicePublicKey;
+    sessionTtlMs?: number;
+    now?: number;
+  }): ConsumePairingTokenResult {
+    return this.transaction(() => {
+      const now = input.now ?? Date.now();
+      const tokenHash = hashPairToken(input.pairToken);
+
+      const info = this.db
+        .prepare(
+          `UPDATE pairing_tokens
+           SET consumed_at = ?
+           WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
+        )
+        .run(now, tokenHash, now);
+
+      if (info.changes !== 1) {
+        return { ok: false, reason: 'invalid_or_expired' };
+      }
+
+      const pollToken = generatePollSecret();
+      const pollTokenHash = hashPairToken(pollToken);
+      const sasCode = generateSasCode();
+      const expiresAt = now + (input.sessionTtlMs ?? 300_000);
+      const session: PairingSessionRow = {
+        id: generateId('pair'),
+        poll_token_hash: pollTokenHash,
+        sas_code: sasCode,
+        device_name: input.deviceName,
+        public_key_jwk: JSON.stringify(input.devicePubKey),
+        status: 'pending',
+        device_id: null,
+        created_at: now,
+        expires_at: expiresAt,
+        resolved_at: null,
+      };
+
+      this.db
+        .prepare(
+          `INSERT INTO pairing_sessions (
+            id, poll_token_hash, sas_code, device_name, public_key_jwk,
+            status, device_id, created_at, expires_at, resolved_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          session.id,
+          session.poll_token_hash,
+          session.sas_code,
+          session.device_name,
+          session.public_key_jwk,
+          session.status,
+          session.device_id,
+          session.created_at,
+          session.expires_at,
+          session.resolved_at,
+        );
+
+      return { ok: true, session, pollToken };
+    });
+  }
+
+  getPairingSession(id: string): PairingSessionRow | undefined {
+    return this.db.prepare('SELECT * FROM pairing_sessions WHERE id = ?').get(id) as
+      | PairingSessionRow
+      | undefined;
+  }
+
+  listPendingPairingSessions(now?: number): PairingSessionRow[] {
+    const current = now ?? Date.now();
+    return this.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE pairing_sessions
+           SET status = 'expired', resolved_at = COALESCE(resolved_at, ?)
+           WHERE status IN ('pending', 'approved') AND expires_at <= ?`,
+        )
+        .run(current, current);
+      return this.db
+        .prepare(
+          `SELECT * FROM pairing_sessions
+           WHERE status = 'pending' AND expires_at > ?
+           ORDER BY created_at DESC`,
+        )
+        .all(current) as unknown as PairingSessionRow[];
+    });
+  }
+
+  approvePairingSession(id: string, now?: number): PairingDecisionResult {
+    return this.transaction(() => {
+      const existing = this.getPairingSession(id);
+      if (!existing) {
+        return { ok: false, code: 'not_found', message: `Pairing session not found: ${id}` };
+      }
+      const current = now ?? Date.now();
+      if (existing.status === 'pending' && current >= existing.expires_at) {
+        this.db
+          .prepare(
+            `UPDATE pairing_sessions
+             SET status = 'expired', resolved_at = COALESCE(resolved_at, ?)
+             WHERE id = ?`,
+          )
+          .run(current, id);
+        return { ok: false, code: 'expired', message: `Pairing session expired: ${id}` };
+      }
+      if (existing.status !== 'pending') {
+        return {
+          ok: false,
+          code: existing.status === 'expired' ? 'expired' : 'invalid_state',
+          message: `Pairing session ${id} is ${existing.status}`,
+        };
+      }
+      this.db
+        .prepare(
+          `UPDATE pairing_sessions
+           SET status = 'approved', resolved_at = ?
+           WHERE id = ? AND status = 'pending'`,
+        )
+        .run(current, id);
+      return { ok: true, session: this.getPairingSession(id)! };
+    });
+  }
+
+  rejectPairingSession(id: string, now?: number): PairingDecisionResult {
+    return this.transaction(() => {
+      const existing = this.getPairingSession(id);
+      if (!existing) {
+        return { ok: false, code: 'not_found', message: `Pairing session not found: ${id}` };
+      }
+      const current = now ?? Date.now();
+      if (existing.status === 'pending' && current >= existing.expires_at) {
+        this.db
+          .prepare(
+            `UPDATE pairing_sessions
+             SET status = 'expired', resolved_at = COALESCE(resolved_at, ?)
+             WHERE id = ?`,
+          )
+          .run(current, id);
+        return { ok: false, code: 'expired', message: `Pairing session expired: ${id}` };
+      }
+      if (existing.status !== 'pending') {
+        return {
+          ok: false,
+          code: existing.status === 'expired' ? 'expired' : 'invalid_state',
+          message: `Pairing session ${id} is ${existing.status}`,
+        };
+      }
+      this.db
+        .prepare(
+          `UPDATE pairing_sessions
+           SET status = 'rejected', resolved_at = ?
+           WHERE id = ? AND status = 'pending'`,
+        )
+        .run(current, id);
+      return { ok: true, session: this.getPairingSession(id)! };
+    });
+  }
+
+  finalizePairingPoll(
+    pairingId: string,
+    pollToken: string,
+    now?: number,
+  ): FinalizePairingPollResult {
+    return this.transaction(() => {
+      const session = this.getPairingSession(pairingId);
+      if (!session || !pollToken) {
+        return { ok: false, code: 'unauthorized' };
+      }
+
+      const providedHash = Buffer.from(hashPairToken(pollToken), 'hex');
+      const storedHash = Buffer.from(session.poll_token_hash, 'hex');
+      if (providedHash.length !== storedHash.length || !timingSafeEqual(providedHash, storedHash)) {
+        return { ok: false, code: 'unauthorized' };
+      }
+
+      // Paired tokens are delivered at most once; subsequent polls return expired.
+      if (session.status === 'paired' || session.status === 'expired') {
+        return { ok: true, status: 'expired' };
+      }
+      if (session.status === 'rejected') {
+        return { ok: true, status: 'rejected' };
+      }
+
+      const current = now ?? Date.now();
+      if (current >= session.expires_at) {
+        this.db
+          .prepare(
+            `UPDATE pairing_sessions
+             SET status = 'expired', resolved_at = COALESCE(resolved_at, ?)
+             WHERE id = ?`,
+          )
+          .run(current, pairingId);
+        return { ok: true, status: 'expired' };
+      }
+
+      if (session.status === 'pending') {
+        return { ok: true, status: 'pending' };
+      }
+
+      // Approved and unexpired -> atomically revoke all previous active devices
+      // and mint the new single paired device with bearer + widget tokens.
+      const activeRows = this.db
+        .prepare("SELECT id FROM devices WHERE status = 'active'")
+        .all() as unknown as Array<{ id: string }>;
+      const revokedDeviceIds = activeRows.map((r) => r.id);
+
+      this.db
+        .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active'")
+        .run(current);
+
+      const deviceId = generateId('dev');
+      const bearerToken = randomBytes(32).toString('hex');
+      const widgetToken = randomBytes(32).toString('hex');
+      const tokenHash = sha256Hex(bearerToken);
+      const widgetTokenHash = sha256Hex(widgetToken);
+
+      this.db
+        .prepare(
+          `INSERT INTO devices (
+            id, name, token_hash, widget_token_hash, public_key_jwk,
+            status, last_seen_at, last_ip, paired_at, revoked_at
+          ) VALUES (?, ?, ?, ?, ?, 'active', NULL, NULL, ?, NULL)`,
+        )
+        .run(
+          deviceId,
+          session.device_name,
+          tokenHash,
+          widgetTokenHash,
+          session.public_key_jwk,
+          current,
+        );
+
+      this.db
+        .prepare(
+          `UPDATE pairing_sessions
+           SET status = 'paired', device_id = ?, resolved_at = COALESCE(resolved_at, ?)
+           WHERE id = ? AND status = 'approved'`,
+        )
+        .run(deviceId, current, pairingId);
+
+      return {
+        ok: true,
+        status: 'paired',
+        deviceId,
+        bearerToken,
+        widgetToken,
+        revokedDeviceIds,
+      };
     });
   }
 

@@ -1,7 +1,13 @@
 #!/usr/bin/env node
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  computeSpkiFingerprint,
+  encodePairingPayload,
+  generateTlsMaterial,
+} from '@hextrail/crypto';
 import { DaemonServer } from './server.js';
 import { DaemonStore } from './store.js';
 import { Supervisor } from './supervisor.js';
@@ -9,6 +15,13 @@ import { Supervisor } from './supervisor.js';
 export function defaultDbPath(): string {
   return path.join(os.homedir(), '.hextrail', 'agentd.db');
 }
+
+export function defaultTlsDir(): string {
+  return path.join(os.homedir(), '.hextrail', 'tls');
+}
+
+const BOOLEAN_FLAGS = new Set(['help', 'unsafe-bind', 'widget', 'tls']);
+const SPKI_FP_RE = /^sha256:[0-9a-f]{64}$/;
 
 interface ParsedArgs {
   positional: string[];
@@ -32,7 +45,7 @@ function parseArgv(argv: string[]): ParsedArgs {
       } else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('--')) {
+        if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith('--')) {
           const arr = flags.get(key) ?? [];
           arr.push(next);
           flags.set(key, arr);
@@ -56,11 +69,33 @@ function getFlag(flags: Map<string, string[]>, name: string): string | undefined
   return vals?.[vals.length - 1];
 }
 
+function getListFlag(flags: Map<string, string[]>, name: string): string[] {
+  const vals = flags.get(name);
+  if (!vals) return [];
+  const out: string[] = [];
+  for (const val of vals) {
+    for (const part of val.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function isValidHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function hasFlag(flags: Map<string, string[]>, name: string): boolean {
   return flags.has(name);
 }
 
-export async function runCli(argv: string[]): Promise<number> {
+export async function runCli(argv: string[], signal?: AbortSignal): Promise<number> {
   const { positional, flags } = parseArgv(argv);
   const cmd = positional[0];
   const dbPath = getFlag(flags, 'db') ?? defaultDbPath();
@@ -68,6 +103,48 @@ export async function runCli(argv: string[]): Promise<number> {
   if (!cmd || cmd === 'help' || hasFlag(flags, 'help')) {
     printHelp();
     return 0;
+  }
+
+  if (cmd === 'tls') {
+    const sub = positional[1];
+    if (sub !== 'init') {
+      console.error('Usage: agentd tls init [--dir <path>] [--san-dns <list>] [--san-ip <list>]');
+      return 1;
+    }
+
+    const tlsDir = getFlag(flags, 'dir') ?? defaultTlsDir();
+    const hostname = os.hostname() || 'hextrail-agentd';
+    const sanDnsFlag = getListFlag(flags, 'san-dns');
+    const sanIpFlag = getListFlag(flags, 'san-ip');
+    const dnsNames =
+      sanDnsFlag.length > 0
+        ? sanDnsFlag
+        : Array.from(new Set([hostname, `${hostname}.local`, 'localhost']));
+    const ipAddresses = sanIpFlag.length > 0 ? sanIpFlag : ['127.0.0.1', '::1'];
+
+    try {
+      const material = generateTlsMaterial({
+        commonName: hostname,
+        dnsNames,
+        ipAddresses,
+      });
+
+      mkdirSync(tlsDir, { recursive: true });
+      const certPath = path.join(tlsDir, 'cert.pem');
+      const keyPath = path.join(tlsDir, 'key.pem');
+      writeFileSync(certPath, material.certPem, { encoding: 'utf8', mode: 0o644 });
+      writeFileSync(keyPath, material.keyPem, { encoding: 'utf8', mode: 0o600 });
+      chmodSync(keyPath, 0o600);
+
+      console.log('Generated TLS material:');
+      console.log(`  cert:   ${certPath}`);
+      console.log(`  key:    ${keyPath}`);
+      console.log(`  spkiFp: ${material.spkiFp}`);
+      return 0;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
   }
 
   if (cmd === 'start') {
@@ -80,6 +157,33 @@ export async function runCli(argv: string[]): Promise<number> {
     }
     const unsafeBind = hasFlag(flags, 'unsafe-bind');
     const workspaces = flags.get('workspace') ?? [process.cwd()];
+    const allowedHosts = getListFlag(flags, 'allowed-host');
+    const tlsEnabled =
+      hasFlag(flags, 'tls') || hasFlag(flags, 'tls-cert') || hasFlag(flags, 'tls-key');
+
+    let tlsConfig: { certPem: string; keyPem: string } | undefined;
+    let spkiFp: string | undefined;
+    if (tlsEnabled) {
+      const certPath = getFlag(flags, 'tls-cert') ?? path.join(defaultTlsDir(), 'cert.pem');
+      const keyPath = getFlag(flags, 'tls-key') ?? path.join(defaultTlsDir(), 'key.pem');
+      if (!existsSync(certPath) || !existsSync(keyPath)) {
+        console.error(
+          `TLS cert/key not found (${certPath}, ${keyPath}). Run "agentd tls init" first.`,
+        );
+        return 1;
+      }
+      try {
+        const certPem = readFileSync(certPath, 'utf8');
+        const keyPem = readFileSync(keyPath, 'utf8');
+        spkiFp = computeSpkiFingerprint(certPem);
+        tlsConfig = { certPem, keyPem };
+      } catch (err) {
+        console.error(
+          `Failed to load TLS material: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return 1;
+      }
+    }
 
     const store = new DaemonStore(dbPath);
     const supervisor = new Supervisor({
@@ -89,7 +193,15 @@ export async function runCli(argv: string[]): Promise<number> {
 
     let server: DaemonServer;
     try {
-      server = new DaemonServer({ store, supervisor, host, port, unsafeBind });
+      server = new DaemonServer({
+        store,
+        supervisor,
+        host,
+        port,
+        unsafeBind,
+        ...(tlsConfig ? { tls: tlsConfig } : {}),
+        ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+      });
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       store.close();
@@ -97,21 +209,169 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     const bound = await server.start();
+    const scheme = bound.tls ? 'https' : 'http';
+    const fpInfo = spkiFp ? `, spkiFp: ${spkiFp}` : '';
     console.log(
-      `agentd listening on http://${bound.host}:${bound.port} (db: ${dbPath}, workspaces: ${workspaces.join(', ')})`,
+      `agentd listening on ${scheme}://${bound.host}:${bound.port} (db: ${dbPath}, workspaces: ${workspaces.join(', ')}${fpInfo})`,
     );
 
     await new Promise<void>((resolve) => {
+      let stopped = false;
       const shutdown = async () => {
+        if (stopped) return;
+        stopped = true;
+        process.off('SIGINT', onSignal);
+        process.off('SIGTERM', onSignal);
+        signal?.removeEventListener('abort', onAbort);
         supervisor.stopAll();
         await server.stop();
         store.close();
         resolve();
       };
-      process.once('SIGINT', () => void shutdown());
-      process.once('SIGTERM', () => void shutdown());
+      const onSignal = () => {
+        void shutdown();
+      };
+      const onAbort = () => {
+        void shutdown();
+      };
+      process.once('SIGINT', onSignal);
+      process.once('SIGTERM', onSignal);
+      if (signal) {
+        if (signal.aborted) {
+          void shutdown();
+        } else {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }
     });
     return 0;
+  }
+
+  if (cmd === 'pair') {
+    const sub = positional[1];
+    const store = new DaemonStore(dbPath);
+    try {
+      if (sub === 'pending') {
+        const sessions = store.listPendingPairingSessions();
+        if (sessions.length === 0) {
+          console.log('No pending pairing sessions.');
+          return 0;
+        }
+        for (const s of sessions) {
+          console.log(
+            `${s.id}\tSAS=${s.sas_code}\t${s.device_name}\texpires=${new Date(s.expires_at).toISOString()}`,
+          );
+        }
+        return 0;
+      }
+
+      if (sub === 'approve') {
+        const pairingId = positional[2];
+        if (!pairingId) {
+          console.error('Usage: agentd pair approve <pairingId> [--db <path>]');
+          return 1;
+        }
+        const res = store.approvePairingSession(pairingId);
+        if (!res.ok) {
+          console.error(res.message);
+          return 1;
+        }
+        console.log(
+          `Approved pairing session ${res.session.id} (${res.session.device_name}, SAS=${res.session.sas_code})`,
+        );
+        return 0;
+      }
+
+      if (sub === 'reject') {
+        const pairingId = positional[2];
+        if (!pairingId) {
+          console.error('Usage: agentd pair reject <pairingId> [--db <path>]');
+          return 1;
+        }
+        const res = store.rejectPairingSession(pairingId);
+        if (!res.ok) {
+          console.error(res.message);
+          return 1;
+        }
+        console.log(`Rejected pairing session ${res.session.id} (${res.session.device_name})`);
+        return 0;
+      }
+
+      if (sub !== undefined) {
+        console.error(
+          'Usage: agentd pair [pending | approve <pairingId> | reject <pairingId>] [--db <path>]',
+        );
+        return 1;
+      }
+
+      const certFlag = getFlag(flags, 'cert');
+      const fpFlag = getFlag(flags, 'fp');
+      if (certFlag && fpFlag) {
+        console.error('Specify either --cert or --fp, not both.');
+        return 1;
+      }
+
+      let spkiFp: string;
+      if (fpFlag) {
+        if (!SPKI_FP_RE.test(fpFlag)) {
+          console.error(`Invalid --fp fingerprint (expected sha256:<64 hex>): ${fpFlag}`);
+          return 1;
+        }
+        spkiFp = fpFlag;
+      } else {
+        const certPath = certFlag ?? path.join(defaultTlsDir(), 'cert.pem');
+        if (!existsSync(certPath)) {
+          console.error(
+            `TLS certificate not found at ${certPath}. Run "agentd tls init" or pass --cert / --fp.`,
+          );
+          return 1;
+        }
+        try {
+          spkiFp = computeSpkiFingerprint(readFileSync(certPath, 'utf8'));
+        } catch (err) {
+          console.error(
+            `Failed to read certificate ${certPath}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return 1;
+        }
+      }
+
+      const ttlRaw = getFlag(flags, 'ttl') ?? '60';
+      const ttlSec = Number(ttlRaw);
+      if (!Number.isFinite(ttlSec) || ttlSec <= 0) {
+        console.error(`Invalid --ttl (seconds): ${ttlRaw}`);
+        return 1;
+      }
+
+      const tsUrl = getFlag(flags, 'url') ?? 'https://127.0.0.1:8443';
+      if (!isValidHttpsUrl(tsUrl)) {
+        console.error(`Invalid --url (must be https://): ${tsUrl}`);
+        return 1;
+      }
+
+      const lanUrl = getFlag(flags, 'lan');
+      if (lanUrl !== undefined && !isValidHttpsUrl(lanUrl)) {
+        console.error(`Invalid --lan (must be https://): ${lanUrl}`);
+        return 1;
+      }
+
+      const { pairToken, expiresAt } = store.createPairingToken({
+        ttlMs: Math.round(ttlSec * 1000),
+      });
+      const qrPayload = encodePairingPayload({
+        tsUrl,
+        ...(lanUrl !== undefined ? { lanUrl } : {}),
+        spkiFp,
+        pairToken,
+      });
+
+      console.log(`QR Payload: ${qrPayload}`);
+      console.log(`spkiFp:     ${spkiFp}`);
+      console.log(`expiresAt:  ${new Date(expiresAt).toISOString()}`);
+      return 0;
+    } finally {
+      store.close();
+    }
   }
 
   if (cmd === 'devices') {
@@ -201,7 +461,12 @@ function printHelp(): void {
   console.log(`agentd — Hextrail local coding agent monitor daemon
 
 Usage:
-  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind]
+  agentd tls init [--dir <path>] [--san-dns <list>] [--san-ip <list>]
+  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind] [--tls] [--tls-cert <path>] [--tls-key <path>] [--allowed-host <list>]
+  agentd pair [--db <path>] [--url <https://...>] [--lan <https://...>] [--ttl <seconds>] [--cert <path> | --fp <sha256:...>]
+  agentd pair pending [--db <path>]
+  agentd pair approve <pairingId> [--db <path>]
+  agentd pair reject <pairingId> [--db <path>]
   agentd devices add <name> [--widget] [--db <path>]
   agentd devices list [--db <path>]
   agentd devices revoke <id> [--db <path>]
