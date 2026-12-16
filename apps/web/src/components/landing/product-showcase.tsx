@@ -96,16 +96,18 @@ export function ProductShowcase() {
     >
       <TabsPrimitive.List
         aria-label="Product screenshots"
-        className="inline-flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-card p-1 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex w-full flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-card p-1.5 shadow-sm sm:inline-flex sm:w-fit sm:max-w-full sm:flex-nowrap sm:gap-1 sm:rounded-full sm:p-1"
       >
         {SCREENS.map((screen) => {
           const Icon = screen.icon;
           return (
             <TabsPrimitive.Trigger
               key={screen.id}
+              id={`showcase-tab-${screen.id}`}
+              aria-controls={`showcase-panel-${screen.id}`}
               value={screen.id}
               className={cn(
-                "inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
+                "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs sm:min-h-0 sm:h-9",
               )}
             >
               <Icon aria-hidden="true" className="size-3.5" />
@@ -118,8 +120,10 @@ export function ProductShowcase() {
       {SCREENS.map((screen, index) => (
         <TabsPrimitive.Content
           key={screen.id}
+          id={`showcase-panel-${screen.id}`}
+          aria-labelledby={`showcase-tab-${screen.id}`}
           value={screen.id}
-          className="mt-5 overflow-hidden rounded-xl border border-border bg-card shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mt-5 overflow-hidden rounded-xl border border-border bg-card shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -137,12 +141,12 @@ export function ProductShowcase() {
               />
               <span className="truncate text-foreground">{screen.url}</span>
             </div>
-            <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] text-muted-foreground">
+            <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs text-muted-foreground">
               {screen.badge}
             </span>
           </div>
 
-          <div className="bg-background">
+          <div className="aspect-[16/10] bg-background">
             {/* Screenshots are static PNG captures from the local app and demo agent monitor. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -152,7 +156,7 @@ export function ProductShowcase() {
               height={900}
               loading={index === 0 ? "eager" : "lazy"}
               decoding="async"
-              className="block h-auto w-full"
+              className="block h-full w-full"
             />
           </div>
 
@@ -160,7 +164,7 @@ export function ProductShowcase() {
             <h3 className="text-base font-semibold tracking-tight text-foreground sm:text-lg">
               {screen.title}
             </h3>
-            <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+            <p className="mt-1.5 max-w-[68ch] text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
               {screen.description}
             </p>
           </div>

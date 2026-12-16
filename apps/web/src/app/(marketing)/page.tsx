@@ -318,18 +318,13 @@ export default function LandingPage() {
     <>
       {/* Hero */}
       <section className="relative overflow-hidden pt-16 sm:pt-24">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-70 blur-3xl"
-        />
-
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
             <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.1rem]">
               See every agent step, token, and cost.
             </h1>
 
-            <p className="mx-auto mt-6 max-w-2xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
+            <p className="mx-auto mt-6 max-w-[62ch] text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
               Hextrail is a local-first flight recorder and read-only monitor for
               AI coding agents. Trace Claude Code, Codex, Antigravity, Gemini CLI,
               OpenCode skills, and custom SDK or OTLP runs in SQLite, keep
@@ -402,47 +397,47 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <dl className="mx-auto mt-10 hidden w-full max-w-4xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid lg:grid-cols-4">
-            <div className="bg-background px-4 py-3 text-left">
+          <dl className="mx-auto mt-10 grid w-full max-w-4xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border lg:grid-cols-4">
+            <div className="bg-background px-3.5 py-3 text-left sm:px-4">
               <dt className="text-[13px] font-medium text-foreground">
                 Local SQLite
               </dt>
-              <dd className="mt-1 text-sm text-muted-foreground">
+              <dd className="mt-1 text-pretty text-sm text-muted-foreground">
                 One file you can copy or delete.
               </dd>
             </div>
-            <div className="bg-background px-4 py-3 text-left">
+            <div className="bg-background px-3.5 py-3 text-left sm:px-4">
               <dt className="text-[13px] font-medium text-foreground">
                 Agent monitor
               </dt>
-              <dd className="mt-1 text-sm text-muted-foreground">
+              <dd className="mt-1 text-pretty text-sm text-muted-foreground">
                 Local agentd daemon + read-only stats &amp; status phone monitor.
               </dd>
             </div>
-            <div className="bg-background px-4 py-3 text-left">
+            <div className="bg-background px-3.5 py-3 text-left sm:px-4">
               <dt className="text-[13px] font-medium text-foreground">
                 SDK and OTLP
               </dt>
-              <dd className="mt-1 text-sm text-muted-foreground">
+              <dd className="mt-1 text-pretty text-sm text-muted-foreground">
                 Bring any agent runtime you already run.
               </dd>
             </div>
-            <div className="bg-background px-4 py-3 text-left">
+            <div className="bg-background px-3.5 py-3 text-left sm:px-4">
               <dt className="text-[13px] font-medium text-foreground">
                 No accounts
               </dt>
-              <dd className="mt-1 text-sm text-muted-foreground">
+              <dd className="mt-1 text-pretty text-sm text-muted-foreground">
                 Opens on localhost with zero login.
               </dd>
             </div>
           </dl>
 
-          <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-center gap-x-6 gap-y-2 text-center text-sm text-muted-foreground sm:flex-row">
+          <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-center gap-x-6 gap-y-1 text-center text-sm text-muted-foreground sm:flex-row">
             <a
               href={REPO_URL}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center gap-2 rounded-md px-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
             >
               <Star aria-hidden="true" className="size-4 text-primary" />
               Open source on GitHub
@@ -454,7 +449,7 @@ export default function LandingPage() {
               href={CONTRIBUTING_URL}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center gap-2 rounded-md px-1 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
             >
               <BookOpen aria-hidden="true" className="size-4" />
               Contributing guide
@@ -462,24 +457,21 @@ export default function LandingPage() {
             <span aria-hidden="true" className="hidden text-border sm:inline">
               /
             </span>
-            <span className="font-mono text-xs">MIT licensed · PRs welcome</span>
+            <span className="py-1 font-mono text-xs sm:py-0">
+              MIT licensed · PRs welcome
+            </span>
           </div>
         </div>
       </section>
 
       {/* Visual product showcase */}
-      <section id="showcase">
-        <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
+      <section id="showcase" className="scroll-mt-24 sm:scroll-mt-28">
+        <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:pb-24 sm:pt-14 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                Product tour
-              </p>
-              <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-                One local flight recorder. Five views.
-              </h2>
-            </div>
-            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              One local flight recorder. Five views.
+            </h2>
+            <p className="max-w-sm text-pretty text-base leading-relaxed text-muted-foreground">
               Real screenshots of the local dashboard, trace waterfall, and
               Skills Hub, plus the read-only agent monitor Stats-first phone,
               thread list, and Phase 3 widget stats preview. Demo data shown.
@@ -493,13 +485,13 @@ export default function LandingPage() {
       </section>
 
       {/* Interactive product frame */}
-      <section id="product">
-        <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
+      <section id="product" className="scroll-mt-24 sm:scroll-mt-28">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
               Click any span. See the whole run.
             </h2>
-            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+            <p className="max-w-sm text-pretty text-base leading-relaxed text-muted-foreground">
               Interactive preview: pick a span in the waterfall to inspect
               tokens, cache, cost, and redacted attributes.
             </p>
@@ -512,13 +504,13 @@ export default function LandingPage() {
       </section>
 
       {/* Agent monitor */}
-      <section id="monitor" className="bg-card/40">
+      <section id="monitor" className="scroll-mt-24 bg-card/40 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-7">
               <Badge
                 variant="outline"
-                className="gap-2 rounded-full bg-background font-mono text-[11px] font-medium text-muted-foreground"
+                className="h-auto max-w-full whitespace-normal gap-2 rounded-full bg-background px-3 py-1 text-left font-mono text-xs font-medium text-muted-foreground"
               >
                 <span
                   aria-hidden="true"
@@ -611,7 +603,7 @@ export default function LandingPage() {
 
             <div className="lg:col-span-5">
               <div className="overflow-hidden rounded-xl border border-border bg-card shadow-md">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-[11px] text-[oklch(0.72_0_0)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-xs text-[oklch(0.75_0_0)]">
                   <span className="inline-flex items-center gap-1.5 text-[oklch(0.97_0_0)]">
                     <Terminal
                       aria-hidden="true"
@@ -635,18 +627,18 @@ node apps/daemon/dist/cli.js pair \\
   --lan https://mbp.local:8443`}</code>
                 </pre>
               </div>
-              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              <p className="mt-3 text-pretty text-sm leading-relaxed text-muted-foreground">
                 Loopback bind by default; any non-loopback bind requires{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   --unsafe-bind
                 </code>{" "}
                 plus an explicit Host allowlist. Pairing requests are confirmed
                 locally on the host with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   agentd pair pending
                 </code>{" "}
                 and{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   pair approve &lt;pairingId&gt;
                 </code>
                 .
@@ -657,13 +649,13 @@ node apps/daemon/dist/cli.js pair \\
           <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-12">
             <div className="rounded-xl border border-border bg-card p-5 shadow-md sm:p-6 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="inline-flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                <p className="inline-flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
                   <BarChart3 aria-hidden="true" className="size-3.5 text-primary" />
                   Stats monitoring · local read-only aggregates
                 </p>
                 <Badge
                   variant="outline"
-                  className="bg-background font-mono text-[11px] text-muted-foreground"
+                  className="bg-background font-mono text-xs text-muted-foreground"
                 >
                   GET /api/stats?days=1..30
                 </Badge>
@@ -672,7 +664,7 @@ node apps/daemon/dist/cli.js pair \\
                 Today&apos;s spend, cache, and tool activity — computed on your
                 host.
               </h3>
-              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              <p className="mt-2 max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   agentd
                 </code>{" "}
@@ -683,26 +675,26 @@ node apps/daemon/dist/cli.js pair \\
                 paths, or commands in the response.
               </p>
 
-              <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {STATS_HIGHLIGHTS.map((item) => (
+              <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-y border-border py-4 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-border">
+                {STATS_HIGHLIGHTS.map((item, idx) => (
                   <div
                     key={item.label}
-                    className="rounded-lg border border-border bg-background px-3.5 py-3"
+                    className={idx > 0 ? "sm:pl-4" : undefined}
                   >
-                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                    <dt className="font-mono text-xs uppercase tracking-[0.08em] text-muted-foreground">
                       {item.label}
                     </dt>
                     <dd className="mt-1 font-mono text-xl font-medium tabular-nums text-foreground">
                       {item.value}
                     </dd>
-                    <dd className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                    <dd className="mt-1 text-xs leading-snug text-muted-foreground">
                       {item.detail}
                     </dd>
                   </div>
                 ))}
               </dl>
 
-              <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4 font-mono text-[11px] text-muted-foreground">
+              <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4 font-mono text-xs text-muted-foreground">
                 <span className="rounded-full border border-border bg-background px-2.5 py-1">
                   full-scope bearer + DPoP
                 </span>
@@ -727,21 +719,23 @@ node apps/daemon/dist/cli.js pair \\
                   />
                   mobile · Stats home (read-only)
                 </span>
-                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px]">
+                <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs">
                   Today / 7d / 30d
                 </span>
               </div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/screenshots/mobile-stats.png"
-                alt="Read-only mobile Stats home preview: ocgt-mbp host with Tailscale pill, Today / 7d / 30d toggle, estimated spend $0.42, 1.8M tokens, 68% cache, 14 turns, token breakdown, provider bars, model rows, daily mini chart, top tools, and Stats/Threads/Settings navigation — no prompt input, approve/reject, or interrupt controls."
-                width={1440}
-                height={900}
-                loading="lazy"
-                decoding="async"
-                className="block h-auto w-full bg-background"
-              />
-              <div className="border-t border-border px-4 py-3 text-sm leading-relaxed text-muted-foreground">
+              <div className="aspect-[16/10] bg-background">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/screenshots/mobile-stats.png"
+                  alt="Read-only mobile Stats home preview: ocgt-mbp host with Tailscale pill, Today / 7d / 30d toggle, estimated spend $0.42, 1.8M tokens, 68% cache, 14 turns, token breakdown, provider bars, model rows, daily mini chart, top tools, and Stats/Threads/Settings navigation — no prompt input, approve/reject, or interrupt controls."
+                  width={1440}
+                  height={900}
+                  loading="lazy"
+                  decoding="async"
+                  className="block h-full w-full"
+                />
+              </div>
+              <div className="border-t border-border px-4 py-3 text-pretty text-sm leading-relaxed text-muted-foreground">
                 After pairing, the phone opens on Stats with Today / 7d / 30d
                 cards, token breakdown, provider bars, model rows, daily mini
                 chart, and top tools. Threads and diffs stay read-only views.
@@ -765,20 +759,22 @@ node apps/daemon/dist/cli.js pair \\
                   agent monitor · read-only phone threads + widget stats preview
                 </span>
               </div>
-              <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px]">
+              <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs">
                 Monitor-only · widget preview
               </span>
             </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/screenshots/agent-widget.png"
-              alt="Agent monitor preview: read-only phone thread list with a Tailscale/LAN pill, READ-ONLY banner, and no remote controls; home-screen widget layouts showing 2 running and 1 needs approval plus today's stats strip ($0.42 spend, 1.8M tokens, 68% cache) from status:read summary; and local-only stats details — no approve/reject controls, prompt input, or interrupt button."
-              width={1440}
-              height={900}
-              loading="lazy"
-              decoding="async"
-              className="block h-auto w-full bg-background"
-            />
+            <div className="aspect-[16/10] bg-background">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/screenshots/agent-widget.png"
+                alt="Agent monitor preview: read-only phone thread list with a Tailscale/LAN pill, READ-ONLY banner, and no remote controls; home-screen widget layouts showing 2 running and 1 needs approval plus today's stats strip ($0.42 spend, 1.8M tokens, 68% cache) from status:read summary; and local-only stats details — no approve/reject controls, prompt input, or interrupt button."
+                width={1440}
+                height={900}
+                loading="lazy"
+                decoding="async"
+                className="block h-full w-full"
+              />
+            </div>
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -787,83 +783,88 @@ node apps/daemon/dist/cli.js pair \\
                 key={feature.title}
                 className="rounded-xl border border-border bg-background p-5"
               >
-                <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground">
-                  <feature.icon aria-hidden="true" className="size-4" />
-                </span>
-                <h3 className="mt-3 text-sm font-semibold text-foreground">
-                  {feature.title}
-                </h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                <div className="flex items-start gap-2.5">
+                  <feature.icon
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-primary"
+                  />
+                  <h3 className="text-balance text-sm font-semibold leading-snug text-foreground">
+                    {feature.title}
+                  </h3>
+                </div>
+                <p className="mt-2 text-pretty text-sm leading-relaxed text-muted-foreground">
                   {feature.body}
                 </p>
               </article>
             ))}
           </div>
 
-          <p className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-            <span>
+          <div className="mt-5 flex flex-col gap-3 text-sm text-muted-foreground">
+            <p className="max-w-[72ch] text-pretty leading-relaxed">
               Phase 1, Phase 2, and the read-only stats monitoring extension are
               implemented across{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 apps/daemon
               </code>
               ,{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 packages/protocol
               </code>
               ,{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 packages/policy
               </code>
               ,{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 packages/crypto
               </code>
               , and{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 apps/mobile
               </code>
               : Stats-first read-only phone home plus{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 GET /api/stats
               </code>{" "}
               and today-stats widget aggregates in{" "}
-              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 /api/summary
               </code>
               . Widget and Live Activities code + tests are in place; native
               Xcode/Gradle builds remain pending.
-            </span>
-            <a
-              href={MONITOR_DESIGN_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Read the design spec
-              <ArrowRight aria-hidden="true" className="size-3.5" />
-            </a>
-            <a
-              href={STATS_CONTRACT_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Stats contract
-              <ArrowRight aria-hidden="true" className="size-3.5" />
-            </a>
-          </p>
+            </p>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <a
+                href={MONITOR_DESIGN_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center gap-1 rounded-md font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+              >
+                Read the design spec
+                <ArrowRight aria-hidden="true" className="size-3.5" />
+              </a>
+              <a
+                href={STATS_CONTRACT_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center gap-1 rounded-md font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+              >
+                Stats contract
+                <ArrowRight aria-hidden="true" className="size-3.5" />
+              </a>
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Product artifacts */}
-      <section id="features">
+      <section id="features" className="scroll-mt-24 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
               Spend and skills, kept in one ledger.
             </h2>
-            <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
+            <p className="max-w-xs text-pretty text-base leading-relaxed text-muted-foreground">
               Every span, retry, and cache miss lands in one local file you can
               open, query, and prune.
             </p>
@@ -879,7 +880,7 @@ node apps/daemon/dist/cli.js pair \\
                     Today&apos;s local spend
                   </h3>
                 </div>
-                <span className="font-mono text-[11px] text-muted-foreground">
+                <span className="font-mono text-xs text-muted-foreground">
                   62% cache
                 </span>
               </div>
@@ -926,7 +927,7 @@ node apps/daemon/dist/cli.js pair \\
                 </div>
                 <Badge
                   variant="outline"
-                  className="bg-muted font-mono text-[11px] text-muted-foreground"
+                  className="bg-muted font-mono text-xs text-muted-foreground"
                 >
                   /skills
                 </Badge>
@@ -935,7 +936,7 @@ node apps/daemon/dist/cli.js pair \\
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[520px] border-collapse text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                    <tr className="border-b border-border text-xs text-muted-foreground">
                       <th className="py-2 pr-4 font-medium">Skill</th>
                       <th className="px-3 py-2 font-medium">Claude</th>
                       <th className="px-3 py-2 font-medium">Codex</th>
@@ -976,7 +977,7 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Three steps */}
-      <section className="bg-card/40">
+      <section id="steps" className="scroll-mt-24 bg-card/40 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             Up to speed in three steps.
@@ -991,10 +992,10 @@ node apps/daemon/dist/cli.js pair \\
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <h3 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
+                <h3 className="mt-3 text-balance text-lg font-semibold tracking-tight text-foreground">
                   {step.title}
                 </h3>
-                <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+                <p className="mt-2 text-pretty text-base leading-relaxed text-muted-foreground">
                   {step.body}
                 </p>
               </li>
@@ -1004,7 +1005,7 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Privacy */}
-      <section>
+      <section id="privacy" className="scroll-mt-24 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
             <div className="lg:col-span-5">
@@ -1047,7 +1048,7 @@ node apps/daemon/dist/cli.js pair \\
                   <span className="font-mono text-xs font-medium text-foreground">
                     What reaches SQLite
                   </span>
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs text-success">
                     <ShieldCheck aria-hidden="true" className="size-3.5" />
                     redaction on
                   </span>
@@ -1073,7 +1074,7 @@ node apps/daemon/dist/cli.js pair \\
                           <span>{item}</span>
                           <Badge
                             variant="secondary"
-                            className="font-mono text-[13px] text-muted-foreground"
+                            className="font-mono text-xs text-secondary-foreground"
                           >
                             excluded
                           </Badge>
@@ -1099,7 +1100,7 @@ node apps/daemon/dist/cli.js pair \\
                           className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
                         >
                           <span>{item}</span>
-                          <Badge className="bg-accent font-mono text-[13px] font-medium text-accent-foreground">
+                          <Badge className="bg-accent font-mono text-xs font-medium text-accent-foreground">
                             [redacted]
                           </Badge>
                         </li>
@@ -1108,7 +1109,7 @@ node apps/daemon/dist/cli.js pair \\
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 font-mono text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 font-mono text-xs text-muted-foreground">
                   <span>~/.hextrail/hextrail.db</span>
                   <span>node:sqlite · WAL</span>
                 </div>
@@ -1119,13 +1120,13 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Agent sources */}
-      <section id="agents" className="bg-card/40">
+      <section id="agents" className="scroll-mt-24 bg-card/40 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
               Works with the agents you already run.
             </h2>
-            <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
+            <p className="max-w-xs text-pretty text-base leading-relaxed text-muted-foreground">
               No wrappers, no new IDE, no per-seat license. Hextrail reads what
               is already on disk.
             </p>
@@ -1157,14 +1158,14 @@ node apps/daemon/dist/cli.js pair \\
                     <h3 className="text-lg font-semibold text-foreground">
                       {agent.name}
                     </h3>
-                    <p className="mt-1 text-base text-muted-foreground">
+                    <p className="mt-1 text-pretty text-base text-muted-foreground">
                       {agent.detail}
                     </p>
                   </div>
                 </div>
                 <Badge
                   variant="outline"
-                  className="w-fit shrink-0 bg-card font-mono text-[11px] text-muted-foreground"
+                  className="w-fit shrink-0 bg-card font-mono text-xs text-muted-foreground"
                 >
                   {agent.tag}
                 </Badge>
@@ -1185,7 +1186,7 @@ node apps/daemon/dist/cli.js pair \\
                   <Badge
                     key={provider}
                     variant="secondary"
-                    className="gap-1 px-2.5 py-1 text-[11px] font-medium text-muted-foreground"
+                    className="gap-1 px-2.5 py-1 text-xs font-medium text-secondary-foreground"
                   >
                     <ProviderLogo provider={provider} size="size-3" />
                     {PROVIDER_META[provider].label}
@@ -1209,7 +1210,7 @@ node apps/daemon/dist/cli.js pair \\
               <p className="mt-1 text-sm text-muted-foreground">
                 node:sqlite · WAL mode
               </p>
-              <span className="mt-3 inline-flex rounded-full bg-primary px-2.5 py-1 font-mono text-[11px] text-primary-foreground">
+              <span className="mt-3 inline-flex rounded-full bg-primary px-2.5 py-1 font-mono text-xs text-primary-foreground">
                 stays local
               </span>
             </div>
@@ -1240,7 +1241,7 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Connect */}
-      <section id="connect">
+      <section id="connect" className="scroll-mt-24 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-4">
@@ -1308,7 +1309,7 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Deploy */}
-      <section id="deploy" className="bg-card/40">
+      <section id="deploy" className="scroll-mt-24 bg-card/40 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="max-w-2xl">
             <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
@@ -1399,7 +1400,7 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* FAQ */}
-      <section id="faq">
+      <section id="faq" className="scroll-mt-24 sm:scroll-mt-28">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             Questions before you boot it.
@@ -1411,7 +1412,7 @@ node apps/daemon/dist/cli.js pair \\
                 <h3 className="text-base font-medium text-foreground">
                   {item.q}
                 </h3>
-                <p className="mt-2 max-w-[62ch] text-base leading-relaxed text-muted-foreground">
+                <p className="mt-2 max-w-[62ch] text-pretty text-base leading-relaxed text-muted-foreground">
                   {item.a}
                 </p>
               </div>
@@ -1421,18 +1422,24 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Open source / contributors */}
-      <section id="contributing" className="bg-card/40">
+      <section
+        id="contributing"
+        className="scroll-mt-24 bg-card/40 sm:scroll-mt-28"
+      >
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
+              <Badge
+                variant="outline"
+                className="h-auto rounded-full bg-background px-3 py-1 font-mono text-xs font-medium text-muted-foreground"
+              >
                 Open source · MIT
-              </p>
-              <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              </Badge>
+              <h2 className="mt-4 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Built in the open. Bring your next run.
               </h2>
             </div>
-            <p className="max-w-md text-base leading-relaxed text-muted-foreground">
+            <p className="max-w-md text-pretty text-base leading-relaxed text-muted-foreground">
               Whether you work on the Next.js dashboard, the agentd daemon,
               protocol, policy, crypto, the read-only Expo monitor, or docs and
               screenshots — issues, fixes, and pull requests are welcome.
@@ -1449,13 +1456,16 @@ node apps/daemon/dist/cli.js pair \\
                 className="group flex flex-col justify-between rounded-xl border border-border bg-background p-5 shadow-sm transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <div>
-                  <span className="grid size-9 place-items-center rounded-md bg-accent text-accent-foreground">
-                    <link.icon aria-hidden="true" className="size-4" />
-                  </span>
-                  <h3 className="mt-4 text-base font-semibold tracking-tight text-foreground">
-                    {link.title}
-                  </h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  <div className="flex items-center gap-2.5">
+                    <link.icon
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-primary"
+                    />
+                    <h3 className="text-base font-semibold tracking-tight text-foreground">
+                      {link.title}
+                    </h3>
+                  </div>
+                  <p className="mt-2 text-pretty text-sm leading-relaxed text-muted-foreground">
                     {link.body}
                   </p>
                 </div>
@@ -1471,14 +1481,14 @@ node apps/daemon/dist/cli.js pair \\
             ))}
           </div>
 
-          <p className="mt-6 text-sm text-muted-foreground">
+          <p className="mt-6 text-pretty text-sm text-muted-foreground">
             Not sure where to start? Try a docs fix, add a test fixture, or
             check the{" "}
             <a
               href={GOOD_FIRST_ISSUES_URL}
               target="_blank"
               rel="noreferrer"
-              className="font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="rounded-sm font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               good first issues
             </a>{" "}
@@ -1489,12 +1499,8 @@ node apps/daemon/dist/cli.js pair \\
       </section>
 
       {/* Final CTA */}
-      <section className="px-4 pb-16 pt-16 sm:pt-24 md:px-6">
+      <section className="px-4 py-16 sm:py-24 md:px-6">
         <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
-          />
           <div className="relative max-w-2xl">
             <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
               Give Hextrail a run. It stays on your machine.

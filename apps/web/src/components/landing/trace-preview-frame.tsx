@@ -129,7 +129,7 @@ export function TracePreviewFrame() {
           </span>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-muted-foreground">
+        <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-success">
             <CheckCircle2 aria-hidden="true" className="size-3" />
             ok
@@ -149,11 +149,11 @@ export function TracePreviewFrame() {
               <span className="text-xs font-medium text-foreground">
                 Span waterfall
               </span>
-              <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
                 4 spans
               </span>
             </div>
-            <div className="flex items-center gap-3 font-mono text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
@@ -172,7 +172,7 @@ export function TracePreviewFrame() {
           </div>
 
           {/* Ruler */}
-          <div className="mb-2 hidden grid-cols-4 border-b border-border pb-1.5 pl-44 pr-16 font-mono text-[10px] tabular-nums text-muted-foreground sm:grid">
+          <div className="mb-2 hidden grid-cols-4 border-b border-border pb-1.5 pl-44 pr-16 font-mono text-xs tabular-nums text-muted-foreground sm:grid">
             <span>0ms</span>
             <span className="text-center">700ms</span>
             <span className="text-center">1,400ms</span>
@@ -192,7 +192,7 @@ export function TracePreviewFrame() {
                     onClick={() => setSelectedId(span.id)}
                     aria-pressed={active}
                     className={cn(
-                      "group flex w-full flex-col gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3",
+                      "group flex min-h-11 w-full flex-col gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3",
                       active
                         ? "border-primary/50 bg-accent"
                         : "border-transparent hover:border-border hover:bg-muted/60",
@@ -216,11 +216,11 @@ export function TracePreviewFrame() {
                           <span className="truncate font-mono text-xs font-medium text-foreground">
                             {span.name}
                           </span>
-                          <span className="shrink-0 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="shrink-0 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground">
                             {span.kind}
                           </span>
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
                           {span.meta}
                         </div>
                       </div>
@@ -255,7 +255,7 @@ export function TracePreviewFrame() {
             })}
           </ol>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 font-mono text-[11px] text-muted-foreground">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 font-mono text-xs text-muted-foreground">
             <span>SQLite · ~/.hextrail/hextrail.db</span>
             <span className="inline-flex items-center gap-1 text-success">
               <ShieldCheck aria-hidden="true" className="size-3.5" />
@@ -269,20 +269,20 @@ export function TracePreviewFrame() {
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="font-mono text-[11px] text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground">
                   Selected span
                 </p>
                 <p className="mt-0.5 truncate font-mono text-sm font-medium text-foreground">
                   {selected.name}
                 </p>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 font-mono text-[11px] text-success">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 font-mono text-xs text-success">
                 <CheckCircle2 aria-hidden="true" className="size-3" />
                 {selected.status}
               </span>
             </div>
 
-            <div className="rounded-md border border-border bg-background p-3">
+            <div className="border-y border-border py-3">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="text-muted-foreground">Timing window</span>
                 <span className="tabular-nums text-foreground">
@@ -290,27 +290,27 @@ export function TracePreviewFrame() {
                   ms
                 </span>
               </div>
-              <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
                 {selected.meta}
               </p>
             </div>
 
             <div>
-              <p className="mb-2 font-mono text-[11px] text-muted-foreground">
+              <p className="mb-2 font-mono text-xs text-muted-foreground">
                 Span attributes
               </p>
-              <dl className="divide-y divide-border overflow-hidden rounded-md border border-border bg-background font-mono text-xs">
+              <dl className="divide-y divide-border font-mono text-xs">
                 {selected.attributes.map((attr) => (
                   <div
                     key={attr.key}
-                    className="flex items-center justify-between gap-3 px-3 py-2"
+                    className="flex items-center justify-between gap-3 py-2"
                   >
                     <dt className="truncate text-muted-foreground">{attr.key}</dt>
                     <dd
                       className={cn(
                         "shrink-0 tabular-nums",
                         attr.redacted
-                          ? "rounded-full border border-primary/30 bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground"
+                          ? "rounded-full border border-primary/30 bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground"
                           : "text-foreground",
                       )}
                     >
@@ -322,7 +322,7 @@ export function TracePreviewFrame() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-border pt-3 font-mono text-[11px] tabular-nums text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-3 font-mono text-xs tabular-nums text-muted-foreground">
             <span>id: {selected.id}</span>
             <span>
               kind: {selected.kind} · {selected.durationLabel}

@@ -98,7 +98,7 @@ export function CopyCommandButton({
       variant="outline"
       onClick={handleCopy}
       aria-label={`Copy command ${command}`}
-      className="btn-step h-11 gap-2 rounded-full bg-card px-4 text-base"
+      className="btn-step h-11 gap-2 rounded-full bg-card px-4 text-sm"
     >
       {copied ? (
         <>
@@ -144,7 +144,7 @@ export function LandingCodeTabs() {
         <div
           role="tablist"
           aria-label="Hextrail integration methods"
-          className="flex max-w-full items-center gap-1 overflow-x-auto"
+          className="flex flex-wrap items-center gap-1"
         >
           {SNIPPETS.map((snippet) => {
             const selected = snippet.id === activeTab;
@@ -158,7 +158,7 @@ export function LandingCodeTabs() {
                 aria-controls={`panel-${snippet.id}`}
                 onClick={() => setActiveTab(snippet.id)}
                 className={cn(
-                  "inline-flex h-9 shrink-0 items-center rounded-full px-3.5 font-mono text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex min-h-11 shrink-0 items-center rounded-full px-3.5 font-mono text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card sm:min-h-0 sm:h-9",
                   selected
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
@@ -174,7 +174,7 @@ export function LandingCodeTabs() {
           type="button"
           variant="outline"
           onClick={handleCopy}
-          className="btn-step h-9 shrink-0 gap-1.5 rounded-full bg-card px-3 text-[13px]"
+          className="btn-step min-h-11 shrink-0 gap-1.5 rounded-full bg-card px-3.5 text-xs sm:min-h-0 sm:h-9"
         >
           {copiedId === current.id ? (
             <>
@@ -199,7 +199,7 @@ export function LandingCodeTabs() {
         role="tabpanel"
         aria-labelledby={`tab-${current.id}`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-[11px] text-[oklch(0.72_0_0)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-xs text-[oklch(0.75_0_0)]">
           <span className="inline-flex items-center gap-1.5 text-[oklch(0.97_0_0)]">
             <Terminal
               aria-hidden="true"
