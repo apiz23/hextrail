@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Hextrail",
+    "slug": "hextrail-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "t3app",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.hextrail.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan the Hextrail pairing QR code displayed by your host daemon.",
+        "NSFaceIDUsageDescription": "Confirm high-risk coding agent tool approvals with Face ID."
+      }
+    },
+    "android": {
+      "package": "dev.hextrail.mobile",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "expo-camera",
+      "expo-local-authentication",
+      "expo-secure-store"
+    ]
+  }
+}
