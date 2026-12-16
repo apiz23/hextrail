@@ -7,13 +7,13 @@ Native Swift / WidgetKit source scaffold for Hextrail's **monitor-only** home sc
 - `WidgetState.swift` — Codable `/api/summary` models, `SUMMARY_STATUS_ORDER` sorting, freshness (`<2m` fresh, `2-15m` stale/paused, `>=15m` or offline `HOST ASLEEP`), priority hero helper, `t3app://thread/<id>` deep link builders, App Group `UserDefaults` + shared Keychain readers (`HextrailWidgetKeychainAccessGroup`).
 - `SummaryClient.swift` — HTTPS `GET /api/summary` client using the scoped `status:read` Bearer token, `ETag` / `If-None-Match` (`304 Not Modified`), LAN -> Tailscale dual-endpoint fallback, payload size cap, fail-closed `401`/`403` handling, and `SpkiPinningSessionDelegate`.
 - `HextrailWidget.swift` — `TimelineProvider` (scheduling `+2m` stale and `+15m` asleep local degradation entries + `15m` reload policy) and SwiftUI Small + Medium widget layouts.
-- `Info.plist.snippet` — `NSExtension`, `CFBundleURLTypes` (`t3app`), `HextrailWidgetKeychainAccessGroup`, and App Group / Keychain Access Group entitlement snippets.
+- `Info.plist.snippet` — `NSExtension`, `CFBundleURLTypes` (`t3app`), `HextrailWidgetKeychainAccessGroup`, `NSSupportsLiveActivities`, and App Group / Keychain Access Group entitlement snippets.
 
 ## Xcode / Expo Prebuild Integration Steps
 
 1. **Prebuild with the Expo config plugin + local bridge module:**
    - Run `npx expo prebuild --platform ios`.
-   - The Expo config plugin automatically configures the main app entitlements (`com.apple.security.application-groups` = `group.dev.hextrail.mobile` and `keychain-access-groups` = `$(AppIdentifierPrefix)group.dev.hextrail.mobile`), writes `HextrailWidgetKeychainAccessGroup` (`$(AppIdentifierPrefix)group.dev.hextrail.mobile`) into the main app `Info.plist`, and copies the Swift widget scaffold to `ios/HextrailWidget/`.
+   - The Expo config plugin automatically configures the main app entitlements (`com.apple.security.application-groups` = `group.dev.hextrail.mobile` and `keychain-access-groups` = `$(AppIdentifierPrefix)group.dev.hextrail.mobile`), writes `HextrailWidgetKeychainAccessGroup` (`$(AppIdentifierPrefix)group.dev.hextrail.mobile`) and `NSSupportsLiveActivities = true` into the main app `Info.plist`, and copies the Swift widget scaffolds to `ios/HextrailWidget/` and `ios/HextrailLiveActivity/`.
    - The local Expo module (`apps/mobile/modules/hextrail-widget-bridge`, `HextrailWidgetBridge`) is autolinked and automatically syncs paired config, Keychain `widgetToken`, revocation clears, and `WidgetCenter.shared.reloadAllTimelines()` on pair/revoke/refresh.
 2. **Add the Widget Extension target in Xcode:**
    - In Xcode, `File -> New -> Target -> Widget Extension` named `HextrailWidgetExtension` (bundle ID `dev.hextrail.mobile.widget`, minimum deployment target iOS 16.4+).
@@ -36,3 +36,8 @@ Native Swift / WidgetKit source scaffold for Hextrail's **monitor-only** home sc
 - Baseline polling is OS-scheduled every **15–30 minutes** (`TimelineReloadPolicy.after(now + 15m)`), sending `If-None-Match` so unchanged hosts return `304 Not Modified`.
 - Local timeline transitions automatically switch to muted/paused (`Last seen Xm ago`) at 2 minutes and `HOST ASLEEP` at 15 minutes.
 - Zero code snippets, file paths, or raw shell commands are ever displayed on the widget or lock screen.
+
+## Live Activity Sharing (`HextrailLiveActivity`)
+
+- `HextrailLiveActivity` (`apps/mobile/widgets/ios/HextrailLiveActivity/`) is designed to share `HextrailWidgetExtension` cleanly (`HextrailLiveActivityWidget` omits `@main`).
+- To enable Live Activities in the shared extension target, add `LiveActivityState.swift` and `HextrailLiveActivityWidget.swift` to `HextrailWidgetExtension`, add `HextrailLiveActivityAttributes.swift` to **both** the main app target and `HextrailWidgetExtension`, and add `HextrailLiveActivityWidget()` inside `HextrailWidgetBundle` in `HextrailWidget.swift`. See [../HextrailLiveActivity/README.md](../HextrailLiveActivity/README.md) for details.

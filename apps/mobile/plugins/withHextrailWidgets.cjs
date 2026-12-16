@@ -127,6 +127,7 @@ function withHextrailIosEntitlements(config) {
 function withHextrailIosInfoPlist(config) {
   return withInfoPlist(config, (mod) => {
     mod.modResults.HextrailWidgetKeychainAccessGroup = IOS_KEYCHAIN_ACCESS_GROUP;
+    mod.modResults.NSSupportsLiveActivities = true;
     mod.modResults.CFBundleURLTypes = ensureUrlScheme(
       mod.modResults.CFBundleURLTypes,
       DEEP_LINK_SCHEME,
@@ -145,9 +146,19 @@ function withHextrailIosWidgetFiles(config) {
         return mod;
       }
 
-      const srcDir = path.join(mod.modRequest.projectRoot, 'widgets', 'ios', 'HextrailWidget');
-      const destDir = path.join(iosRoot, 'HextrailWidget');
-      copyMatchingFiles(srcDir, destDir, (name) => name.endsWith('.swift'));
+      const widgetSrcDir = path.join(mod.modRequest.projectRoot, 'widgets', 'ios', 'HextrailWidget');
+      const widgetDestDir = path.join(iosRoot, 'HextrailWidget');
+      copyMatchingFiles(widgetSrcDir, widgetDestDir, (name) => name.endsWith('.swift'));
+
+      const liveActivitySrcDir = path.join(
+        mod.modRequest.projectRoot,
+        'widgets',
+        'ios',
+        'HextrailLiveActivity',
+      );
+      const liveActivityDestDir = path.join(iosRoot, 'HextrailLiveActivity');
+      copyMatchingFiles(liveActivitySrcDir, liveActivityDestDir, (name) => name.endsWith('.swift'));
+
       return mod;
     },
   ]);

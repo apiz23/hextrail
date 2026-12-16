@@ -1,14 +1,14 @@
-# Hextrail Home Screen Widgets (Phase 3)
+# Hextrail Home Screen Widgets & Live Activities
 
-Native **monitor-only** home screen widget source scaffolds for iOS (WidgetKit / SwiftUI) and Android (Jetpack Glance / Kotlin), paired with the autolinked local Expo bridge module [`apps/mobile/modules/hextrail-widget-bridge`](../modules/hextrail-widget-bridge/README.md).
+Native **monitor-only** home screen widget source scaffolds for iOS (WidgetKit / SwiftUI), iOS Live Activities (ActivityKit / Dynamic Island), and Android (Jetpack Glance / Kotlin), paired with the autolinked local Expo bridge module [`apps/mobile/modules/hextrail-widget-bridge`](../modules/hextrail-widget-bridge/README.md).
 
 For the full pinned Phase 3 specification, see [docs/agent-monitor-phase3-contract.md](../../../docs/agent-monitor-phase3-contract.md).
 
 ## Monitor-Only Guardrails
 
-- **Read-only surface:** Widgets display host online state, status counts, and redacted thread summaries (`title`, `repo` basename, `branch`, `status`). No prompt sending, tool approvals/rejections, or thread interrupts exist on the phone or widget.
-- **Lock-screen safe:** Zero code snippets, filesystem paths, or raw shell commands appear in `/api/summary` or on widget views.
-- **Scoped auth & fail closed:** Uses only the `status:read` `widgetToken` issued during pairing (`Authorization: Bearer <widgetToken>`). Missing token or HTTP `401`/`403` clears cached summary items and renders `PAIR REQUIRED`.
+- **Read-only surface:** Home screen widgets display host online state, status counts, and redacted thread summaries (`title`, `repo` basename, `branch`, `status`). Live Activities are even stricter and display **only** sanitized `hostName`, `hostOnline` / freshness state, and aggregate status counts. No prompt sending, tool approvals/rejections, or thread interrupts exist on the phone, widget, or Live Activity.
+- **Lock-screen safe:** Zero code snippets, filesystem paths, or raw shell commands appear in `/api/summary`, on widget views, or in `HextrailLiveActivityAttributes`. Live Activities additionally omit thread titles, repo/branch names, raw prompts, and auth tokens.
+- **Scoped auth & fail closed:** Uses only the `status:read` `widgetToken` issued during pairing (`Authorization: Bearer <widgetToken>`). Missing token or HTTP `401`/`403` clears cached summary items and renders `PAIR REQUIRED` (and ends any active Live Activity on revoke/sign-out).
 
 ## Directory Layout
 
@@ -19,12 +19,18 @@ apps/mobile/
 └─ widgets/
    ├─ README.md                               # This overview & shared contract summary
    ├─ ios/
-   │  └─ HextrailWidget/
-   │     ├─ HextrailWidget.swift              # WidgetKit TimelineProvider + Small (2x2) & Medium (4x2) views
-   │     ├─ SummaryClient.swift               # GET /api/summary, ETag/304, LAN->TS fallback, SPKI pinning hook
-   │     ├─ WidgetState.swift                 # DTOs, status sort, freshness/hero helpers, deep links, App Group/Keychain store
-   │     ├─ Info.plist.snippet                # NSExtension, t3app URL scheme, HextrailWidgetKeychainAccessGroup, entitlements
-   │     └─ README.md                         # Xcode / Expo prebuild integration steps
+   │  ├─ HextrailWidget/
+   │  │  ├─ HextrailWidget.swift              # WidgetKit TimelineProvider + Small (2x2) & Medium (4x2) views
+   │  │  ├─ SummaryClient.swift               # GET /api/summary, ETag/304, LAN->TS fallback, SPKI pinning hook
+   │  │  ├─ WidgetState.swift                 # DTOs, status sort, freshness/hero helpers, deep links, App Group/Keychain store
+   │  │  ├─ Info.plist.snippet                # NSExtension, t3app URL scheme, HextrailWidgetKeychainAccessGroup, NSSupportsLiveActivities, entitlements
+   │  │  └─ README.md                         # Xcode / Expo prebuild integration steps
+   │  └─ HextrailLiveActivity/
+   │     ├─ HextrailLiveActivityAttributes.swift # ActivityAttributes + aggregate-only ContentState (lock-screen safe)
+   │     ├─ LiveActivityState.swift           # Freshness (<2m/2-15m/>=15m), priority hero, compact Dynamic Island badges & deep links
+   │     ├─ HextrailLiveActivityWidget.swift  # ActivityConfiguration Lock Screen + Dynamic Island views (no @main)
+   │     ├─ Info.plist.snippet                # NSSupportsLiveActivities + extension target settings notes
+   │     └─ README.md                         # ActivityKit integration, WidgetBundle sharing, native bridge state mapping
    └─ android/
       ├─ README.md                            # Expo prebuild / Gradle, AndroidManifest, WorkManager & Keystore integration
       ├─ res/xml/hextrail_widget_info.xml     # AppWidgetProviderInfo (2x2 -> 4x2 horizontal resize)
@@ -39,7 +45,7 @@ apps/mobile/
 ## Automatic Sync & Prebuild Wiring
 
 - **Native bridge (`HextrailWidgetBridge`):** Automatically mirrors paired credentials (`tsUrl`, optional `lanUrl`, `hostName`, `spkiFp`, and encrypted/Keychain `widgetToken`) on pair/refresh, clears all `hextrail.widget.*` entries and tokens on revoke, and triggers widget timeline/AppWidget reloads.
-- **Expo config plugin:** Configures iOS App Group / Keychain entitlements, writes `HextrailWidgetKeychainAccessGroup` (`$(AppIdentifierPrefix)group.dev.hextrail.mobile`), copies iOS Swift files to `ios/HextrailWidget/`, and wires Android widget sources, XML resources, manifest receiver, and Glance/WorkManager dependencies during `expo prebuild`. On iOS, an operator still adds the `HextrailWidgetExtension` target in Xcode and confirms `HextrailWidgetKeychainAccessGroup` in its `Info.plist`.
+- **Expo config plugin:** Configures iOS App Group / Keychain entitlements, writes `HextrailWidgetKeychainAccessGroup` (`$(AppIdentifierPrefix)group.dev.hextrail.mobile`) and `NSSupportsLiveActivities = true` into the main app `Info.plist`, copies iOS Swift files to `ios/HextrailWidget/` and `ios/HextrailLiveActivity/`, and wires Android widget sources, XML resources, manifest receiver, and Glance/WorkManager dependencies during `expo prebuild`. On iOS, an operator still adds the `HextrailWidgetExtension` target in Xcode, confirms `HextrailWidgetKeychainAccessGroup` in its `Info.plist`, and adds `HextrailLiveActivityWidget()` to `HextrailWidgetBundle` (or creates a dedicated `HextrailLiveActivityExtension` target). See [HextrailLiveActivity/README.md](./ios/HextrailLiveActivity/README.md).
 
 ## Shared Payload & Behavior Contract
 
@@ -93,9 +99,12 @@ Secret `widgetToken` (NEVER stored in plain `UserDefaults` or plain `SharedPrefe
   swiftc -parse apps/mobile/modules/hextrail-widget-bridge/ios/HextrailWidgetBridgeModule.swift \
     apps/mobile/widgets/ios/HextrailWidget/WidgetState.swift \
     apps/mobile/widgets/ios/HextrailWidget/SummaryClient.swift \
-    apps/mobile/widgets/ios/HextrailWidget/HextrailWidget.swift
+    apps/mobile/widgets/ios/HextrailWidget/HextrailWidget.swift \
+    apps/mobile/widgets/ios/HextrailLiveActivity/HextrailLiveActivityAttributes.swift \
+    apps/mobile/widgets/ios/HextrailLiveActivity/LiveActivityState.swift \
+    apps/mobile/widgets/ios/HextrailLiveActivity/HextrailLiveActivityWidget.swift
   ```
 - **Native builds (prebuild follow-up):**
-  - Full Xcode build (`HextrailWidgetExtension`) requires `expo prebuild --platform ios` + adding the extension target in Xcode.
+  - Full Xcode build (`HextrailWidgetExtension` + `HextrailLiveActivity`) requires `expo prebuild --platform ios` + adding the extension target (and `HextrailLiveActivityWidget()` in `HextrailWidgetBundle`, plus `HextrailLiveActivityAttributes.swift` in both app and extension targets) in Xcode.
   - Full Kotlin/Glance build requires Android SDK/Gradle after `expo prebuild --platform android`.
   - End-to-end SPKI certificate pinning (`agentd start --tls` self-signed ECDSA P-256 leaf SPKI verification) should be verified during native prebuild integration.
