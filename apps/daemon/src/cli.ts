@@ -1,23 +1,34 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { request as httpsRequest } from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { checkServerIdentity } from 'node:tls';
 import { pathToFileURL } from 'node:url';
-import { DaemonServer } from './server.js';
+import { computeSpkiFingerprint, verifySpkiFingerprint } from '@hextrail/crypto';
+import qrcode from 'qrcode-terminal';
+import { DaemonServer, isLoopbackHost } from './server.js';
 import { DaemonStore } from './store.js';
 import { Supervisor } from './supervisor.js';
+import { defaultTlsDir } from './tls.js';
 
 export function defaultDbPath(): string {
   return path.join(os.homedir(), '.hextrail', 'agentd.db');
 }
 
+const BOOLEAN_FLAGS = new Set(['help', 'unsafe-bind', 'widget', 'tls', 'no-tls', 'yes']);
+
 interface ParsedArgs {
   positional: string[];
   flags: Map<string, string[]>;
+  tlsPreference: boolean | undefined;
 }
 
 function parseArgv(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
+  let tlsPreference: boolean | undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
@@ -29,10 +40,12 @@ function parseArgv(argv: string[]): ParsedArgs {
         const arr = flags.get(key) ?? [];
         arr.push(val);
         flags.set(key, arr);
+        if (key === 'tls') tlsPreference = val !== 'false';
+        if (key === 'no-tls') tlsPreference = val === 'false';
       } else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('--')) {
+        if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith('--')) {
           const arr = flags.get(key) ?? [];
           arr.push(next);
           flags.set(key, arr);
@@ -41,6 +54,8 @@ function parseArgv(argv: string[]): ParsedArgs {
           const arr = flags.get(key) ?? [];
           arr.push('true');
           flags.set(key, arr);
+          if (key === 'tls') tlsPreference = true;
+          if (key === 'no-tls') tlsPreference = false;
         }
       }
     } else {
@@ -48,7 +63,7 @@ function parseArgv(argv: string[]): ParsedArgs {
     }
   }
 
-  return { positional, flags };
+  return { positional, flags, tlsPreference };
 }
 
 function getFlag(flags: Map<string, string[]>, name: string): string | undefined {
@@ -61,7 +76,7 @@ function hasFlag(flags: Map<string, string[]>, name: string): boolean {
 }
 
 export async function runCli(argv: string[]): Promise<number> {
-  const { positional, flags } = parseArgv(argv);
+  const { positional, flags, tlsPreference } = parseArgv(argv);
   const cmd = positional[0];
   const dbPath = getFlag(flags, 'db') ?? defaultDbPath();
 
@@ -79,6 +94,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
     const unsafeBind = hasFlag(flags, 'unsafe-bind');
+    const useTls = tlsPreference ?? true;
+    const tlsDir = getFlag(flags, 'tls-dir') ?? defaultTlsDir(dbPath);
     const workspaces = flags.get('workspace') ?? [process.cwd()];
 
     const store = new DaemonStore(dbPath);
@@ -89,7 +106,19 @@ export async function runCli(argv: string[]): Promise<number> {
 
     let server: DaemonServer;
     try {
-      server = new DaemonServer({ store, supervisor, host, port, unsafeBind });
+      server = new DaemonServer({
+        store,
+        supervisor,
+        host,
+        port,
+        unsafeBind,
+        tls: useTls
+          ? {
+              dir: tlsDir,
+              hosts: isLoopbackHost(host) ? undefined : [host],
+            }
+          : undefined,
+      });
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       store.close();
@@ -97,9 +126,14 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     const bound = await server.start();
+    const scheme = server.isTlsEnabled() ? 'https' : 'http';
+    const fp = server.spkiFingerprint();
     console.log(
-      `agentd listening on http://${bound.host}:${bound.port} (db: ${dbPath}, workspaces: ${workspaces.join(', ')})`,
+      `agentd listening on ${scheme}://${bound.host}:${bound.port} (tls: ${server.isTlsEnabled() ? 'TLSv1.3' : 'off'}, db: ${dbPath}, workspaces: ${workspaces.join(', ')})`,
     );
+    if (fp) {
+      console.log(`TLS SPKI fingerprint: ${fp}`);
+    }
 
     await new Promise<void>((resolve) => {
       const shutdown = async () => {
@@ -112,6 +146,13 @@ export async function runCli(argv: string[]): Promise<number> {
       process.once('SIGTERM', () => void shutdown());
     });
     return 0;
+  }
+
+  if (cmd === 'pair') {
+    const baseUrl = getFlag(flags, 'url') ?? 'https://127.0.0.1:8443';
+    const tlsDir = getFlag(flags, 'tls-dir') ?? defaultTlsDir(dbPath);
+    const autoApprove = hasFlag(flags, 'yes');
+    return runPairCommand({ baseUrl, tlsDir, autoApprove });
   }
 
   if (cmd === 'devices') {
@@ -197,11 +238,229 @@ export async function runCli(argv: string[]): Promise<number> {
   return 1;
 }
 
+export interface RunPairOptions {
+  baseUrl: string;
+  tlsDir: string;
+  autoApprove?: boolean;
+  pollIntervalMs?: number;
+}
+
+interface PairStartResponse {
+  pairingId: string;
+  qrUrl: string;
+  sasCode: string;
+  expiresAt: number;
+  fingerprint: string;
+}
+
+interface PendingListResponse {
+  pending: Array<{
+    requestId: string;
+    deviceName: string;
+    sasCode: string;
+    createdAt: number;
+    expiresAt: number;
+  }>;
+}
+
+interface ConfirmResponse {
+  resolved: boolean;
+  status: 'approved' | 'rejected';
+}
+
+export async function runPairCommand(opts: RunPairOptions): Promise<number> {
+  let parsedBase: URL;
+  try {
+    parsedBase = new URL(opts.baseUrl);
+  } catch {
+    console.error(`Invalid --url: ${opts.baseUrl}`);
+    return 1;
+  }
+  if (parsedBase.protocol !== 'https:') {
+    console.error(`Pairing admin URL must use https:// (got ${opts.baseUrl})`);
+    return 1;
+  }
+  if (!isLoopbackHost(parsedBase.hostname)) {
+    console.error(`Pairing admin URL must target loopback (got ${parsedBase.hostname})`);
+    return 1;
+  }
+
+  const certPath = path.join(path.resolve(opts.tlsDir), 'cert.pem');
+  let certPem: string;
+  try {
+    certPem = readFileSync(certPath, 'utf8');
+  } catch {
+    console.error(`Unable to read TLS certificate at ${certPath}`);
+    return 1;
+  }
+
+  const expectedFp = computeSpkiFingerprint(certPem);
+  const pollMs = opts.pollIntervalMs ?? 500;
+
+  const startRes = await pinnedHttpsJson<PairStartResponse>({
+    url: new URL('/api/admin/pair/start', parsedBase).toString(),
+    method: 'POST',
+    certPem,
+    expectedFp,
+    body: {},
+  });
+
+  if (startRes.status !== 201) {
+    console.error(`Failed to start pairing (${startRes.status}): ${JSON.stringify(startRes.body)}`);
+    return 1;
+  }
+
+  const startData = startRes.body;
+  if (startData.fingerprint !== expectedFp) {
+    console.error('Daemon SPKI fingerprint mismatch');
+    return 1;
+  }
+
+  qrcode.generate(startData.qrUrl, { small: true }, (ascii) => {
+    console.log(ascii);
+  });
+  console.log(`QR URL: ${startData.qrUrl}`);
+  console.log(`Expires: ${new Date(startData.expiresAt).toISOString()}`);
+  console.log(`Waiting for device to scan QR (SAS code: ${startData.sasCode})...`);
+
+  while (Date.now() < startData.expiresAt) {
+    const pendingRes = await pinnedHttpsJson<PendingListResponse>({
+      url: new URL('/api/admin/pair/pending', parsedBase).toString(),
+      method: 'GET',
+      certPem,
+      expectedFp,
+    });
+
+    if (pendingRes.status !== 200) {
+      console.error(
+        `Failed to poll pending requests (${pendingRes.status}): ${JSON.stringify(pendingRes.body)}`,
+      );
+      return 1;
+    }
+
+    const pendingReq = pendingRes.body.pending[0];
+    if (pendingReq) {
+      const promptText = `Pair ${pendingReq.deviceName}? Code: ${pendingReq.sasCode} [y/N] `;
+      const approve = opts.autoApprove ? true : await promptForApproval(promptText);
+      if (opts.autoApprove) {
+        console.log(`${promptText}y (auto-approved with --yes)`);
+      }
+
+      const confirmRes = await pinnedHttpsJson<ConfirmResponse>({
+        url: new URL('/api/admin/pair/confirm', parsedBase).toString(),
+        method: 'POST',
+        certPem,
+        expectedFp,
+        body: { requestId: pendingReq.requestId, approve },
+      });
+
+      if (confirmRes.status !== 200) {
+        console.error(
+          `Pairing confirmation failed (${confirmRes.status}): ${JSON.stringify(confirmRes.body)}`,
+        );
+        return 1;
+      }
+
+      if (confirmRes.body.status === 'approved') {
+        console.log(`Approved pairing for ${pendingReq.deviceName} (${pendingReq.requestId}).`);
+        return 0;
+      }
+      console.log(`Rejected pairing for ${pendingReq.deviceName} (${pendingReq.requestId}).`);
+      return 1;
+    }
+
+    const remaining = startData.expiresAt - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(pollMs, remaining));
+  }
+
+  console.error('Pairing timed out before a device connected.');
+  return 1;
+}
+
+async function promptForApproval(promptText: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let aborted = false;
+  const onSigint = () => {
+    aborted = true;
+    rl.close();
+  };
+  process.once('SIGINT', onSigint);
+  try {
+    const answer = await rl.question(promptText);
+    if (aborted) return false;
+    const trimmed = answer.trim().toLowerCase();
+    return trimmed === 'y' || trimmed === 'yes';
+  } catch {
+    return false;
+  } finally {
+    process.off('SIGINT', onSigint);
+    rl.close();
+  }
+}
+
+async function pinnedHttpsJson<T>(opts: {
+  url: string;
+  method: 'GET' | 'POST';
+  certPem: string;
+  expectedFp: string;
+  body?: unknown;
+}): Promise<{ status: number; body: T }> {
+  const payload = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      opts.url,
+      {
+        method: opts.method,
+        ca: opts.certPem,
+        rejectUnauthorized: true,
+        checkServerIdentity: (hostname, cert) => {
+          const baseErr = checkServerIdentity(hostname, cert);
+          if (baseErr) return baseErr;
+          if (!verifySpkiFingerprint(cert.raw, opts.expectedFp)) {
+            return new Error('Server certificate SPKI fingerprint mismatch');
+          }
+          return undefined;
+        },
+        headers: payload
+          ? {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(payload, 'utf8'),
+            }
+          : undefined,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          try {
+            const parsed = (raw ? JSON.parse(raw) : {}) as T;
+            resolve({ status: res.statusCode ?? 0, body: parsed });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload !== undefined) {
+      req.write(payload);
+    }
+    req.end();
+  });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function printHelp(): void {
   console.log(`agentd — Hextrail local coding agent monitor daemon
 
 Usage:
-  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind]
+  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind] [--tls | --no-tls] [--tls-dir <dir>]
+  agentd pair [--url https://127.0.0.1:8443] [--tls-dir <dir>] [--db <path>] [--yes]
   agentd devices add <name> [--widget] [--db <path>]
   agentd devices list [--db <path>]
   agentd devices revoke <id> [--db <path>]

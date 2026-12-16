@@ -125,7 +125,13 @@ export type ResolveApprovalResult =
 export interface AddDeviceResult {
   device: DeviceRow;
   token: string;
+  widgetToken: string;
   tokenType: 'full' | 'widget';
+}
+
+export interface PairingTokenData {
+  sasCode: string;
+  expiresAt: number;
 }
 
 export interface AuthDeviceResult {
@@ -558,7 +564,8 @@ export class DaemonStore {
         device.revoked_at,
       );
 
-    return { device, token: primarySecret, tokenType };
+    const widgetToken = input.widgetOnly ? primarySecret : secondarySecret;
+    return { device, token: primarySecret, widgetToken, tokenType };
   }
 
   authenticateToken(rawToken: string, clientIp?: string | null): AuthDeviceResult | null {
@@ -603,6 +610,76 @@ export class DaemonStore {
         .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE id = ?")
         .run(now, id);
       return this.db.prepare('SELECT * FROM devices WHERE id = ?').get(id) as unknown as DeviceRow;
+    });
+  }
+
+  revokeAllActiveDevices(exceptId?: string, revokedAt?: number): string[] {
+    return this.transaction(() => {
+      const now = revokedAt ?? Date.now();
+      const rows = (
+        exceptId
+          ? this.db
+              .prepare("SELECT id FROM devices WHERE status = 'active' AND id != ?")
+              .all(exceptId)
+          : this.db.prepare("SELECT id FROM devices WHERE status = 'active'").all()
+      ) as Array<{ id: string }>;
+
+      if (rows.length === 0) return [];
+
+      if (exceptId) {
+        this.db
+          .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active' AND id != ?")
+          .run(now, exceptId);
+      } else {
+        this.db
+          .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active'")
+          .run(now);
+      }
+
+      return rows.map((r) => r.id);
+    });
+  }
+
+  isDeviceActive(id: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM devices WHERE id = ? AND status = 'active'")
+      .get(id);
+    return row !== undefined;
+  }
+
+  createPairingToken(input: { tokenHash: string; sasCode: string; expiresAt: number }): void {
+    this.db
+      .prepare(
+        'INSERT INTO pairing_tokens (token_hash, sas_code, expires_at, consumed_at) VALUES (?, ?, ?, NULL)',
+      )
+      .run(input.tokenHash, input.sasCode, input.expiresAt);
+  }
+
+  isPairingTokenValid(tokenHash: string, now: number = Date.now()): boolean {
+    const row = this.db
+      .prepare(
+        'SELECT 1 FROM pairing_tokens WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?',
+      )
+      .get(tokenHash, now);
+    return row !== undefined;
+  }
+
+  consumePairingToken(tokenHash: string, now: number = Date.now()): PairingTokenData | null {
+    return this.transaction(() => {
+      const info = this.db
+        .prepare(
+          'UPDATE pairing_tokens SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?',
+        )
+        .run(now, tokenHash, now);
+
+      if (info.changes !== 1) return null;
+
+      const row = this.db
+        .prepare('SELECT sas_code, expires_at FROM pairing_tokens WHERE token_hash = ?')
+        .get(tokenHash) as { sas_code: string; expires_at: number } | undefined;
+
+      if (!row) return null;
+      return { sasCode: row.sas_code, expiresAt: row.expires_at };
     });
   }
 
