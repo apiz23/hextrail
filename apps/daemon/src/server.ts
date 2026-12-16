@@ -71,6 +71,7 @@ export interface DaemonServerOptions {
   pairingFailureLimit?: number;
   pairingFailureWindowMs?: number;
   now?: () => number;
+  pushWake?: { wake(): Promise<boolean> | boolean };
 }
 
 interface WsClientState {
@@ -105,6 +106,7 @@ export class DaemonServer {
   private readonly pairingFailureLimit: number;
   private readonly pairingFailureWindowMs: number;
   private readonly now: () => number;
+  private readonly pushWake?: { wake(): Promise<boolean> | boolean };
 
   private httpServer: HttpServer | HttpsServer | null = null;
   private wss: WebSocketServer | null = null;
@@ -132,6 +134,7 @@ export class DaemonServer {
     this.pairingFailureLimit = options.pairingFailureLimit ?? 5;
     this.pairingFailureWindowMs = options.pairingFailureWindowMs ?? 300_000;
     this.now = options.now ?? (() => Date.now());
+    this.pushWake = options.pushWake;
 
     if (!isLoopbackHost(this.host) && !this.unsafeBind) {
       throw new Error(
@@ -998,6 +1001,13 @@ export class DaemonServer {
     for (const client of this.clients) {
       if (client.ws.readyState === WebSocket.OPEN) {
         client.ws.send(serialized);
+      }
+    }
+    if (this.pushWake && frame.type === 'event' && frame.kind === 'approval_requested') {
+      try {
+        void Promise.resolve(this.pushWake.wake()).catch(() => {});
+      } catch {
+        // Never block or fail event broadcast on push wake errors.
       }
     }
   }

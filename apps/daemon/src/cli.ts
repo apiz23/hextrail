@@ -8,6 +8,7 @@ import {
   encodePairingPayload,
   generateTlsMaterial,
 } from '@hextrail/crypto';
+import { PushWakeNotifier } from './push-wake.js';
 import { DaemonServer } from './server.js';
 import { DaemonStore } from './store.js';
 import { Supervisor } from './supervisor.js';
@@ -185,6 +186,29 @@ export async function runCli(argv: string[], signal?: AbortSignal): Promise<numb
       }
     }
 
+    const rawPushUrlFlag = getFlag(flags, 'push-url');
+    const rawPushTokenFlag = getFlag(flags, 'push-token');
+    const pushUrl =
+      rawPushUrlFlag ?? (process.env['HEXTRAIL_PUSH_WORKER_URL']?.trim() || undefined);
+    const pushToken =
+      rawPushTokenFlag ?? (process.env['HEXTRAIL_PUSH_WORKER_TOKEN']?.trim() || undefined);
+
+    let pushWake: PushWakeNotifier | undefined;
+    if (pushUrl !== undefined) {
+      if (!pushToken) {
+        console.error(
+          'Push wake requires --push-token or HEXTRAIL_PUSH_WORKER_TOKEN when --push-url / HEXTRAIL_PUSH_WORKER_URL is set.',
+        );
+        return 1;
+      }
+      try {
+        pushWake = new PushWakeNotifier({ url: pushUrl, token: pushToken });
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : 'Invalid push wake configuration');
+        return 1;
+      }
+    }
+
     const store = new DaemonStore(dbPath);
     const supervisor = new Supervisor({
       store,
@@ -201,6 +225,7 @@ export async function runCli(argv: string[], signal?: AbortSignal): Promise<numb
         unsafeBind,
         ...(tlsConfig ? { tls: tlsConfig } : {}),
         ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+        ...(pushWake ? { pushWake } : {}),
       });
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
@@ -462,7 +487,7 @@ function printHelp(): void {
 
 Usage:
   agentd tls init [--dir <path>] [--san-dns <list>] [--san-ip <list>]
-  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind] [--tls] [--tls-cert <path>] [--tls-key <path>] [--allowed-host <list>]
+  agentd start [--db <path>] [--host <ip>] [--port <n>] [--workspace <dir>] [--unsafe-bind] [--tls] [--tls-cert <path>] [--tls-key <path>] [--allowed-host <list>] [--push-url <url>] [--push-token <token>]
   agentd pair [--db <path>] [--url <https://...>] [--lan <https://...>] [--ttl <seconds>] [--cert <path> | --fp <sha256:...>]
   agentd pair pending [--db <path>]
   agentd pair approve <pairingId> [--db <path>]
@@ -470,7 +495,11 @@ Usage:
   agentd devices add <name> [--widget] [--db <path>]
   agentd devices list [--db <path>]
   agentd devices revoke <id> [--db <path>]
-  agentd threads list [--db <path>]`);
+  agentd threads list [--db <path>]
+
+Environment variables:
+  HEXTRAIL_PUSH_WORKER_URL    Optional content-free push wake worker URL (https://)
+  HEXTRAIL_PUSH_WORKER_TOKEN  Bearer token for push wake worker (recommended over --push-token)`);
 }
 
 const isMain =

@@ -5,7 +5,8 @@ event store, session supervisor, allow/ask/deny policy gate, and provider-native
 adapters.
 
 Spec: `docs/agent-monitor-design.md` · Contracts: `docs/agent-monitor-phase1-contract.md`,
-`docs/agent-monitor-phase2-contract.md`, `docs/agent-monitor-phase3-contract.md`
+`docs/agent-monitor-phase2-contract.md`, `docs/agent-monitor-phase3-contract.md`,
+`docs/agent-monitor-phase4-contract.md`
 
 ```
 pnpm --filter @hextrail/daemon build
@@ -23,5 +24,38 @@ node apps/daemon/dist/cli.js start
 Adapter unit tests use fake CLI child scripts over stdio (no real provider credentials
 or model calls in CI).
 
+### Optional real-CLI smoke test (uses your own quota)
+
+```bash
+pnpm --filter @hextrail/daemon build
+node apps/daemon/scripts/smoke-providers.mjs                 # all detected local CLIs
+node apps/daemon/scripts/smoke-providers.mjs --only claude   # claude | codex | opencode
+# Codex local config model override when the configured model is not available to your account:
+HEXTRAIL_SMOKE_CODEX_MODEL=gpt-6-luna node apps/daemon/scripts/smoke-providers.mjs --only codex
+```
+
+The smoke script runs a tiny `Reply with exactly: OK. Do not call any tools...` prompt in a
+temporary directory using the locally installed/authenticated `claude`, `codex`, or
+`opencode` CLI. It never prints raw model output, credentials, or tool payloads, and it is
+never run in CI.
+
 Security: binds 127.0.0.1 only; refuse other interfaces without `--unsafe-bind`.
 Auth failures deny (fail closed). No code/paths/secrets in `/api/summary`.
+
+## Push Wake (Optional)
+
+When configured, `agentd` sends a strictly content-free `{"wake":true}` signal to an
+optional `@hextrail/push-worker` endpoint whenever an approval is requested
+(`approval_requested`). No prompts, code, titles, paths, or commands leave the daemon.
+
+Setting credentials via environment variables is recommended over `--push-url` / `--push-token`
+CLI flags so the bearer token does not appear in process listings:
+
+```
+HEXTRAIL_PUSH_WORKER_URL=https://<worker>.workers.dev/v1/wake \
+HEXTRAIL_PUSH_WORKER_TOKEN=<token> \
+node apps/daemon/dist/cli.js start
+```
+
+Configuration fails closed: if a push URL is set without a token (or with a non-HTTPS URL
+outside loopback `127.0.0.1` / `localhost` / `[::1]`), `agentd start` exits with status 1.

@@ -27,6 +27,12 @@ export type {
 } from './adapters/types.js';
 export { runCli, defaultDbPath, defaultTlsDir } from './cli.js';
 export { handleToolCallPolicy, type PendingToolCall, type PolicyGateResult } from './policy-gate.js';
+export {
+  PushWakeNotifier,
+  isValidPushWakeUrl,
+  type PushWakeClient,
+  type PushWakeNotifierOptions,
+} from './push-wake.js';
 export { redactSecrets, redactValue } from './redact.js';
 export { DaemonServer, isLoopbackHost, type DaemonServerOptions } from './server.js';
 export {
