@@ -4,6 +4,10 @@ import {
   approvalRowSchema,
   deviceRowSchema,
   eventRowSchema,
+  pairExchangeRequestSchema,
+  pairExchangeResponseSchema,
+  pairPollRequestSchema,
+  pairPollResponseSchema,
   summaryResponseSchema,
   threadRowSchema,
   wsClientFrameSchema,
@@ -13,6 +17,10 @@ import type {
   ApprovalRow,
   DeviceRow,
   EventRow,
+  PairExchangeRequest,
+  PairExchangeResponse,
+  PairPollRequest,
+  PairPollResponse,
   SummaryResponse,
   ThreadRow,
   WsClientFrame,
@@ -111,6 +119,22 @@ export function parseApprovalRow(input: unknown): ApprovalRow {
 
 export function parseDeviceRow(input: unknown): DeviceRow {
   return parseWithSchema(deviceRowSchema, 'DeviceRow', input);
+}
+
+export function parsePairExchangeRequest(input: unknown): PairExchangeRequest {
+  return parseWithSchema(pairExchangeRequestSchema, 'PairExchangeRequest', input);
+}
+
+export function parsePairExchangeResponse(input: unknown): PairExchangeResponse {
+  return parseWithSchema(pairExchangeResponseSchema, 'PairExchangeResponse', input);
+}
+
+export function parsePairPollRequest(input: unknown): PairPollRequest {
+  return parseWithSchema(pairPollRequestSchema, 'PairPollRequest', input);
+}
+
+export function parsePairPollResponse(input: unknown): PairPollResponse {
+  return parseWithSchema(pairPollResponseSchema, 'PairPollResponse', input);
 }
 
 /* ---------- Non-throwing parsers ---------- */

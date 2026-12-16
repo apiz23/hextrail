@@ -3,9 +3,14 @@ import {
   approvalDecisionSchema,
   approvalRowSchema,
   approvalStatusSchema,
+  devicePublicKeySchema,
   deviceRowSchema,
   deviceStatusSchema,
   errorCodeSchema,
+  pairExchangeRequestSchema,
+  pairExchangeResponseSchema,
+  pairPollRequestSchema,
+  pairPollResponseSchema,
   eventKindSchema,
   eventRowSchema,
   helloFrameSchema,
@@ -29,9 +34,14 @@ import type {
   ApprovalDecision,
   ApprovalRow,
   ApprovalStatus,
+  DevicePublicKey,
   DeviceRow,
   DeviceStatus,
   ErrorCode,
+  PairExchangeRequest,
+  PairExchangeResponse,
+  PairPollRequest,
+  PairPollResponse,
   EventKind,
   EventRow,
   HelloFrame,
@@ -97,6 +107,26 @@ export function isApprovalRow(value: unknown): value is ApprovalRow {
 
 export function isDeviceRow(value: unknown): value is DeviceRow {
   return deviceRowSchema.safeParse(value).success;
+}
+
+export function isDevicePublicKey(value: unknown): value is DevicePublicKey {
+  return devicePublicKeySchema.safeParse(value).success;
+}
+
+export function isPairExchangeRequest(value: unknown): value is PairExchangeRequest {
+  return pairExchangeRequestSchema.safeParse(value).success;
+}
+
+export function isPairExchangeResponse(value: unknown): value is PairExchangeResponse {
+  return pairExchangeResponseSchema.safeParse(value).success;
+}
+
+export function isPairPollRequest(value: unknown): value is PairPollRequest {
+  return pairPollRequestSchema.safeParse(value).success;
+}
+
+export function isPairPollResponse(value: unknown): value is PairPollResponse {
+  return pairPollResponseSchema.safeParse(value).success;
 }
 
 export function isHelloFrame(value: unknown): value is HelloFrame {

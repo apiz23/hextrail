@@ -183,6 +183,45 @@ export interface PingFrame {
 
 export type WsServerFrame = AckFrame | ServerEventFrame | ReplayBatchFrame | PingFrame;
 
+/* ---------- Phase 2 pairing DTOs ---------- */
+
+export interface DevicePublicKey {
+  kty: 'EC';
+  crv: 'P-256';
+  x: string;
+  y: string;
+}
+
+export interface PairExchangeRequest {
+  pairToken: string;
+  deviceName: string;
+  devicePubKey: DevicePublicKey;
+}
+
+export interface PairExchangeResponse {
+  pairingId: string;
+  pollToken: string;
+  sasCode: string;
+  expiresAt: number;
+}
+
+export interface PairPollRequest {
+  pairingId: string;
+  pollToken: string;
+}
+
+export type PairPollResponse =
+  | { status: 'pending' }
+  | { status: 'rejected' }
+  | { status: 'expired' }
+  | {
+      status: 'paired';
+      deviceId: string;
+      bearerToken: string;
+      widgetToken: string;
+      hostName: string;
+    };
+
 /* ---------- Widget summary (design §6) ---------- */
 
 export interface SummaryItem {

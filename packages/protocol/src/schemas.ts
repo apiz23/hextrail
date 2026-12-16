@@ -10,7 +10,12 @@ import {
   THREAD_STATUSES,
   type AckFrame,
   type ApprovalRow,
+  type DevicePublicKey,
   type DeviceRow,
+  type PairExchangeRequest,
+  type PairExchangeResponse,
+  type PairPollRequest,
+  type PairPollResponse,
   type EventRow,
   type HelloFrame,
   type InterruptThreadFrame,
@@ -166,6 +171,46 @@ export const wsServerFrameSchema = z.discriminatedUnion('type', [
   replayBatchFrameSchema,
   pingFrameSchema,
 ]) satisfies z.ZodType<WsServerFrame>;
+
+/* ---------- Phase 2 pairing DTO schemas ---------- */
+
+export const devicePublicKeySchema = z.object({
+  kty: z.literal('EC'),
+  crv: z.literal('P-256'),
+  x: nonEmptyString,
+  y: nonEmptyString,
+}) satisfies z.ZodType<DevicePublicKey>;
+
+export const pairExchangeRequestSchema = z.object({
+  pairToken: nonEmptyString.max(512),
+  deviceName: nonEmptyString.max(64),
+  devicePubKey: devicePublicKeySchema,
+}) satisfies z.ZodType<PairExchangeRequest>;
+
+export const pairExchangeResponseSchema = z.object({
+  pairingId: nonEmptyString,
+  pollToken: nonEmptyString,
+  sasCode: z.string().regex(/^\d{4}$/),
+  expiresAt: nonNegativeInt,
+}) satisfies z.ZodType<PairExchangeResponse>;
+
+export const pairPollRequestSchema = z.object({
+  pairingId: nonEmptyString,
+  pollToken: nonEmptyString,
+}) satisfies z.ZodType<PairPollRequest>;
+
+export const pairPollResponseSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('pending') }),
+  z.object({ status: z.literal('rejected') }),
+  z.object({ status: z.literal('expired') }),
+  z.object({
+    status: z.literal('paired'),
+    deviceId: nonEmptyString,
+    bearerToken: nonEmptyString,
+    widgetToken: nonEmptyString,
+    hostName: nonEmptyString,
+  }),
+]) satisfies z.ZodType<PairPollResponse>;
 
 /* ---------- Widget summary schemas (design §6) ---------- */
 
