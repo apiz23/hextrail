@@ -5,15 +5,31 @@ import {
   DEVICE_STATUSES,
   ERROR_CODE_VALUES,
   EVENT_KINDS,
+  PAIR_CONFIRM_STATUSES,
+  PAIR_POLL_STATUSES,
   PROVIDERS,
   RISK_LEVELS,
   THREAD_STATUSES,
   type AckFrame,
+  type AdminPairConfirmRequest,
+  type AdminPairConfirmResponse,
+  type AdminPairPendingItem,
+  type AdminPairPendingResponse,
+  type AdminPairStartRequest,
+  type AdminPairStartResponse,
   type ApprovalRow,
   type DeviceRow,
+  type Ed25519PublicJwk,
   type EventRow,
   type HelloFrame,
   type InterruptThreadFrame,
+  type PairExchangePending,
+  type PairExchangeRequest,
+  type PairPollApprovedResponse,
+  type PairPollExpiredResponse,
+  type PairPollPendingResponse,
+  type PairPollRejectedResponse,
+  type PairPollResponse,
   type PingFrame,
   type ReplayBatchFrame,
   type ResolveApprovalFrame,
@@ -21,6 +37,7 @@ import {
   type ServerEventFrame,
   type SummaryItem,
   type SummaryResponse,
+  type T3PairPayload,
   type ThreadRow,
   type WsClientFrame,
   type WsServerFrame,
@@ -196,3 +213,162 @@ export const summaryResponseSchema = z.object({
   counts: summaryCountsSchema,
   items: z.array(summaryItemSchema),
 }) satisfies z.ZodType<SummaryResponse>;
+
+/* ---------- Phase 2: Pairing & device key schemas ---------- */
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s]/;
+const HTTPS_ORIGIN_RAW_RE = /^https:\/\/[^/?#@\\\s\u0000-\u001f\u007f]+(?:\/)?$/;
+const CANONICAL_32_BYTE_B64URL_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const SPKI_FINGERPRINT_RE = /^sha256:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const PAIR_TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const SAS_CODE_RE = /^\d{4}$/;
+
+function isValidHttpsOriginUrl(value: string): boolean {
+  if (value.length === 0 || value.length > 512 || CONTROL_OR_SPACE_RE.test(value)) {
+    return false;
+  }
+  if (!HTTPS_ORIGIN_RAW_RE.test(value)) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.hostname.length > 0 &&
+      url.hostname !== '0.0.0.0' &&
+      url.hostname !== '[::]' &&
+      url.hostname !== '::' &&
+      url.pathname === '/' &&
+      url.search === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+const httpsOriginUrlSchema = z
+  .string()
+  .refine(isValidHttpsOriginUrl, 'Expected an origin-only https:// URL without userinfo');
+
+const spkiFingerprintSchema = z
+  .string()
+  .regex(SPKI_FINGERPRINT_RE, 'Expected sha256:<canonical-base64url-32-bytes> SPKI fingerprint');
+
+const pairTokenSchema = z
+  .string()
+  .regex(PAIR_TOKEN_RE, 'Expected base64url pair token (32..256 chars)');
+
+const sasCodeSchema = z.string().regex(SAS_CODE_RE, 'Expected 4-digit SAS code');
+
+const deviceNameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine(
+    (v) => v.trim().length > 0 && !CONTROL_CHAR_RE.test(v),
+    'Device name must be 1..64 printable characters',
+  );
+
+const pairingQrUrlSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine(
+    (v) => v.startsWith('t3pair://v1?') && !CONTROL_OR_SPACE_RE.test(v) && !v.includes('\\'),
+    'Expected t3pair://v1?... QR URL',
+  );
+
+export const pairPollStatusSchema = z.enum(PAIR_POLL_STATUSES);
+export const pairConfirmStatusSchema = z.enum(PAIR_CONFIRM_STATUSES);
+
+export const ed25519PublicJwkSchema = z.object({
+  kty: z.literal('OKP'),
+  crv: z.literal('Ed25519'),
+  x: z.string().regex(CANONICAL_32_BYTE_B64URL_RE, 'Invalid Ed25519 public key x'),
+  d: z.never().optional(),
+}) satisfies z.ZodType<Ed25519PublicJwk>;
+
+export const t3PairPayloadSchema = z.object({
+  ts: httpsOriginUrlSchema,
+  lan: httpsOriginUrlSchema.nullable().optional(),
+  fp: spkiFingerprintSchema,
+  tok: pairTokenSchema,
+}) satisfies z.ZodType<T3PairPayload>;
+
+export const pairExchangeRequestSchema = z.object({
+  pairToken: pairTokenSchema,
+  deviceName: deviceNameSchema,
+  devicePubKey: ed25519PublicJwkSchema,
+}) satisfies z.ZodType<PairExchangeRequest>;
+
+export const pairExchangePendingSchema = z.object({
+  requestId: nonEmptyString,
+  sasCode: sasCodeSchema,
+  expiresAt: nonNegativeInt,
+}) satisfies z.ZodType<PairExchangePending>;
+
+export const pairPollPendingResponseSchema = z.object({
+  status: z.literal('pending'),
+}) satisfies z.ZodType<PairPollPendingResponse>;
+
+export const pairPollApprovedResponseSchema = z.object({
+  status: z.literal('approved'),
+  deviceId: nonEmptyString,
+  bearerToken: nonEmptyString,
+  widgetToken: nonEmptyString,
+  hostName: nonEmptyString,
+}) satisfies z.ZodType<PairPollApprovedResponse>;
+
+export const pairPollRejectedResponseSchema = z.object({
+  status: z.literal('rejected'),
+}) satisfies z.ZodType<PairPollRejectedResponse>;
+
+export const pairPollExpiredResponseSchema = z.object({
+  status: z.literal('expired'),
+}) satisfies z.ZodType<PairPollExpiredResponse>;
+
+export const pairPollResponseSchema = z.discriminatedUnion('status', [
+  pairPollPendingResponseSchema,
+  pairPollApprovedResponseSchema,
+  pairPollRejectedResponseSchema,
+  pairPollExpiredResponseSchema,
+]) satisfies z.ZodType<PairPollResponse>;
+
+export const adminPairStartRequestSchema = z.object({
+  tailscaleUrl: httpsOriginUrlSchema.optional(),
+  lanUrl: httpsOriginUrlSchema.optional(),
+}) satisfies z.ZodType<AdminPairStartRequest>;
+
+export const adminPairStartResponseSchema = z.object({
+  pairingId: nonEmptyString,
+  qrUrl: pairingQrUrlSchema,
+  sasCode: sasCodeSchema,
+  expiresAt: nonNegativeInt,
+  fingerprint: spkiFingerprintSchema,
+}) satisfies z.ZodType<AdminPairStartResponse>;
+
+export const adminPairPendingItemSchema = z.object({
+  requestId: nonEmptyString,
+  deviceName: deviceNameSchema,
+  sasCode: sasCodeSchema,
+  createdAt: nonNegativeInt,
+  expiresAt: nonNegativeInt,
+}) satisfies z.ZodType<AdminPairPendingItem>;
+
+export const adminPairPendingResponseSchema = z.object({
+  pending: z.array(adminPairPendingItemSchema),
+}) satisfies z.ZodType<AdminPairPendingResponse>;
+
+export const adminPairConfirmRequestSchema = z.object({
+  requestId: nonEmptyString,
+  approve: z.boolean(),
+}) satisfies z.ZodType<AdminPairConfirmRequest>;
+
+export const adminPairConfirmResponseSchema = z.object({
+  resolved: z.literal(true),
+  status: pairConfirmStatusSchema,
+}) satisfies z.ZodType<AdminPairConfirmResponse>;

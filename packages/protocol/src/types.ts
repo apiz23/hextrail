@@ -200,3 +200,97 @@ export interface SummaryResponse {
   counts: { waitingApproval: number; running: number; error: number; idle: number };
   items: SummaryItem[];
 }
+
+/* ---------- Phase 2: Pairing & device key payloads ---------- */
+
+export const PAIR_POLL_STATUSES = ['pending', 'approved', 'rejected', 'expired'] as const;
+export type PairPollStatus = (typeof PAIR_POLL_STATUSES)[number];
+
+export const PAIR_CONFIRM_STATUSES = ['approved', 'rejected'] as const;
+export type PairConfirmStatus = (typeof PAIR_CONFIRM_STATUSES)[number];
+
+export interface Ed25519PublicJwk {
+  kty: 'OKP';
+  crv: 'Ed25519';
+  x: string;
+}
+
+export interface T3PairPayload {
+  ts: string;
+  lan?: string | null;
+  fp: string;
+  tok: string;
+}
+
+export interface PairExchangeRequest {
+  pairToken: string;
+  deviceName: string;
+  devicePubKey: Ed25519PublicJwk;
+}
+
+export interface PairExchangePending {
+  requestId: string;
+  sasCode: string;
+  expiresAt: number;
+}
+
+export interface PairPollPendingResponse {
+  status: 'pending';
+}
+
+export interface PairPollApprovedResponse {
+  status: 'approved';
+  deviceId: string;
+  bearerToken: string;
+  widgetToken: string;
+  hostName: string;
+}
+
+export interface PairPollRejectedResponse {
+  status: 'rejected';
+}
+
+export interface PairPollExpiredResponse {
+  status: 'expired';
+}
+
+export type PairPollResponse =
+  | PairPollPendingResponse
+  | PairPollApprovedResponse
+  | PairPollRejectedResponse
+  | PairPollExpiredResponse;
+
+export interface AdminPairStartRequest {
+  tailscaleUrl?: string;
+  lanUrl?: string;
+}
+
+export interface AdminPairStartResponse {
+  pairingId: string;
+  qrUrl: string;
+  sasCode: string;
+  expiresAt: number;
+  fingerprint: string;
+}
+
+export interface AdminPairPendingItem {
+  requestId: string;
+  deviceName: string;
+  sasCode: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface AdminPairPendingResponse {
+  pending: AdminPairPendingItem[];
+}
+
+export interface AdminPairConfirmRequest {
+  requestId: string;
+  approve: boolean;
+}
+
+export interface AdminPairConfirmResponse {
+  resolved: true;
+  status: PairConfirmStatus;
+}
