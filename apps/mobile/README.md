@@ -6,7 +6,7 @@ Read-only Expo / React Native phone companion for monitoring local coding agent 
 
 This app is strictly a **view-only monitor** with **no remote control**:
 
-- **Observed:** Live WebSocket event stream (`replay_batch`, `event`, `ping`, `ack`), derived thread status counts and pinned sort order (`waiting_approval > running > error > idle > interrupted > archived`), unified diffs, connection state (`LAN`, `Tailscale`, `Reconnecting`, `Host Asleep`), and read-only pending host approval indicators (`Waiting for host approval`).
+- **Observed:** Read-only usage statistics (`GET /api/stats?days=1|7|30` with Bearer + DPoP), live WebSocket event stream (`replay_batch`, `event`, `ping`, `ack`), derived thread status counts and pinned sort order (`waiting_approval > running > error > idle > interrupted > archived`), unified diffs, connection state (`LAN`, `Tailscale`, `Reconnecting`, `Host Asleep`), and read-only pending host approval indicators (`Waiting for host approval`).
 - **Not supported from mobile:** Sending prompts (`send_prompt`), resolving approvals (`resolve_approval`), or interrupting threads (`interrupt_thread`). Approvals and session control are handled directly on the host machine or in T3 Code.
 
 ## Pairing
@@ -19,9 +19,10 @@ This app is strictly a **view-only monitor** with **no remote control**:
 ## Screens
 
 - **Pairing (`PairingScreen`)**: QR code scanner, manual `t3pair://v1` URI fallback, endpoint probing, and 4-digit SAS confirmation.
-- **Threads (`ThreadsScreen`)**: Live read-only thread list with status counts (`Approval`, `Running`, `Error`, `Idle`), connection pill, pull-to-refresh, and pending host approval counts.
+- **Stats (`StatsScreen`, default home after boot/pairing)**: Read-only usage monitor querying `GET /api/stats?days=1|7|30` (`Today`, `7d`, `30d`) with Bearer + ECDSA P-256 DPoP. Displays estimated/reported spend, total tokens, cache hit rate, turns, token/activity breakdown (input/output/cache read/cache write, tool calls, approvals, errors), provider share bars, daily token mini-chart (`7d`/`30d`), top models (with unpriced model badges/note), top tools, and live thread/approval link to `Threads`.
+- **Threads (`ThreadsScreen`)**: Live read-only thread list with status counts (`Approval`, `Running`, `Error`, `Idle`), connection pill, pull-to-refresh, pending host approval counts, and `Stats` navigation back to home.
 - **Thread Detail (`ThreadDetailScreen`)**: Read-only `Stream` | `Diff (N files)` segmented viewer, parsed unified diff cards, and a view-only `Waiting for host approval` indicator when approvals are pending on the host.
-- **Settings (`SettingsScreen`)**: Read-only monitor scope info, connection & TLS SPKI pinning diagnostics, manual WebSocket reconnect, re-pair flow, and local device revoke/key wipe.
+- **Settings (`SettingsScreen`)**: Read-only monitor scope info, connection & TLS SPKI pinning diagnostics, manual WebSocket reconnect, re-pair flow, local device revoke/key wipe, and back/Stats navigation.
 
 ## Development & Test Commands
 
@@ -31,7 +32,7 @@ Run from the repository root (without running `pnpm install` if workspace deps a
 # Type-check mobile TypeScript sources
 pnpm --filter @hextrail/mobile typecheck
 
-# Run unit tests (DPoP, pairing URI/client, probe, storage, WS controller, diff parser)
+# Run unit tests (DPoP, pairing URI/client, probe, stats, storage, WS controller, diff parser)
 pnpm --filter @hextrail/mobile test
 
 # Start Expo dev server

@@ -23,6 +23,7 @@ export interface ThreadsScreenProps {
   onRefresh: () => void;
   onReconnect: () => void;
   onSelectThread: (threadId: string) => void;
+  onOpenStats: () => void;
   onOpenSettings: () => void;
 }
 
@@ -73,6 +74,7 @@ export function ThreadsScreen({
   onRefresh,
   onReconnect,
   onSelectThread,
+  onOpenStats,
   onOpenSettings,
 }: ThreadsScreenProps) {
   const pill = useMemo(() => deriveConnectionPill(state), [state]);
@@ -139,6 +141,9 @@ export function ThreadsScreen({
         </View>
 
         <View style={styles.topActions}>
+          <Pressable onPress={onOpenStats} style={styles.actionChip}>
+            <Text style={styles.actionChipText}>Stats</Text>
+          </Pressable>
           {pill === 'Reconnecting' || pill === 'Host Asleep' ? (
             <Pressable onPress={onReconnect} style={styles.actionChip}>
               <Text style={styles.actionChipText}>Reconnect</Text>

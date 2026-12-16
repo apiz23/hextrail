@@ -7,7 +7,9 @@ import { COLORS, MONO_FONT } from '../theme.js';
 export interface SettingsScreenProps {
   credentials: PairedCredentials | null;
   wsState: WsControllerState;
+  backLabel?: string;
   onBack: () => void;
+  onOpenStats?: () => void;
   onReconnect: () => void;
   onRepair: () => void;
   onRevokeLocal: () => Promise<void> | void;
@@ -32,7 +34,9 @@ function DiagRow({ label, value, mono = false }: { label: string; value: string;
 export function SettingsScreen({
   credentials,
   wsState,
+  backLabel = 'Stats',
   onBack,
+  onOpenStats,
   onReconnect,
   onRepair,
   onRevokeLocal,
@@ -58,9 +62,16 @@ export function SettingsScreen({
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
         <Pressable onPress={onBack} style={styles.backButton}>
-          <Text style={styles.backButtonText}>‹ Threads</Text>
+          <Text style={styles.backButtonText}>‹ {backLabel}</Text>
         </Pressable>
-        <Text style={styles.title}>Host Diagnostics & Settings</Text>
+        <Text style={styles.title} numberOfLines={1}>
+          Host Diagnostics & Settings
+        </Text>
+        {onOpenStats && backLabel !== 'Stats' ? (
+          <Pressable onPress={onOpenStats} style={styles.statsChip}>
+            <Text style={styles.statsChipText}>Stats</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -68,7 +79,7 @@ export function SettingsScreen({
           <Text style={styles.cardLabel}>MONITOR MODE</Text>
           <DiagRow label="Access Scope" value="Read-only monitor (view-only, no remote control)" />
           <Text style={styles.footnote}>
-            Observes live thread events, unified diffs, and pending host approval counts.
+            Observes usage stats, live thread events, unified diffs, and pending host approval counts.
             Approvals, prompts, and interrupts remain controlled on the host or in T3 Code.
           </Text>
         </View>
@@ -176,9 +187,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
+    flex: 1,
     color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: '700',
+  },
+  statsChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+  },
+  statsChipText: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: '600',
   },
   content: {
     padding: 16,

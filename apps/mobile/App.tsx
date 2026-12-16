@@ -16,15 +16,17 @@ import {
 } from './src/lib/ws-controller.js';
 import { PairingScreen } from './src/screens/PairingScreen.js';
 import { SettingsScreen } from './src/screens/SettingsScreen.js';
+import { StatsScreen } from './src/screens/StatsScreen.js';
 import { ThreadDetailScreen } from './src/screens/ThreadDetailScreen.js';
 import { ThreadsScreen } from './src/screens/ThreadsScreen.js';
 import { COLORS } from './src/theme.js';
 
 type Route =
   | { name: 'Pairing' }
+  | { name: 'Stats' }
   | { name: 'Threads' }
   | { name: 'ThreadDetail'; threadId: string }
-  | { name: 'Settings' };
+  | { name: 'Settings'; returnTo?: 'Stats' | 'Threads' };
 
 function normalizeBaseUrl(url: string): string {
   return url.replace(/\/+$/, '');
@@ -46,6 +48,7 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'Pairing' });
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [statsRefreshKey, setStatsRefreshKey] = useState(0);
 
   const wsRef = useRef<WsController | null>(null);
   if (!wsRef.current) {
@@ -174,7 +177,7 @@ export default function App() {
       if (cancelled) return;
       if (loaded) {
         setCredentials(loaded);
-        setRoute({ name: 'Threads' });
+        setRoute({ name: 'Stats' });
         setBooting(false);
         void widgetBridgeRef.current?.syncFromCredentials(loaded);
         void connectWithCredentials(loaded);
@@ -195,7 +198,7 @@ export default function App() {
       wsRef.current!.reset();
       setCredentials(nextCreds);
       setNotice(null);
-      setRoute({ name: 'Threads' });
+      setRoute({ name: 'Stats' });
       await connectWithCredentials(nextCreds, probe);
     },
     [connectWithCredentials],
@@ -204,6 +207,7 @@ export default function App() {
   const handleRefresh = useCallback(() => {
     if (!credentials) return;
     setRefreshing(true);
+    setStatsRefreshKey((k) => k + 1);
     void widgetBridgeRef.current?.reload();
     void connectWithCredentials(credentials).finally(() => {
       setRefreshing(false);
@@ -213,6 +217,7 @@ export default function App() {
   const handleReconnect = useCallback(() => {
     if (!credentials) return;
     wsRef.current!.reconnectNow();
+    setStatsRefreshKey((k) => k + 1);
     void widgetBridgeRef.current?.reload();
     if (wsState.endpointUrl) {
       void hydrateFromHost(credentials, wsState.endpointUrl);
@@ -246,8 +251,18 @@ export default function App() {
       {route.name === 'Pairing' ? (
         <PairingScreen
           onPaired={handlePaired}
-          onCancel={credentials ? () => setRoute({ name: 'Threads' }) : undefined}
+          onCancel={credentials ? () => setRoute({ name: 'Stats' }) : undefined}
           notice={notice}
+        />
+      ) : route.name === 'Stats' ? (
+        <StatsScreen
+          credentials={credentials}
+          baseUrl={wsState.endpointUrl ?? credentials?.tsUrl ?? ''}
+          wsState={wsState}
+          refreshKey={statsRefreshKey}
+          onOpenThreads={() => setRoute({ name: 'Threads' })}
+          onOpenSettings={() => setRoute({ name: 'Settings', returnTo: 'Stats' })}
+          onReconnect={handleReconnect}
         />
       ) : route.name === 'Threads' ? (
         <ThreadsScreen
@@ -256,7 +271,8 @@ export default function App() {
           onRefresh={handleRefresh}
           onReconnect={handleReconnect}
           onSelectThread={(threadId) => setRoute({ name: 'ThreadDetail', threadId })}
-          onOpenSettings={() => setRoute({ name: 'Settings' })}
+          onOpenStats={() => setRoute({ name: 'Stats' })}
+          onOpenSettings={() => setRoute({ name: 'Settings', returnTo: 'Threads' })}
         />
       ) : route.name === 'ThreadDetail' ? (
         <ThreadDetailScreen
@@ -270,7 +286,11 @@ export default function App() {
         <SettingsScreen
           credentials={credentials}
           wsState={wsState}
-          onBack={() => setRoute({ name: 'Threads' })}
+          backLabel={route.returnTo === 'Threads' ? 'Threads' : 'Stats'}
+          onBack={() =>
+            setRoute(route.returnTo === 'Threads' ? { name: 'Threads' } : { name: 'Stats' })
+          }
+          onOpenStats={() => setRoute({ name: 'Stats' })}
           onReconnect={handleReconnect}
           onRepair={() => setRoute({ name: 'Pairing' })}
           onRevokeLocal={handleRevokeLocal}
