@@ -1,0 +1,158 @@
+"use client";
+
+import { Tabs as TabsPrimitive } from "radix-ui";
+import {
+  Activity,
+  GitCompareArrows,
+  Route,
+  Smartphone,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
+
+import { cn } from "@/lib/utils";
+
+interface ShowcaseScreen {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  url: string;
+  badge: string;
+  image: string;
+  alt: string;
+  title: string;
+  description: string;
+}
+
+const SCREENS: readonly ShowcaseScreen[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    icon: Activity,
+    url: "127.0.0.1:3737/overview",
+    badge: "Last 7 days",
+    image: "/screenshots/overview.png",
+    alt: "Hextrail dashboard overview showing trace activity, token and cache totals, estimated cost, status breakdown, and a daily budget guardrail.",
+    title: "Spend, cache, and health on one screen.",
+    description:
+      "Token and cache totals, estimated USD cost, error rate, p95 latency, status breakdown, and a local daily budget guardrail — all computed from rows in your SQLite file.",
+  },
+  {
+    id: "traces",
+    label: "Trace waterfall",
+    icon: Route,
+    url: "127.0.0.1:3737/traces?trace=…",
+    badge: "6 spans · 84.2s",
+    image: "/screenshots/traces.png",
+    alt: "Trace detail drawer in Hextrail showing a span waterfall for a fix-auth-middleware run with an expanded LLM span listing model, token, cache, and cost attributes.",
+    title: "Open a trace and every span lines up.",
+    description:
+      "Inspect nested agent, LLM, tool, and retriever spans with timing bars, model usage, cache reads, estimated cost, error payloads, exports, and side-by-side diffs.",
+  },
+  {
+    id: "skills",
+    label: "Skills Hub",
+    icon: GitCompareArrows,
+    url: "127.0.0.1:3737/skills",
+    badge: "8 skills · 1 drift",
+    image: "/screenshots/skills.png",
+    alt: "Hextrail Skills Hub showing detected local providers, skills per provider chart, drift counts, and bulk sync controls.",
+    title: "One SKILL.md inventory across providers.",
+    description:
+      "Scan Claude Code, Codex, Antigravity, Shared Agents, Cursor, OpenCode, and the current repo. Spot content drift and missing placements, compare diffs, and sync non-destructively.",
+  },
+  {
+    id: "monitor",
+    label: "Agent monitor",
+    icon: Smartphone,
+    url: "agentd · TLS 1.3 + DPoP",
+    badge: "Phase 2 MVP · widgets preview",
+    image: "/screenshots/agent-widget.png",
+    alt: "Hextrail agent monitor preview: phone thread list with a Tailscale/LAN connection pill, medium and small home-screen widget previews showing 1 needs approval and 2 running, and a thread detail with an approve or reject approval bar.",
+    title: "Local daemon on the host. Remote control in your pocket.",
+    description:
+      "agentd runs coding agents behind a local allow/ask/deny policy gate and streams threads to one paired phone over Tailscale or opt-in LAN. The mobile MVP is implemented; native home-screen widgets are shown as a Phase 3 preview backed by agentd's read-only summary endpoint.",
+  },
+];
+
+export function ProductShowcase() {
+  return (
+    <TabsPrimitive.Root
+      defaultValue="overview"
+      className="flex flex-col gap-1"
+    >
+      <TabsPrimitive.List
+        aria-label="Product screenshots"
+        className="inline-flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-card p-1 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {SCREENS.map((screen) => {
+          const Icon = screen.icon;
+          return (
+            <TabsPrimitive.Trigger
+              key={screen.id}
+              value={screen.id}
+              className={cn(
+                "inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
+              )}
+            >
+              <Icon aria-hidden="true" className="size-3.5" />
+              {screen.label}
+            </TabsPrimitive.Trigger>
+          );
+        })}
+      </TabsPrimitive.List>
+
+      {SCREENS.map((screen, index) => (
+        <TabsPrimitive.Content
+          key={screen.id}
+          value={screen.id}
+          className="mt-5 overflow-hidden rounded-xl border border-border bg-card shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="flex shrink-0 items-center gap-1.5"
+              >
+                <span className="size-2.5 rounded-full bg-destructive/60" />
+                <span className="size-2.5 rounded-full bg-warning/60" />
+                <span className="size-2.5 rounded-full bg-success/60" />
+              </span>
+              <Terminal
+                aria-hidden="true"
+                className="ml-1 size-3.5 shrink-0 text-primary"
+              />
+              <span className="truncate text-foreground">{screen.url}</span>
+            </div>
+            <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] text-muted-foreground">
+              {screen.badge}
+            </span>
+          </div>
+
+          <div className="bg-background">
+            {/* Screenshots are static PNG captures from the local app and demo agent monitor. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={screen.image}
+              alt={screen.alt}
+              width={1440}
+              height={900}
+              loading={index === 0 ? "eager" : "lazy"}
+              decoding="async"
+              className="block h-auto w-full"
+            />
+          </div>
+
+          <div className="border-t border-border px-4 py-4 sm:px-5">
+            <h3 className="text-base font-semibold tracking-tight text-foreground sm:text-lg">
+              {screen.title}
+            </h3>
+            <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              {screen.description}
+            </p>
+          </div>
+        </TabsPrimitive.Content>
+      ))}
+    </TabsPrimitive.Root>
+  );
+}

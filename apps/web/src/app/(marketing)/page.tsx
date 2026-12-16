@@ -2,12 +2,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
+  BookOpen,
+  Bot,
   Check,
   Coins,
   Database,
   GitCompare,
+  GitPullRequest,
   Lock,
   ShieldCheck,
+  Smartphone,
+  Star,
   Terminal,
 } from "lucide-react";
 
@@ -15,6 +20,7 @@ import {
   CopyCommandButton,
   LandingCodeTabs,
 } from "@/components/landing/landing-code-tabs";
+import { ProductShowcase } from "@/components/landing/product-showcase";
 import {
   PROVIDER_META,
   ProviderLogo,
@@ -24,22 +30,40 @@ import { TracePreviewFrame } from "@/components/landing/trace-preview-frame";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+const REPO_URL = "https://github.com/apiz23/hextrail";
+const CONTRIBUTING_URL = `${REPO_URL}/blob/main/CONTRIBUTING.md`;
+const GOOD_FIRST_ISSUES_URL = `${REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`;
+const MONITOR_DESIGN_URL = `${REPO_URL}/blob/main/docs/agent-monitor-design.md`;
+
 export const metadata: Metadata = {
-  title: "See every agent step and token",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
+  ),
+  title: "See every agent step, token, and approval",
   description:
-    "100% local-first AI agent observability on SQLite. Track Claude Code, Codex, Antigravity, Gemini CLI, and custom SDK runs with zero cloud telemetry.",
+    "100% local-first AI agent observability and a local agent monitor on SQLite. Trace Claude Code, Codex, Antigravity, Gemini CLI, SDK, and OTLP runs; gate tool calls with agentd; pair a mobile companion over Tailscale or LAN.",
   openGraph: {
-    title: "See every agent step and token",
+    title: "See every agent step, token, and approval",
     description:
-      "Local-first AI agent observability on SQLite. Traces, token spend, cache, and SKILL.md drift stay on your machine.",
+      "Local-first AI agent observability on SQLite plus agentd: a policy-gated local daemon, paired mobile companion, and home-screen widget preview. Zero accounts, zero outbound telemetry.",
     type: "website",
     siteName: "Hextrail",
+    url: "/",
+    images: [
+      {
+        url: "/screenshots/landing.png",
+        width: 1440,
+        height: 900,
+        alt: "Hextrail landing page — local-first AI agent observability and agent monitor.",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "See every agent step and token",
+    title: "See every agent step, token, and approval",
     description:
-      "Local-first AI agent observability on SQLite. Traces, token spend, cache, and SKILL.md drift stay on your machine.",
+      "Local-first AI agent observability on SQLite plus agentd: a policy-gated local daemon, paired mobile companion, and home-screen widget preview.",
+    images: ["/screenshots/landing.png"],
   },
 };
 
@@ -68,15 +92,15 @@ const SKILLS_DRIFT = [
 const STEPS = [
   {
     title: "Boot it locally",
-    body: "Run npx hextrail. The standalone server opens on 127.0.0.1:3737 and writes to ~/.hextrail/hextrail.db.",
+    body: "Run npx hextrail. The standalone server opens on 127.0.0.1:3737 and writes to ~/.hextrail/hextrail.db. Build agentd when you want live policy gates and phone approvals.",
   },
   {
     title: "It picks up your sessions",
-    body: "Startup sync imports Claude Code, Codex, Antigravity, and Gemini CLI logs. SKILL.md files are scanned across every provider.",
+    body: "Startup sync imports Claude Code, Codex, Antigravity, and Gemini CLI logs. SKILL.md files are scanned across every provider, and agentd keeps live threads in ~/.hextrail/agentd.db.",
   },
   {
-    title: "Read the flight recorder",
-    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then fix the agent run.",
+    title: "Read the recorder, approve from your phone",
+    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then approve or reject a paused tool call from the paired mobile companion.",
   },
 ] as const;
 
@@ -124,7 +148,61 @@ const AGENT_SOURCES: readonly AgentSource[] = [
     tag: "SDK / OTLP",
     logos: [],
   },
+  {
+    name: "Agent monitor (agentd)",
+    detail:
+      "Shell-supervised threads behind an allow/ask/deny policy gate, streamed to a paired phone.",
+    tag: "Daemon · Phase 2",
+    logos: [],
+  },
 ];
+
+const MONITOR_FEATURES = [
+  {
+    icon: ShieldCheck,
+    title: "Policy gate before exec",
+    body: "allow / ask / deny rules run before a tool call, workspace containment is checked with realpath, and approvals bind to a single-use action hash.",
+  },
+  {
+    icon: Lock,
+    title: "Pair once, revoke instantly",
+    body: "A 60-second single-use QR payload plus a 4-digit SAS confirmation pairs one phone. TLS 1.3 SPKI pinning and DPoP-signed requests replace any cloud relay.",
+  },
+  {
+    icon: Smartphone,
+    title: "Phone companion MVP",
+    body: "The Expo/React Native app streams threads over WSS, shows unified mobile diffs, and gates high-risk commands behind biometric confirm.",
+  },
+  {
+    icon: Bot,
+    title: "Home-screen widgets preview",
+    body: "Small 2×2 and medium 4×2 layouts show approval and running counts from agentd's read-only status:read summary endpoint. Native widgets are Phase 3.",
+  },
+] as const;
+
+const CONTRIBUTOR_LINKS = [
+  {
+    icon: Star,
+    title: "GitHub repository",
+    body: "Explore the monorepo, star the project, and follow releases for the CLI, SDK, and agent monitor.",
+    cta: "Open on GitHub",
+    href: REPO_URL,
+  },
+  {
+    icon: GitPullRequest,
+    title: "Good first issues",
+    body: "Pick up a scoped issue across the dashboard, daemon, policy, crypto, mobile app, or docs.",
+    cta: "Browse issues",
+    href: GOOD_FIRST_ISSUES_URL,
+  },
+  {
+    icon: BookOpen,
+    title: "Contributing guide",
+    body: "Local setup, repo structure, test expectations, coding conventions, and the pull-request checklist.",
+    cta: "Read CONTRIBUTING.md",
+    href: CONTRIBUTING_URL,
+  },
+] as const;
 
 const NEVER_STORED = [
   "Raw user prompts",
@@ -156,6 +234,11 @@ const PROMISES = [
     title: "Zero outbound telemetry",
     body: "No analytics call home, no hosted ingest, no account. Optionally lock the dashboard behind HEXTRAIL_PASSWORD.",
   },
+  {
+    icon: Smartphone,
+    title: "Pair a phone to your daemon, not a cloud",
+    body: "agentd binds loopback by default, pins TLS SPKI from the QR payload, signs device requests with a P-256 key, and keeps code, credentials, and policy on your host.",
+  },
 ] as const;
 
 const SOLO_FEATURES = [
@@ -164,6 +247,7 @@ const SOLO_FEATURES = [
   "Pure node:sqlite at ~/.hextrail/hextrail.db",
   "Automatic Claude Code, Codex & Antigravity sync",
   "Skills Hub with SKILL.md drift diff",
+  "Local agentd daemon + paired phone companion (Phase 2)",
 ] as const;
 
 const SELF_HOSTED_FEATURES = [
@@ -172,6 +256,7 @@ const SELF_HOSTED_FEATURES = [
   "POST /api/v1/traces & OTLP/HTTP JSON",
   "SHA-256 hashed project API keys",
   "Fixed-window SQLite rate limiting",
+  "Direct phone pairing over Tailscale or LAN (no cloud relay)",
 ] as const;
 
 const FAQS = [
@@ -199,6 +284,14 @@ const FAQS = [
     q: "How do I instrument my own agent?",
     a: "Use the zero-dependency @hextrail/sdk for TypeScript agents, or POST OpenTelemetry JSON to /api/v1/otlp/v1/traces. Ingest is idempotent on (project, traceId), so retries are safe.",
   },
+  {
+    q: "Is there a mobile app or home-screen widget?",
+    a: "Yes to the mobile MVP: the Expo/React Native companion pairs with the local agentd daemon using QR + a 4-digit SAS, streams threads and diffs over WSS, and supports biometric approve/reject. Native home-screen widgets are still a Phase 3 preview; the read-only status:read summary endpoint they will use already ships in agentd.",
+  },
+  {
+    q: "Does the agent monitor need a cloud relay or accounts?",
+    a: "No. agentd binds 127.0.0.1 by default and refuses non-loopback binds without an explicit flag. Remote pairing uses TLS 1.3 with SPKI pinning over direct Tailscale WireGuard (recommended) or opt-in LAN, plus DPoP-style device signing and a single-device model where re-pairing or revoking closes old sessions. There is no creator backend and no user account.",
+  },
 ] as const;
 
 const DRIFT_TONE: Record<string, string> = {
@@ -219,15 +312,19 @@ export default function LandingPage() {
 
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
-            <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
-              See every agent step and token.
+            <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.1rem]">
+              See every agent step, token, and approval.
             </h1>
 
             <p className="mx-auto mt-6 max-w-2xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-              Hextrail is a local-first flight recorder for AI coding agents.
-              Watch traces, cache hits, spend, failures, and SKILL.md drift land
-              in SQLite — with zero accounts, zero Docker, and zero outbound
-              telemetry.
+              Hextrail is a local-first flight recorder and agent monitor for AI
+              coding agents. Trace Claude Code, Codex, Antigravity, Gemini CLI,
+              and custom runs in SQLite, gate risky tool calls with the local{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
+                agentd
+              </code>{" "}
+              daemon, and approve them from a paired phone over Tailscale or LAN
+              — with zero accounts and zero outbound telemetry.
             </p>
 
             <div className="mx-auto mt-9 max-w-2xl rounded-xl border border-border bg-card p-2 text-left shadow-md">
@@ -290,7 +387,7 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <dl className="mx-auto mt-10 hidden w-full max-w-3xl grid-cols-3 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid">
+          <dl className="mx-auto mt-10 hidden w-full max-w-4xl grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid lg:grid-cols-4">
             <div className="bg-background px-4 py-3 text-left">
               <dt className="text-[13px] font-medium text-foreground">
                 Local SQLite
@@ -301,10 +398,10 @@ export default function LandingPage() {
             </div>
             <div className="bg-background px-4 py-3 text-left">
               <dt className="text-[13px] font-medium text-foreground">
-                No accounts
+                Agent monitor
               </dt>
               <dd className="mt-1 text-sm text-muted-foreground">
-                Opens on localhost with zero login.
+                Local agentd daemon + paired phone companion.
               </dd>
             </div>
             <div className="bg-background px-4 py-3 text-left">
@@ -315,26 +412,286 @@ export default function LandingPage() {
                 Bring any agent runtime you already run.
               </dd>
             </div>
+            <div className="bg-background px-4 py-3 text-left">
+              <dt className="text-[13px] font-medium text-foreground">
+                No accounts
+              </dt>
+              <dd className="mt-1 text-sm text-muted-foreground">
+                Opens on localhost with zero login.
+              </dd>
+            </div>
           </dl>
+
+          <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-center gap-x-6 gap-y-2 text-center text-sm text-muted-foreground sm:flex-row">
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Star aria-hidden="true" className="size-4 text-primary" />
+              Open source on GitHub
+            </a>
+            <span aria-hidden="true" className="hidden text-border sm:inline">
+              /
+            </span>
+            <a
+              href={CONTRIBUTING_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <BookOpen aria-hidden="true" className="size-4" />
+              Contributing guide
+            </a>
+            <span aria-hidden="true" className="hidden text-border sm:inline">
+              /
+            </span>
+            <span className="font-mono text-xs">MIT licensed · PRs welcome</span>
+          </div>
         </div>
       </section>
 
-      {/* Product frame */}
+      {/* Visual product showcase */}
+      <section id="showcase">
+        <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                Product tour
+              </p>
+              <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+                One local control plane. Four views.
+              </h2>
+            </div>
+            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+              Real screenshots of the local dashboard, trace waterfall, and
+              Skills Hub, plus the agent monitor phone and widget preview.
+              Demo data shown.
+            </p>
+          </div>
+
+          <div className="mt-8">
+            <ProductShowcase />
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive product frame */}
       <section id="product">
         <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-              The whole run, one screen.
+              Click any span. See the whole run.
             </h2>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
-              Span waterfalls, attributes, cache, and cost — the exact view the
-              local server opens.
+              Interactive preview: pick a span in the waterfall to inspect
+              tokens, cache, cost, and redacted attributes.
             </p>
           </div>
 
           <div className="mt-8">
             <TracePreviewFrame />
           </div>
+        </div>
+      </section>
+
+      {/* Agent monitor */}
+      <section id="monitor" className="bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
+          <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
+            <div className="lg:col-span-7">
+              <Badge
+                variant="outline"
+                className="gap-2 rounded-full bg-background font-mono text-[11px] font-medium text-muted-foreground"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-success"
+                />
+                Agent monitor · Phase 2 MVP
+              </Badge>
+              <h2 className="mt-5 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+                The control plane stays on your machine. The remote control
+                fits in your pocket.
+              </h2>
+              <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground">
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                  agentd
+                </code>{" "}
+                is a local-first daemon that supervises coding agent threads in
+                SQLite WAL, pauses tool calls for approval under an allow / ask
+                / deny policy, and streams events to one paired phone. The phone
+                is a thin viewer and remote — code, git repos, provider
+                credentials, and policy never leave the host. No creator
+                backend, no accounts, no cloud code relay.
+              </p>
+
+              <ul className="mt-6 space-y-3 border-t border-border pt-5 text-base text-muted-foreground">
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Direct transport over Tailscale WireGuard (recommended) or
+                    opt-in LAN with TLS 1.3 + out-of-band SPKI pinning.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Fail closed: auth failures, unknown Host headers, any Origin
+                    header, and approval timeouts deny by default.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Single paired device: QR + 4-digit SAS confirm, DPoP-style
+                    P-256 request signing, and instant revoke that closes live
+                    WebSockets.
+                  </span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="overflow-hidden rounded-xl border border-border bg-card shadow-md">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-[11px] text-[oklch(0.72_0_0)]">
+                  <span className="inline-flex items-center gap-1.5 text-[oklch(0.97_0_0)]">
+                    <Terminal
+                      aria-hidden="true"
+                      className="size-3.5 text-[oklch(0.78_0_0)]"
+                    />
+                    shell · agentd (local)
+                  </span>
+                  <span>~/.hextrail/agentd.db</span>
+                </div>
+                <pre className="overflow-x-auto bg-[oklch(0.19_0_0)] p-4 font-mono text-xs leading-relaxed text-[oklch(0.95_0_0)] sm:p-5">
+                  <code>{`# Build the daemon, mint local TLS + SPKI pin
+pnpm --filter @hextrail/daemon build
+node apps/daemon/dist/cli.js tls init
+
+# Start on 127.0.0.1:8443 with HTTPS + WSS
+node apps/daemon/dist/cli.js start --tls
+
+# Print a 60s QR payload for the phone
+node apps/daemon/dist/cli.js pair \\
+  --url https://100.88.12.4:8443 \\
+  --lan https://mbp.local:8443`}</code>
+                </pre>
+              </div>
+              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                Loopback bind by default; any non-loopback bind requires{" "}
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  --unsafe-bind
+                </code>{" "}
+                plus an explicit Host allowlist. Approval sessions are confirmed
+                locally with{" "}
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  agentd pair pending
+                </code>{" "}
+                and{" "}
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  approve &lt;pairingId&gt;
+                </code>
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-10 overflow-hidden rounded-xl border border-border bg-card shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground sm:px-5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span aria-hidden="true" className="flex shrink-0 items-center gap-1.5">
+                  <span className="size-2.5 rounded-full bg-destructive/60" />
+                  <span className="size-2.5 rounded-full bg-warning/60" />
+                  <span className="size-2.5 rounded-full bg-success/60" />
+                </span>
+                <Smartphone
+                  aria-hidden="true"
+                  className="ml-1 size-3.5 shrink-0 text-primary"
+                />
+                <span className="truncate text-foreground">
+                  agent monitor · phone threads + home-screen widget preview
+                </span>
+              </div>
+              <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px]">
+                Phase 2 MVP · widgets preview
+              </span>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/screenshots/agent-widget.png"
+              alt="Agent monitor preview: phone thread list with Tailscale/LAN pill, home-screen widget layouts showing 1 needs approval and 2 running, and a thread detail with approve or reject bar."
+              width={1440}
+              height={900}
+              loading="lazy"
+              decoding="async"
+              className="block h-auto w-full bg-background"
+            />
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {MONITOR_FEATURES.map((feature) => (
+              <article
+                key={feature.title}
+                className="rounded-xl border border-border bg-background p-5"
+              >
+                <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground">
+                  <feature.icon aria-hidden="true" className="size-4" />
+                </span>
+                <h3 className="mt-3 text-sm font-semibold text-foreground">
+                  {feature.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {feature.body}
+                </p>
+              </article>
+            ))}
+          </div>
+
+          <p className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+            <span>
+              Phase 1 and Phase 2 are implemented across{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                apps/daemon
+              </code>
+              ,{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                packages/protocol
+              </code>
+              ,{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                packages/policy
+              </code>
+              ,{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                packages/crypto
+              </code>
+              , and{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                apps/mobile
+              </code>
+              . Native home-screen widgets are a Phase 3 preview.
+            </span>
+            <a
+              href={MONITOR_DESIGN_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Read the design spec
+              <ArrowRight aria-hidden="true" className="size-3.5" />
+            </a>
+          </p>
         </div>
       </section>
 
@@ -496,7 +853,10 @@ export default function LandingPage() {
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Hextrail records the shape of an agent run, not the text inside
                 it. Prompts, file contents, and tool arguments never reach the
-                database, and credential patterns are stripped before write.
+                observability database, and credential patterns are stripped
+                before write. agentd adds its own local policy gate, redaction
+                on outbound events, and a read-only status:read token for
+                lock-screen summaries.
               </p>
 
               <ul className="mt-6 space-y-4">
@@ -733,8 +1093,12 @@ export default function LandingPage() {
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   @hextrail/sdk
                 </code>
-                , or stream spans into the OTLP receiver. Ingest is idempotent on
-                (project, traceId).
+                , stream spans into the OTLP receiver, or supervise live runs
+                with the local{" "}
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                  agentd
+                </code>{" "}
+                daemon. Ingest is idempotent on (project, traceId).
               </p>
 
               <ul className="mt-6 space-y-3 border-t border-border pt-5 text-base text-muted-foreground">
@@ -759,6 +1123,16 @@ export default function LandingPage() {
                   />
                   <span>Standard OTLP/HTTP JSON alongside the SDK.</span>
                 </li>
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Local daemon, TLS + DPoP pairing, and read-only widget
+                    summary for live agent control.
+                  </span>
+                </li>
               </ul>
             </div>
 
@@ -777,9 +1151,10 @@ export default function LandingPage() {
               Run solo on localhost, or self-host for a team.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-              Same MIT-licensed codebase and SQLite engine. Start with zero
-              authentication on your laptop, or lock the dashboard behind
-              HEXTRAIL_PASSWORD in Docker.
+              Same MIT-licensed codebase, SQLite engine, and local agentd
+              daemon. Start with zero authentication on your laptop, or lock
+              the dashboard behind HEXTRAIL_PASSWORD in Docker. Phone pairing
+              stays direct host-to-phone over Tailscale or LAN.
             </p>
           </div>
 
@@ -881,8 +1256,76 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Open source / contributors */}
+      <section id="contributing" className="bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                Open source · MIT
+              </p>
+              <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+                Built in the open. Bring your next run.
+              </h2>
+            </div>
+            <p className="max-w-md text-base leading-relaxed text-muted-foreground">
+              Whether you work on the Next.js dashboard, the agentd daemon,
+              protocol, policy, crypto, the Expo companion, or docs and
+              screenshots — issues, fixes, and pull requests are welcome.
+            </p>
+          </div>
+
+          <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
+            {CONTRIBUTOR_LINKS.map((link) => (
+              <a
+                key={link.title}
+                href={link.href}
+                target="_blank"
+                rel="noreferrer"
+                className="group flex flex-col justify-between rounded-xl border border-border bg-background p-5 shadow-sm transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div>
+                  <span className="grid size-9 place-items-center rounded-md bg-accent text-accent-foreground">
+                    <link.icon aria-hidden="true" className="size-4" />
+                  </span>
+                  <h3 className="mt-4 text-base font-semibold tracking-tight text-foreground">
+                    {link.title}
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                    {link.body}
+                  </p>
+                </div>
+                <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  {link.cta}
+                  <ArrowRight
+                    data-icon="inline-end"
+                    aria-hidden="true"
+                    className="size-4 transition-transform group-hover:translate-x-0.5"
+                  />
+                </span>
+              </a>
+            ))}
+          </div>
+
+          <p className="mt-6 text-sm text-muted-foreground">
+            Not sure where to start? Try a docs fix, add a test fixture, or
+            check the{" "}
+            <a
+              href={GOOD_FIRST_ISSUES_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              good first issues
+            </a>{" "}
+            label. Local-first, privacy-preserving contributions are always
+            prioritized.
+          </p>
+        </div>
+      </section>
+
       {/* Final CTA */}
-      <section className="px-4 pb-16 pt-4 md:px-6">
+      <section className="px-4 pb-16 pt-16 sm:pt-24 md:px-6">
         <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
           <div
             aria-hidden="true"
@@ -894,10 +1337,11 @@ export default function LandingPage() {
             </h2>
             <p className="mt-4 text-base leading-relaxed text-primary-foreground/85">
               One command, one SQLite file, zero accounts. Inspect the first
-              trace in under a minute.
+              trace in under a minute, or clone the repo and help shape what
+              comes next.
             </p>
 
-            <div className="mt-8">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
               <Button
                 asChild
                 className="btn-step h-11 w-full gap-2 rounded-full bg-card px-6 text-sm text-foreground hover:bg-card/90 sm:w-auto"
@@ -907,10 +1351,20 @@ export default function LandingPage() {
                   <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Link>
               </Button>
+              <Button
+                asChild
+                variant="outline"
+                className="h-11 w-full rounded-full border-primary-foreground/30 bg-transparent px-6 text-sm text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground sm:w-auto"
+              >
+                <a href={REPO_URL} target="_blank" rel="noreferrer">
+                  <Star data-icon="inline-start" aria-hidden="true" />
+                  View on GitHub
+                </a>
+              </Button>
             </div>
 
             <p className="mt-5 font-mono text-xs text-primary-foreground/75">
-              $ npx hextrail
+              $ npx hextrail · MIT licensed · PRs welcome
             </p>
           </div>
         </div>

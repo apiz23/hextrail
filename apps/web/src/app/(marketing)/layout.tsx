@@ -8,6 +8,7 @@ import {
   Hexagon,
   LayoutDashboard,
   Moon,
+  Smartphone,
   Sparkles,
   Sun,
   Terminal,
@@ -26,6 +27,7 @@ const LANDING_MODE_KEY = "hextrail-theme-mode";
 
 const NAV_LINKS = [
   { href: "#features", label: "Features", icon: Sparkles },
+  { href: "#monitor", label: "Agent Monitor", icon: Smartphone },
   { href: "#agents", label: "Agents", icon: Bot },
   { href: "#connect", label: "Connect", icon: Terminal },
   { href: "#faq", label: "FAQ", icon: CircleHelp },
@@ -36,6 +38,14 @@ const FOOTER_LINKS = [
   { href: "/traces", label: "Traces" },
   { href: "/skills", label: "Skills" },
   { href: "/settings", label: "Settings" },
+] as const;
+
+const FOOTER_EXTERNAL_LINKS = [
+  { href: "https://github.com/apiz23/hextrail", label: "GitHub" },
+  {
+    href: "https://github.com/apiz23/hextrail/blob/main/CONTRIBUTING.md",
+    label: "Contributing",
+  },
 ] as const;
 
 function applyThemeMode(mode: "dark" | "light") {
@@ -230,7 +240,7 @@ export default function MarketingLayout({
                 /
               </span>
               <span className="font-mono text-xs text-muted-foreground">
-                Sample figures shown
+                Demo data in screenshots
               </span>
             </div>
 
@@ -246,6 +256,17 @@ export default function MarketingLayout({
                 >
                   {item.label}
                 </Link>
+              ))}
+              {FOOTER_EXTERNAL_LINKS.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-full px-3 py-1.5 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {item.label}
+                </a>
               ))}
             </nav>
           </div>
