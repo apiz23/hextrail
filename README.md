@@ -133,13 +133,13 @@ Design and contracts:
 
 - [Architecture & design spec](docs/agent-monitor-design.md) — threat model, schema, WS protocol, pairing flow, widget states.
 - [Visual architecture diagram](docs/agent-monitor-diagram.html) — open locally in a browser.
-- [Phase 1 contract](docs/agent-monitor-phase1-contract.md) and [Phase 2 contract](docs/agent-monitor-phase2-contract.md).
+- [Phase 1 contract](docs/agent-monitor-phase1-contract.md), [Phase 2 contract](docs/agent-monitor-phase2-contract.md), and [Phase 3 contract](docs/agent-monitor-phase3-contract.md).
 
 Roadmap status (aligned with the design spec):
 
 - **Phase 1 — Daemon core (complete):** `@hextrail/protocol`, `@hextrail/policy`, and `agentd` loopback server; SQLite WAL store; supervisor; `ShellAdapter` + `DemoAdapter`; approval gate with expiry + fail-closed decisions; `/api/summary` with read-only widget token and ETag/304.
 - **Phase 2 — Monitor MVP (complete):** `@hextrail/crypto` (pairing payload, SPKI fingerprint, self-signed TLS material via Node only, P-256 DPoP signing/verification); `agentd` TLS server, strict Host allowlist, Origin rejection, QR exchange/poll flow, CLI `tls` + `pair` commands, DPoP nonce replay protection, instant revoke; read-only Expo/RN live viewer (pairing, thread list, live status stream, diff view, settings) + pure-TS client logic with tests; read-only `status:read` widget token and `GET /api/summary` (ETag/304).
-- **Phase 3 — Home-screen widgets (in progress / next):** Native WidgetKit (iOS) and Glance (Android) small/medium layouts, stale/asleep rendering, and store distribution are next. The `status:read` widget token and `GET /api/summary` they use already ship in `agentd`; the current landing/README screenshot shows a Phase 3 layout preview.
+- **Phase 3 — Home-screen widgets (wiring landed; native build next):** `apps/mobile/widgets` ships WidgetKit (iOS) and Glance (Android) small/medium layouts with freshness/stale/asleep states, plus the local `HextrailWidgetBridge` Expo module and `withHextrailWidgets` config plugin to sync widget config/token (App Group + Keychain / SharedPreferences + Keystore), register the Android receiver/resources/Gradle deps, and copy widget sources during prebuild. Remaining: native `expo prebuild` + Xcode Widget Extension target + Gradle/Glance build + device verification and store distribution. The `status:read` widget token and `GET /api/summary` already ship in `agentd`; the current landing/README screenshot shows a Phase 3 layout preview.
 - **Phase 4 — Optional push & distribution (planned):** stateless wake worker (`{wake: true}` + optional AEAD), iOS Live Activities, signed releases, and CI zero-egress privacy test.
 
 Current adapter note: `agentd` ships `ShellAdapter` and `DemoAdapter`. Provider-native adapters are not implemented yet and are a good area for contributions.
@@ -281,7 +281,7 @@ All environment variables are optional. See [`.env.example`](.env.example).
 - [x] `hextrail` CLI package (`packages/cli`) and self-hosted `Dockerfile`
 - [x] Agent monitor Phase 1: `agentd` loopback HTTP+WSS, SQLite WAL store, supervisor, shell/demo adapters, policy gate, redaction, read-only summary API
 - [x] Agent monitor Phase 2 monitor MVP: TLS 1.3 + SPKI pinning, QR + SAS pairing, DPoP-signed transport, instant revoke, read-only Expo/React Native live viewer + `status:read` widget token
-- [ ] Agent monitor Phase 3: native home-screen widgets (WidgetKit/Glance) and stale/asleep states — in progress/next; layouts previewed, `GET /api/summary` endpoint already implemented
+- [ ] Agent monitor Phase 3: native home-screen widgets (WidgetKit/Glance) and stale/asleep states — layouts, config plugin, and widget config/token bridge implemented; native prebuild/target build + device verification + store distribution next (`GET /api/summary` already ships)
 - [ ] Agent monitor Phase 4: optional stateless push worker (`{wake: true}`), Live Activities, signed releases, CI zero-egress test
 - [ ] Publish `hextrail` and `@hextrail/sdk` to npm (see [`docs/RELEASING.md`](docs/RELEASING.md))
 

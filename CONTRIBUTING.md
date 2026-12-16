@@ -109,7 +109,7 @@ pnpm --filter hextrail test
 - **Follow existing patterns and naming.** Small, focused modules; comments explain *why*, not *what*. For UI changes, reuse the existing Tailwind tokens and `components/ui` primitives; avoid one-off colors and generic dashboard slop.
 - **Conventional commits.** Use `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:` with a concise summary, e.g. `feat(daemon): add pairing poll endpoint`.
 - **No secrets or personal data in commits, tests, issues, or screenshots.** Use generated keys/tokens, demo data, and temp directories. Never commit `.env`, real session logs, database files, TLS private keys, or personal screenshots.
-- **Keep docs truthful.** If you ship a feature, update the README/design docs. If something is a preview or planned (e.g. native home-screen widgets are Phase 3), label it that way in UI copy.
+- **Keep docs truthful.** If you ship a feature, update the README/design docs. If something is a preview or planned (e.g. native home-screen widgets are Phase 3 with scaffolds + config plugin/bridge landed but native prebuild/build pending), label it that way in UI copy.
 
 ## Local-first, privacy & security rules
 
@@ -133,7 +133,7 @@ Hextrail's trust model is part of its product. Contributions must preserve it:
 
 - **Web UI & landing page (`apps/web`):** onboarding and empty states, dashboard charts/accessibility, responsive polish, Skills Hub UX, landing page copy/showcase. Reuse the neutral token system and existing components; verify keyboard/focus behavior and check mobile widths.
 - **Daemon, policy & crypto (`apps/daemon`, `packages/protocol`, `packages/policy`, `packages/crypto`):** shell/demo adapter improvements, additional provider-native adapters (Claude Code/Codex/OpenCode are not implemented yet), policy rules and path-escape tests, redaction patterns, pairing/TLS/DpoP edge cases, and packaging.
-- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget preview layouts, settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic is unit-tested with Vitest and needs no native build.
+- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget layouts + `HextrailWidgetBridge` module + `withHextrailWidgets` config plugin, settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic and widget bridge wrapper are unit-tested with Vitest and need no native build; native widget target builds need `expo prebuild` + Xcode/Gradle.
 - **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size, and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`. Keep the agent monitor preview read-only (Phase 3 widgets labelled as preview; no approve/reject bar, prompt input, or interrupt button).
 - **Tests & tooling:** new contract tests, cross-platform edge cases, CI improvements, and release checks.
 
