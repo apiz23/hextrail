@@ -15,6 +15,14 @@ Hextrail's mobile companion and home screen widgets are **strictly monitor-only*
 3. **Pairing & transport remain intact.** TLS 1.3 + out-of-band SPKI pinning (`t3pair://v1`), 60s QR + 4-digit SAS host confirmation, single-device revocation, and `agentd` core stay unchanged. Pairing continues to return both `bearerToken` (for read-only WS monitoring in the app) and the scoped `widgetToken` (`status:read`) for home screen widgets.
 4. **Fail closed on auth or config loss.** If `widgetToken` is missing, malformed, or rejected (`401`/`403`), widgets clear cached thread items and render a non-sensitive `PAIR REQUIRED` state.
 
+### Implementation status — native wiring landed
+
+- `apps/mobile/widgets/**`: WidgetKit (Swift) and Glance (Kotlin) small/medium layouts, summary client/cache, freshness/stale/asleep states, SPKI pinning hooks, Keychain/Keystore token readers.
+- `apps/mobile/modules/hextrail-widget-bridge/**`: local Expo module (`HextrailWidgetBridge`) exposing `syncWidgetConfig`, `clearWidgetConfig`, and `reloadWidgets`; writes App Group/SharedPreferences keys + shared Keychain / Android Keystore AES-256-GCM token, and triggers widget reload.
+- `apps/mobile/src/lib/widget-bridge.ts` + `App.tsx`: fail-closed config validation and automatic sync on pair/boot, clear on local/host revoke, reload on reconnect/refresh; safe no-op fallback when native module is unavailable (dev/tests/web).
+- `apps/mobile/plugins/withHextrailWidgets.cjs`: Expo config plugin adding iOS App Group/Keychain Sharing entitlements + `HextrailWidgetKeychainAccessGroup` Info.plist key + `t3app` URL scheme, Android widget receiver/strings/resources, Glance/WorkManager Gradle deps, and guarded copying of widget sources during prebuild.
+- Remaining before store distribution: run `npx expo prebuild`, add the Xcode `HextrailWidgetExtension` target (iOS), compile/verify Glance + Compose setup (Android), verify live SPKI pinning against `agentd start --tls`, device-test widgets, and package for app stores.
+
 ---
 
 ## 2. Workstream Ownership (Disjoint Paths)

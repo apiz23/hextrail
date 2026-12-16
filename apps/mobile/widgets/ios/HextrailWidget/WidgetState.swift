@@ -8,6 +8,7 @@ public enum HextrailWidgetConfigKeys {
     public static let appGroupId = "group.dev.hextrail.mobile"
     public static let keychainService = "dev.hextrail.mobile.widget"
     public static let keychainTokenAccount = "hextrail.widget.token.v1"
+    public static let keychainAccessGroupInfoPlistKey = "HextrailWidgetKeychainAccessGroup"
 
     public static let tsUrl = "hextrail.widget.tsUrl"
     public static let lanUrl = "hextrail.widget.lanUrl"
@@ -433,7 +434,23 @@ public final class WidgetKeychainStore: Sendable {
     ) {
         self.service = service
         self.account = account
-        self.accessGroup = accessGroup
+        self.accessGroup = Self.normalizeAccessGroup(accessGroup)
+    }
+
+    public static func resolvedAccessGroup(from bundle: Bundle = .main) -> String? {
+        guard let raw = bundle.object(forInfoDictionaryKey: HextrailWidgetConfigKeys.keychainAccessGroupInfoPlistKey) as? String else {
+            return nil
+        }
+        return normalizeAccessGroup(raw)
+    }
+
+    private static func normalizeAccessGroup(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.contains("$(") else {
+            return nil
+        }
+        return trimmed
     }
 
     public func readWidgetToken() -> String? {
@@ -467,7 +484,9 @@ public final class WidgetSharedStore: @unchecked Sendable {
 
     public init(
         appGroupId: String = HextrailWidgetConfigKeys.appGroupId,
-        keychain: WidgetKeychainStore = WidgetKeychainStore()
+        keychain: WidgetKeychainStore = WidgetKeychainStore(
+            accessGroup: WidgetKeychainStore.resolvedAccessGroup()
+        )
     ) {
         self.defaults = UserDefaults(suiteName: appGroupId)
         self.keychain = keychain

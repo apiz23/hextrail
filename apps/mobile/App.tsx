@@ -9,6 +9,7 @@ import {
 import { createDpopHeader } from './src/lib/dpop.js';
 import { probeDaemonEndpoints, type ProbeResult } from './src/lib/probe.js';
 import { CredentialStore, type PairedCredentials } from './src/lib/storage.js';
+import { createWidgetBridge, type WidgetBridge } from './src/lib/widget-bridge.js';
 import {
   WsController,
   type WsControllerState,
@@ -35,6 +36,11 @@ export default function App() {
     credentialStoreRef.current = new CredentialStore();
   }
 
+  const widgetBridgeRef = useRef<WidgetBridge | null>(null);
+  if (!widgetBridgeRef.current) {
+    widgetBridgeRef.current = createWidgetBridge();
+  }
+
   const [booting, setBooting] = useState(true);
   const [credentials, setCredentials] = useState<PairedCredentials | null>(null);
   const [route, setRoute] = useState<Route>({ name: 'Pairing' });
@@ -45,6 +51,7 @@ export default function App() {
   if (!wsRef.current) {
     wsRef.current = new WsController({
       onRevoked: (reason) => {
+        void widgetBridgeRef.current?.clear();
         void credentialStoreRef.current?.clear();
         setCredentials(null);
         setNotice(`Device was revoked by the host (${reason}). Scan a new QR code to re-pair.`);
@@ -169,6 +176,7 @@ export default function App() {
         setCredentials(loaded);
         setRoute({ name: 'Threads' });
         setBooting(false);
+        void widgetBridgeRef.current?.syncFromCredentials(loaded);
         void connectWithCredentials(loaded);
       } else {
         setRoute({ name: 'Pairing' });
@@ -183,6 +191,7 @@ export default function App() {
   const handlePaired = useCallback(
     async (nextCreds: PairedCredentials, probe: ProbeResult) => {
       await credentialStoreRef.current!.save(nextCreds);
+      await widgetBridgeRef.current!.syncFromCredentials(nextCreds);
       wsRef.current!.reset();
       setCredentials(nextCreds);
       setNotice(null);
@@ -195,6 +204,7 @@ export default function App() {
   const handleRefresh = useCallback(() => {
     if (!credentials) return;
     setRefreshing(true);
+    void widgetBridgeRef.current?.reload();
     void connectWithCredentials(credentials).finally(() => {
       setRefreshing(false);
     });
@@ -203,6 +213,7 @@ export default function App() {
   const handleReconnect = useCallback(() => {
     if (!credentials) return;
     wsRef.current!.reconnectNow();
+    void widgetBridgeRef.current?.reload();
     if (wsState.endpointUrl) {
       void hydrateFromHost(credentials, wsState.endpointUrl);
     }
@@ -210,6 +221,7 @@ export default function App() {
 
   const handleRevokeLocal = useCallback(async () => {
     wsRef.current!.reset();
+    await widgetBridgeRef.current!.clear();
     await credentialStoreRef.current!.clear();
     setCredentials(null);
     setNotice('Local credentials and device key cleared.');

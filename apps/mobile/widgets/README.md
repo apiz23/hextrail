@@ -1,6 +1,6 @@
 # Hextrail Home Screen Widgets (Phase 3)
 
-Native **monitor-only** home screen widget source scaffolds for iOS (WidgetKit / SwiftUI) and Android (Jetpack Glance / Kotlin).
+Native **monitor-only** home screen widget source scaffolds for iOS (WidgetKit / SwiftUI) and Android (Jetpack Glance / Kotlin), paired with the autolinked local Expo bridge module [`apps/mobile/modules/hextrail-widget-bridge`](../modules/hextrail-widget-bridge/README.md).
 
 For the full pinned Phase 3 specification, see [docs/agent-monitor-phase3-contract.md](../../../docs/agent-monitor-phase3-contract.md).
 
@@ -13,25 +13,33 @@ For the full pinned Phase 3 specification, see [docs/agent-monitor-phase3-contra
 ## Directory Layout
 
 ```text
-apps/mobile/widgets/
-├─ README.md                                  # This overview & shared contract summary
-├─ ios/
-│  └─ HextrailWidget/
-│     ├─ HextrailWidget.swift                 # WidgetKit TimelineProvider + Small (2x2) & Medium (4x2) views
-│     ├─ SummaryClient.swift                  # GET /api/summary, ETag/304, LAN->TS fallback, SPKI pinning hook
-│     ├─ WidgetState.swift                    # DTOs, status sort, freshness/hero helpers, deep links, App Group/Keychain store
-│     ├─ Info.plist.snippet                   # NSExtension, t3app URL scheme, App Group/Keychain entitlements snippet
-│     └─ README.md                            # Xcode / Expo prebuild integration steps
-└─ android/
-   ├─ README.md                               # Gradle, AndroidManifest, WorkManager & Keystore integration steps
-   ├─ res/xml/hextrail_widget_info.xml        # AppWidgetProviderInfo (2x2 -> 4x2 horizontal resize)
-   └─ src/main/java/dev/hextrail/mobile/widget/
-      ├─ HextrailGlanceWidget.kt              # Jetpack Glance Small (2x2) & Medium (4x2) composables
-      ├─ HextrailWidgetReceiver.kt            # GlanceAppWidgetReceiver + WorkManager lifecycle
-      ├─ HextrailWidgetRefreshWorker.kt       # 15-min periodic WorkManager summary refresh
-      ├─ SummaryRepository.kt                 # GET /api/summary, ETag/304, SPKI pinning, Keystore AES-GCM token store
-      └─ WidgetState.kt                       # DTOs, status sort, freshness/hero helpers, deep links
+apps/mobile/
+├─ modules/
+│  └─ hextrail-widget-bridge/                 # Local Expo module (`HextrailWidgetBridge`) for auto sync/clear/reload
+└─ widgets/
+   ├─ README.md                               # This overview & shared contract summary
+   ├─ ios/
+   │  └─ HextrailWidget/
+   │     ├─ HextrailWidget.swift              # WidgetKit TimelineProvider + Small (2x2) & Medium (4x2) views
+   │     ├─ SummaryClient.swift               # GET /api/summary, ETag/304, LAN->TS fallback, SPKI pinning hook
+   │     ├─ WidgetState.swift                 # DTOs, status sort, freshness/hero helpers, deep links, App Group/Keychain store
+   │     ├─ Info.plist.snippet                # NSExtension, t3app URL scheme, HextrailWidgetKeychainAccessGroup, entitlements
+   │     └─ README.md                         # Xcode / Expo prebuild integration steps
+   └─ android/
+      ├─ README.md                            # Expo prebuild / Gradle, AndroidManifest, WorkManager & Keystore integration
+      ├─ res/xml/hextrail_widget_info.xml     # AppWidgetProviderInfo (2x2 -> 4x2 horizontal resize)
+      └─ src/main/java/dev/hextrail/mobile/widget/
+         ├─ HextrailGlanceWidget.kt           # Jetpack Glance Small (2x2) & Medium (4x2) composables
+         ├─ HextrailWidgetReceiver.kt         # GlanceAppWidgetReceiver + WorkManager lifecycle
+         ├─ HextrailWidgetRefreshWorker.kt    # 15-min periodic WorkManager summary refresh
+         ├─ SummaryRepository.kt              # GET /api/summary, ETag/304, SPKI pinning, Keystore AES-GCM token store
+         └─ WidgetState.kt                    # DTOs, status sort, freshness/hero helpers, deep links
 ```
+
+## Automatic Sync & Prebuild Wiring
+
+- **Native bridge (`HextrailWidgetBridge`):** Automatically mirrors paired credentials (`tsUrl`, optional `lanUrl`, `hostName`, `spkiFp`, and encrypted/Keychain `widgetToken`) on pair/refresh, clears all `hextrail.widget.*` entries and tokens on revoke, and triggers widget timeline/AppWidget reloads.
+- **Expo config plugin:** Configures iOS App Group / Keychain entitlements, writes `HextrailWidgetKeychainAccessGroup` (`$(AppIdentifierPrefix)group.dev.hextrail.mobile`), copies iOS Swift files to `ios/HextrailWidget/`, and wires Android widget sources, XML resources, manifest receiver, and Glance/WorkManager dependencies during `expo prebuild`. On iOS, an operator still adds the `HextrailWidgetExtension` target in Xcode and confirms `HextrailWidgetKeychainAccessGroup` in its `Info.plist`.
 
 ## Shared Payload & Behavior Contract
 
@@ -63,8 +71,8 @@ Non-secret metadata & cache keys (`group.dev.hextrail.mobile` on iOS; `hextrail_
 - `hextrail.widget.authFailed`
 
 Secret `widgetToken` (NEVER stored in plain `UserDefaults` or plain `SharedPreferences`):
-- **iOS:** Shared Keychain (`service: dev.hextrail.mobile.widget`, `account: hextrail.widget.token.v1`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
-- **Android:** Android Keystore AES-256-GCM encrypted store (`hextrail_widget_secure_prefs`, key `hextrail.widget.token.v1`).
+- **iOS:** Shared Keychain (`service: dev.hextrail.mobile.widget`, `account: hextrail.widget.token.v1`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, optional `kSecAttrAccessGroup` resolved from `HextrailWidgetKeychainAccessGroup`).
+- **Android:** Android Keystore AES-256-GCM encrypted store (`hextrail_widget_secure_prefs`, key `hextrail.widget.token.v1`, Keystore alias `hextrail_widget_token_aes_v1`).
 
 ### Deep Links (`t3app://`)
 - Row / top-thread tap: `t3app://thread/<urlEncodedThreadId>`
@@ -74,13 +82,20 @@ Secret `widgetToken` (NEVER stored in plain `UserDefaults` or plain `SharedPrefe
 ## Verification Notes
 
 - **JS / TypeScript CI (runnable in this workspace):**
-  - `apps/mobile/tsconfig.json` includes only `App.tsx` and `src/**/*`, so these native Swift/Kotlin files do not affect JS bundling, typechecking, or Vitest suites.
+  - `apps/mobile/tsconfig.json` includes only `App.tsx` and `src/**/*`, so native Swift/Kotlin files do not affect JS bundling, typechecking, or Vitest suites.
   - Verify with:
     ```bash
     pnpm --filter @hextrail/mobile typecheck
     pnpm --filter @hextrail/mobile test
     ```
-- **Native builds (not runnable here — prebuild follow-up):**
-  - Compiling Swift (`HextrailWidgetExtension`) requires macOS Xcode after `expo prebuild --platform ios`.
-  - Compiling Kotlin/Glance requires Android SDK/Gradle after `expo prebuild --platform android`.
-  - End-to-end SPKI certificate pinning (`agentd start --tls` self-signed ECDSA P-256 leaf SPKI verification) and native bridge syncing from `apps/mobile/src/lib/storage.ts` should be verified during native prebuild integration.
+- **Swift syntax check (runnable on macOS):**
+  ```bash
+  swiftc -parse apps/mobile/modules/hextrail-widget-bridge/ios/HextrailWidgetBridgeModule.swift \
+    apps/mobile/widgets/ios/HextrailWidget/WidgetState.swift \
+    apps/mobile/widgets/ios/HextrailWidget/SummaryClient.swift \
+    apps/mobile/widgets/ios/HextrailWidget/HextrailWidget.swift
+  ```
+- **Native builds (prebuild follow-up):**
+  - Full Xcode build (`HextrailWidgetExtension`) requires `expo prebuild --platform ios` + adding the extension target in Xcode.
+  - Full Kotlin/Glance build requires Android SDK/Gradle after `expo prebuild --platform android`.
+  - End-to-end SPKI certificate pinning (`agentd start --tls` self-signed ECDSA P-256 leaf SPKI verification) should be verified during native prebuild integration.

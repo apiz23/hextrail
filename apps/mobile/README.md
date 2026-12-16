@@ -38,6 +38,11 @@ pnpm --filter @hextrail/mobile test
 pnpm --filter @hextrail/mobile start
 ```
 
-## Phase 3 Widget Directions
+## Phase 3 Native Widgets (Monitor-Only)
 
-Home screen widgets (iOS WidgetKit / Android Glance) live outside the main RN bundle (see `apps/mobile/widgets/` when present and `docs/agent-monitor-design.md`). Widgets authenticate with the scoped read-only `widgetToken` (`status:read`) against `GET /api/summary` (`ETag` / `304 Not Modified`, `< 1.5 KB` redacted payload with no code, paths, or raw commands) and deep-link to `t3app://thread/<id>`.
+Home screen widgets (iOS WidgetKit / Android Jetpack Glance) remain strictly **read-only** with **no remote control**. They authenticate with the scoped `status:read` `widgetToken` against `GET /api/summary` (`ETag` / `304 Not Modified`, `< 1.5 KB` redacted payload with no code, paths, or raw commands) and deep-link into the app via `t3app://thread/<id>`.
+
+- **Automatic config sync:** `App.tsx` wires `src/lib/widget-bridge.ts` to the local native `HextrailWidgetBridge` module so paired host URLs, SPKI fingerprint, and `widgetToken` sync automatically on boot/pair, reload on refresh/reconnect, and wipe cleanly on local or host-initiated revoke (safely no-oping when native modules are absent in tests/web/dev).
+- **Prebuild & config plugin (`./plugins/withHextrailWidgets`):** Run `npx expo prebuild` to generate native projects with the widget plugin applied:
+  - **Android:** The config plugin automatically registers `dev.hextrail.mobile.widget.HextrailWidgetReceiver` in `AndroidManifest.xml`, adds Glance & WorkManager Gradle dependencies, sets widget string metadata, and copies `widgets/android` Kotlin sources and `res/xml/hextrail_widget_info.xml` into `android/app/`.
+  - **iOS:** The config plugin configures App Group (`group.dev.hextrail.mobile`) and Keychain Sharing entitlements, `Info.plist` (`HextrailWidgetKeychainAccessGroup` and `t3app` URL scheme), and copies `widgets/ios/HextrailWidget/*.swift` into `ios/HextrailWidget/`. As a manual Xcode step after `expo prebuild`, add the `HextrailWidgetExtension` WidgetKit target, attach those Swift files, and enable the same App Group & Keychain Sharing capabilities on the extension target (see `apps/mobile/widgets/ios/HextrailWidget/README.md`).

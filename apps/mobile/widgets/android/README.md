@@ -11,11 +11,18 @@ Native Kotlin / Jetpack Glance source scaffold for Hextrail's **monitor-only** h
 - `src/main/java/dev/hextrail/mobile/widget/HextrailWidgetRefreshWorker.kt` — `CoroutineWorker` polling every 15 minutes (`NetworkType.CONNECTED`) and updating all widget instances.
 - `res/xml/hextrail_widget_info.xml` — `appwidget-provider` metadata (2x2 default, horizontal resize to 4x2, 30-minute OS fallback `updatePeriodMillis`).
 
-## Gradle & AndroidManifest Integration Steps
+## Automated Expo Prebuild & Bridge Integration
 
-1. **Generate native project** (separate prebuild follow-up):
-   - Run `npx expo prebuild --platform android` (or configure an Expo config plugin).
-2. **Add Gradle dependencies** in `android/app/build.gradle`:
+When using `npx expo prebuild --platform android` with the project's Expo config plugin and autolinked local module (`apps/mobile/modules/hextrail-widget-bridge`, `HextrailWidgetBridge`):
+
+- **Config plugin automation:** automatically copies the widget Kotlin sources and `res/xml/hextrail_widget_info.xml`, adds `hextrail_widget_description` to `strings.xml`, registers `dev.hextrail.mobile.widget.HextrailWidgetReceiver` in `AndroidManifest.xml`, and adds the Jetpack Glance (`androidx.glance:glance-appwidget`), WorkManager (`androidx.work:work-runtime-ktx`), and Compose Gradle configuration.
+- **Automatic config sync:** on pair/revoke/reload, the local `HextrailWidgetBridge` module automatically writes `hextrail_widget_prefs` (`hextrail.widget.tsUrl`, `hextrail.widget.lanUrl`, `hextrail.widget.hostName`, `hextrail.widget.spkiFp`, `hextrail.widget.authFailed = false`), clears cached summary keys (`hextrail.widget.lastSummaryJson`, `hextrail.widget.etag`, `hextrail.widget.lastFetchedAtMs`), encrypts `widgetToken` using Android Keystore AES-256-GCM (`hextrail_widget_token_aes_v1` -> `hextrail_widget_secure_prefs` key `hextrail.widget.token.v1`), clears everything on revoke, and broadcasts `AppWidgetManager.ACTION_APPWIDGET_UPDATE` to `dev.hextrail.mobile.widget.HextrailWidgetReceiver`.
+
+## Manual Integration Steps (Custom Native Prebuilds Only)
+
+Follow these manual steps only if you are integrating into a custom native Android project without the Expo config plugin:
+
+1. **Add Gradle dependencies** in `android/app/build.gradle`:
    ```groovy
    dependencies {
        implementation "androidx.glance:glance-appwidget:1.1.1"
@@ -23,11 +30,11 @@ Native Kotlin / Jetpack Glance source scaffold for Hextrail's **monitor-only** h
    }
    ```
    Ensure Jetpack Compose compiler support is enabled for the module containing the Glance widget.
-3. **Copy widget sources & resources:**
+2. **Copy widget sources & resources:**
    - Copy `src/main/java/dev/hextrail/mobile/widget/*.kt` into `android/app/src/main/java/dev/hextrail/mobile/widget/`.
    - Copy `res/xml/hextrail_widget_info.xml` into `android/app/src/main/res/xml/hextrail_widget_info.xml`.
    - Add `<string name="hextrail_widget_description">Read-only status summary for local coding agents</string>` to `android/app/src/main/res/values/strings.xml`.
-4. **Register receiver & deep link scheme in `AndroidManifest.xml`:**
+3. **Register receiver & deep link scheme in `AndroidManifest.xml`:**
    ```xml
    <receiver
        android:name="dev.hextrail.mobile.widget.HextrailWidgetReceiver"
@@ -41,11 +48,8 @@ Native Kotlin / Jetpack Glance source scaffold for Hextrail's **monitor-only** h
    </receiver>
    ```
    Verify the main `Activity` has the `t3app` deep link `<intent-filter>` (configured by `"scheme": "t3app"` in `apps/mobile/app.json`).
-5. **Mirror paired config from the main app:**
-   - On pair success: write `hextrail.widget.tsUrl`, `hextrail.widget.lanUrl`, `hextrail.widget.hostName`, `hextrail.widget.spkiFp`, and `hextrail.widget.authFailed = false` into `SharedPreferences("hextrail_widget_prefs", MODE_PRIVATE)`.
-   - Write `widgetToken` ONLY via `KeystoreWidgetTokenStore(context).writeToken(widgetToken)` (Android Keystore AES-256-GCM). Never store `widgetToken` in plain `SharedPreferences`.
-   - Trigger `HextrailWidgetRefreshWorker.enqueueImmediate(context)`.
-   - On revoke or sign-out: call `SummaryRepository(context).clearAll()` and `HextrailGlanceWidget().updateAll(context)`.
+4. **Mirror paired config from the main app:**
+   - Use `HextrailWidgetBridge` (or write `hextrail_widget_prefs` + `KeystoreWidgetTokenStore(context).writeToken(widgetToken)` on pair, and `SummaryRepository(context).clearAll()` + `HextrailGlanceWidget().updateAll(context)` on revoke).
 
 ## Refresh & Lock-Screen Rules
 

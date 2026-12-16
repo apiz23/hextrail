@@ -21,7 +21,8 @@
     },
     "plugins": [
       "expo-camera",
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/withHextrailWidgets"
     ]
   }
 }
