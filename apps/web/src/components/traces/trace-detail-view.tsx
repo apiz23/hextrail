@@ -309,7 +309,7 @@ export function TraceDetailView({
         <>
           <Separator />
           <div className="space-y-2">
-            <h3 className="text-sm font-medium">Metadata</h3>
+            <h3 className="text-sm font-bold">Metadata</h3>
             <p className="text-xs text-muted-foreground">
               Credential-shaped fields are masked at ingestion; anything under an
               unrecognised key is stored as sent.
@@ -320,11 +320,6 @@ export function TraceDetailView({
           </div>
         </>
       ) : null}
-
-      <div className="flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
-        <span className="font-mono">{trace.id}</span>
-        <StatusBadge status={trace.status} />
-      </div>
     </div>
   );
 }

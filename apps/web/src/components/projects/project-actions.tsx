@@ -184,7 +184,7 @@ export function ProjectActions({ project }: ProjectActionsProps) {
               {renameError ? (
                 <p
                   role="alert"
-                  className="border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
                 >
                   {renameError}
                 </p>
@@ -263,7 +263,7 @@ export function ProjectActions({ project }: ProjectActionsProps) {
           {deleteError ? (
             <p
               role="alert"
-              className="border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
             >
               {deleteError}
             </p>

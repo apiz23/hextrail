@@ -64,6 +64,23 @@ docker run -d \
 
 Data persists in `/data/hextrail.db` (`HEXTRAIL_DB_PATH=/data/hextrail.db`) with a built-in container healthcheck against `/api/health`.
 
+## Menu bar widget (macOS)
+
+A [SwiftBar](https://github.com/swiftbar/SwiftBar) plugin (also works in xbar) shows today's spend and tokens in the menu bar, e.g. `◆ $1.42 · 1.5M`, and expands into budget, token, burn-rate and sync details. It reads `GET /api/widget` from a running Hextrail server and needs only Node.js (no extra packages).
+
+```bash
+brew install --cask swiftbar
+PLUGINS="$HOME/Library/Application Support/SwiftBar/Plugins"   # or the folder you picked in SwiftBar
+mkdir -p "$PLUGINS"
+chmod +x scripts/widgets/swiftbar/hextrail.10s.sh scripts/widgets/swiftbar/hextrail-menu.mjs
+ln -sf "$PWD/scripts/widgets/swiftbar/hextrail.10s.sh" "$PLUGINS/hextrail.10s.sh"
+```
+
+- Refreshes every 10 seconds (the `10s` in the filename).
+- `HEXTRAIL_BASE_URL` (default `http://127.0.0.1:3000`) points the widget at your server; use `http://127.0.0.1:3737` for `npx hextrail`. `HEXTRAIL_WINDOW` (default `24h`) sets the usage window. Set them in SwiftBar's plugin environment or your shell profile.
+- Assumes the default localhost, no-password mode; with `HEXTRAIL_PASSWORD` set the widget shows a login error instead of data.
+- Turns red at 90% of the daily budget or above a 10% error rate, and shows `◆ offline` when the server is not running.
+
 ## What you get
 
 - **Provider & Token Monitor** — Automatically imports and tracks sessions, token usage (input, output, cache read/write), and estimated USD spend across **Claude Code**, **Codex**, **Antigravity**, and **Gemini CLI**, plus **OpenTelemetry OTLP/HTTP JSON** (`POST /api/v1/otlp/v1/traces`) and **`@hextrail/sdk`** (`POST /api/v1/traces`).

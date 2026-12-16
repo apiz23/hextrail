@@ -15,12 +15,14 @@ import {
 import {
   getActivity,
   getOverviewAggregates,
+  getProviderSeries,
   getSpanAnalytics,
   getTrace,
   listProjects,
   listTraces,
   ownedProject,
   type ListTracesParams,
+  type ProviderSeriesPoint,
 } from "@/lib/queries/traces";
 import type {
   OverviewAnalytics,
@@ -170,6 +172,25 @@ export async function loadActivity(
   const buckets =
     context.range === "1h" ? 12 : context.range === "24h" ? 12 : 14;
   const result = await getActivity(context.session.user, {
+    projectId: context.projectId,
+    since: rangeSince(context.range),
+    buckets,
+  });
+
+  if (!result.ok) return { points: [], error: result.error };
+  return { points: result.data, error: null };
+}
+
+/** Bucketed per-provider usage series for the /usage comparison chart. */
+export async function loadProviderSeries(
+  context: DashboardContext,
+): Promise<{
+  points: ProviderSeriesPoint[];
+  error: QueryError | null;
+}> {
+  const buckets =
+    context.range === "1h" ? 12 : context.range === "24h" ? 12 : 14;
+  const result = await getProviderSeries(context.session.user, {
     projectId: context.projectId,
     since: rangeSince(context.range),
     buckets,

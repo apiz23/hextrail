@@ -14,6 +14,7 @@ export function StatePanel({
   description,
   action,
   tone = "neutral",
+  headingAs = "p",
   className,
 }: {
   icon?: ReactNode;
@@ -21,8 +22,10 @@ export function StatePanel({
   description?: ReactNode;
   action?: ReactNode;
   tone?: "neutral" | "error";
+  headingAs?: "h1" | "p";
   className?: string;
 }) {
+  const Heading = headingAs;
   return (
     <div
       className={cn(
@@ -43,7 +46,14 @@ export function StatePanel({
           {icon}
         </span>
       ) : null}
-      <p className="text-sm font-medium">{title}</p>
+      <Heading
+        className={cn(
+          "font-heading font-bold",
+          headingAs === "h1" ? "text-lg" : "text-sm",
+        )}
+      >
+        {title}
+      </Heading>
       {description ? (
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
           {description}

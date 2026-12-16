@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -50,6 +51,65 @@ const PROVIDERS: readonly ProviderKey[] = [
   "gemini",
   "cursor",
   "opencode",
+];
+
+interface ProductShot {
+  readonly src: string;
+  readonly alt: string;
+  readonly width: number;
+  readonly height: number;
+  readonly title: string;
+  readonly route: string;
+  readonly href: string;
+  readonly caption: string;
+}
+
+const FEATURED_SHOT: ProductShot = {
+  src: "/shots/widget-hud.png",
+  alt: "Hextrail Flight-Recorder widget HUD displaying local spend curve, hourly burn rate, provider mix, and recent trace activity",
+  width: 956,
+  height: 1082,
+  title: "Flight-Recorder widget HUD",
+  route: "/widget",
+  href: "/widget",
+  caption:
+    "Keep a compact telemetry HUD pinned beside your editor. Live spend, hourly burn rate, provider share, and error spikes refresh from SQLite across 1h to 30d windows.",
+};
+
+const GALLERY_SHOTS: readonly ProductShot[] = [
+  {
+    src: "/shots/overview.png",
+    alt: "Hextrail dashboard overview showing token totals, cache hit rate, estimated spend, latency, and recent agent traces",
+    width: 1440,
+    height: 900,
+    title: "Overview",
+    route: "/overview",
+    href: "/overview",
+    caption:
+      "Token volume, cache hit rate, latency, and estimated USD spend rolled up across every local provider.",
+  },
+  {
+    src: "/shots/traces.png",
+    alt: "Hextrail trace explorer listing recorded agent runs with provider filters, status badges, and span waterfalls",
+    width: 1440,
+    height: 900,
+    title: "Trace Explorer",
+    route: "/traces",
+    href: "/traces",
+    caption:
+      "Filter multi-span runs by provider, model, or status and inspect every tool call and redacted attribute.",
+  },
+  {
+    src: "/shots/skills.png",
+    alt: "Hextrail skills matrix comparing local SKILL.md files, content drift status, and token footprint across AI providers",
+    width: 1440,
+    height: 900,
+    title: "Skills Matrix",
+    route: "/skills",
+    href: "/skills",
+    caption:
+      "Audit local SKILL.md files across providers, diff content drift, and sync missing placements from one table.",
+  },
 ];
 
 const PROVIDER_ROLLUP = [
@@ -211,15 +271,10 @@ export default function LandingPage() {
   return (
     <>
       {/* Hero */}
-      <section className="relative overflow-hidden pt-16 sm:pt-24">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-40 left-1/2 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-70 blur-3xl"
-        />
-
+      <section className="relative overflow-hidden pt-12 sm:pt-20">
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
-            <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
+            <h1 className="text-balance text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.25rem]">
               See every agent step and token.
             </h1>
 
@@ -290,7 +345,7 @@ export default function LandingPage() {
             </ul>
           </div>
 
-          <dl className="mx-auto mt-10 hidden w-full max-w-3xl grid-cols-3 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid">
+          <dl className="mx-auto mt-10 grid w-full max-w-3xl grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border border-border bg-background sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="bg-background px-4 py-3 text-left">
               <dt className="text-[13px] font-medium text-foreground">
                 Local SQLite
@@ -323,12 +378,12 @@ export default function LandingPage() {
       <section id="product">
         <div className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:pb-24 sm:pt-12 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               The whole run, one screen.
             </h2>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
-              Span waterfalls, attributes, cache, and cost — the exact view the
-              local server opens.
+              Span waterfalls, attributes, cache, and cost — inspected straight
+              from your local server.
             </p>
           </div>
 
@@ -338,11 +393,106 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Product screens */}
+      <section id="screens" className="bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
+              Inside the local workbench.
+            </h2>
+            <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
+              Real screens from 127.0.0.1:3737 — a live flight-recorder HUD
+              alongside overview, trace, and skills views.
+            </p>
+          </div>
+
+          <figure className="mt-10 grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-md lg:grid-cols-12">
+            <div className="relative flex items-center justify-center overflow-hidden border-b border-border bg-muted/30 p-4 sm:p-6 lg:col-span-7 lg:border-b-0 lg:border-r">
+              <Image
+                src={FEATURED_SHOT.src}
+                alt={FEATURED_SHOT.alt}
+                width={FEATURED_SHOT.width}
+                height={FEATURED_SHOT.height}
+                sizes="(min-width: 1024px) 540px, 100vw"
+                className="block max-h-[520px] w-auto rounded-lg object-contain shadow-sm"
+              />
+            </div>
+
+            <figcaption className="flex flex-col justify-between gap-6 p-5 sm:p-6 lg:col-span-5">
+              <div>
+                <Badge
+                  variant="outline"
+                  className="bg-muted font-mono text-[11px] text-muted-foreground"
+                >
+                  {FEATURED_SHOT.route}
+                </Badge>
+                <h3 className="mt-3 text-xl font-bold tracking-tight text-foreground">
+                  {FEATURED_SHOT.title}
+                </h3>
+                <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+                  {FEATURED_SHOT.caption}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  15s local poll · SQLite
+                </span>
+                <Link
+                  href={FEATURED_SHOT.href}
+                  className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Open widget HUD
+                  <ArrowRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              </div>
+            </figcaption>
+          </figure>
+
+          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
+            {GALLERY_SHOTS.map((shot) => (
+              <figure
+                key={shot.src}
+                className="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-md"
+              >
+                <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-muted/40">
+                  <Image
+                    src={shot.src}
+                    alt={shot.alt}
+                    width={shot.width}
+                    height={shot.height}
+                    sizes="(min-width: 1024px) 360px, 100vw"
+                    className="block h-full w-full object-cover object-top"
+                  />
+                </div>
+
+                <figcaption className="flex flex-1 flex-col gap-2 p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-foreground">
+                      {shot.title}
+                    </h3>
+                    <Link
+                      href={shot.href}
+                      className="rounded-sm font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {shot.route}
+                    </Link>
+                  </div>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {shot.caption}
+                  </p>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Product artifacts */}
       <section id="features">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Spend and skills, kept in one ledger.
             </h2>
             <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
@@ -357,7 +507,7 @@ export default function LandingPage() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Coins aria-hidden="true" className="size-4 text-primary" />
-                  <h3 className="text-sm font-medium text-foreground">
+                  <h3 className="text-sm font-bold text-foreground">
                     Today&apos;s local spend
                   </h3>
                 </div>
@@ -402,7 +552,7 @@ export default function LandingPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <GitCompare aria-hidden="true" className="size-4 text-primary" />
-                  <h3 className="text-sm font-medium text-foreground">
+                  <h3 className="text-sm font-bold text-foreground">
                     Cross-provider SKILL.md matrix
                   </h3>
                 </div>
@@ -460,7 +610,7 @@ export default function LandingPage() {
       {/* Three steps */}
       <section className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
-          <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+          <h2 className="max-w-2xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
             Up to speed in three steps.
           </h2>
 
@@ -473,7 +623,7 @@ export default function LandingPage() {
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <h3 className="mt-3 text-lg font-semibold tracking-tight text-foreground">
+                <h3 className="mt-3 text-lg font-bold tracking-tight text-foreground">
                   {step.title}
                 </h3>
                 <p className="mt-2 text-base leading-relaxed text-muted-foreground">
@@ -490,7 +640,7 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
             <div className="lg:col-span-5">
-              <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Your prompts stay yours.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
@@ -506,7 +656,7 @@ export default function LandingPage() {
                       <promise.icon aria-hidden="true" className="size-4" />
                     </span>
                     <div>
-                      <h3 className="text-sm font-semibold text-foreground">
+                      <h3 className="text-sm font-bold text-foreground">
                         {promise.title}
                       </h3>
                       <p className="mt-1 text-base leading-relaxed text-muted-foreground">
@@ -599,7 +749,7 @@ export default function LandingPage() {
       <section id="agents" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="max-w-xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="max-w-xl text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Works with the agents you already run.
             </h2>
             <p className="max-w-xs text-base leading-relaxed text-muted-foreground">
@@ -631,7 +781,7 @@ export default function LandingPage() {
                     </span>
                   )}
                   <div className="min-w-0">
-                    <h3 className="text-lg font-semibold text-foreground">
+                    <h3 className="text-lg font-bold text-foreground">
                       {agent.name}
                     </h3>
                     <p className="mt-1 text-base text-muted-foreground">
@@ -721,16 +871,16 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-4">
-              <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
                 Connect any runtime in one file.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground">
                 Start with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   npx hextrail
                 </code>
                 , wrap a TypeScript agent with{" "}
-                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   @hextrail/sdk
                 </code>
                 , or stream spans into the OTLP receiver. Ingest is idempotent on
@@ -773,7 +923,7 @@ export default function LandingPage() {
       <section id="deploy" className="bg-card/40">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
           <div className="max-w-2xl">
-            <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+            <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
               Run solo on localhost, or self-host for a team.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">
@@ -787,7 +937,7 @@ export default function LandingPage() {
             <div className="flex flex-col justify-between rounded-xl border-2 border-primary/70 bg-card p-6">
               <div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-border pb-4">
-                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                  <h3 className="text-lg font-bold tracking-tight text-foreground">
                     Local Solo
                   </h3>
                   <span className="font-mono text-xs font-medium text-primary">
@@ -824,7 +974,7 @@ export default function LandingPage() {
             <div className="flex flex-col justify-between rounded-xl border border-border bg-card p-6">
               <div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-border pb-4">
-                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                  <h3 className="text-lg font-bold tracking-tight text-foreground">
                     Self-Hosted
                   </h3>
                   <span className="font-mono text-xs font-medium text-muted-foreground">
@@ -862,14 +1012,14 @@ export default function LandingPage() {
       {/* FAQ */}
       <section id="faq">
         <div className="mx-auto max-w-6xl px-4 py-16 sm:py-24 md:px-6">
-          <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+          <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-foreground sm:text-4xl">
             Questions before you boot it.
           </h2>
 
           <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-2">
             {FAQS.map((item) => (
               <div key={item.q} className="border-t border-border pt-4">
-                <h3 className="text-base font-medium text-foreground">
+                <h3 className="text-base font-bold text-foreground">
                   {item.q}
                 </h3>
                 <p className="mt-2 max-w-[62ch] text-base leading-relaxed text-muted-foreground">
@@ -884,12 +1034,8 @@ export default function LandingPage() {
       {/* Final CTA */}
       <section className="px-4 pb-16 pt-4 md:px-6">
         <div className="relative mx-auto max-w-6xl overflow-hidden rounded-xl bg-primary px-6 py-14 shadow-sm sm:px-12 sm:py-20">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full bg-white/10 blur-2xl"
-          />
           <div className="relative max-w-2xl">
-            <h2 className="text-balance text-3xl font-semibold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
+            <h2 className="text-balance text-3xl font-bold tracking-[-0.03em] text-primary-foreground sm:text-4xl">
               Give Hextrail a run. It stays on your machine.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-primary-foreground/85">

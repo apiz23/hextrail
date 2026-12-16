@@ -39,6 +39,7 @@ export function BudgetGuardCard({
   const [draftValue, setDraftValue] = useState(String(initialCap));
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "local">("idle");
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevInitialCapRef = useRef(initialDailyCapUsd);
 
   useEffect(() => {
     if (
@@ -46,8 +47,11 @@ export function BudgetGuardCard({
       Number.isFinite(initialDailyCapUsd) &&
       initialDailyCapUsd > 0
     ) {
-      setDailyCapUsd(initialDailyCapUsd);
-      setDraftValue(String(initialDailyCapUsd));
+      if (prevInitialCapRef.current !== initialDailyCapUsd) {
+        prevInitialCapRef.current = initialDailyCapUsd;
+        setDailyCapUsd(initialDailyCapUsd);
+        setDraftValue(String(initialDailyCapUsd));
+      }
       return () => {
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       };

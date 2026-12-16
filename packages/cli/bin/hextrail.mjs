@@ -56,6 +56,10 @@ Start options:
 Stats options:
   --db <path>                     SQLite database path
   --days <n>                      Only include traces from the last <n> days
+  --json                          Print one JSON widget snapshot (same shape as GET /api/widget).
+                                  Window defaults to the last 24h; --days 1|7|30 label it
+                                  24h|7d|30d, any other <n> keeps the "24h" label while cost,
+                                  tokens, traces and burn rate cover <n> days.
 
 Sync options:
   --url <baseUrl>                 Base URL of running Hextrail server (default: http://127.0.0.1:3737)
@@ -112,6 +116,7 @@ function parseFlags(argv) {
           key === "no-sync" ||
           key === "help" ||
           key === "version" ||
+          key === "json" ||
           key === "allow-insecure-bind"
         ) {
           flags[key] = true;
@@ -563,11 +568,487 @@ function printTable(headers, rows) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// `hextrail stats --json`: the widget snapshot contract shared with
+// GET /api/widget (apps/web/src/lib/queries/widget.ts). Keep field names in
+// sync. The CLI cannot import the web pricing code, so cost comes from the
+// per-trace `total_cost_usd` written at ingest time.
+// ---------------------------------------------------------------------------
+
+const WIDGET_WINDOW_HOURS = { "1h": 1, "24h": 24, "7d": 168, "30d": 720 };
+const WIDGET_STALE_AFTER_MS = 30 * 60_000;
+const DEFAULT_DAILY_BUDGET_USD = 5;
+
+function roundTo(value, places) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  const factor = 10 ** places;
+  return Math.round(num * factor) / factor;
+}
+
+const roundMoney = (value) => roundTo(value, 4);
+
+function sharePct(part, whole) {
+  return whole > 0 ? roundTo((part / whole) * 100, 1) : 0;
+}
+
+/** --days 1|7|30 maps onto a contract window; anything else keeps "24h". */
+function widgetWindowForDays(days) {
+  if (days === 7) return "7d";
+  if (days === 30) return "30d";
+  return "24h";
+}
+
+const WIDGET_SERIES_BUCKETS = 8;
+
+function deltaPct(curr, prev) {
+  if (prev <= 0) return curr > 0 ? null : 0;
+  return roundTo(((curr - prev) / prev) * 100, 1);
+}
+
+function computeCacheHitPct(input, cacheRead, cacheWrite) {
+  const denom = Math.max(input, cacheRead + cacheWrite);
+  if (denom <= 0) return 0;
+  return roundTo(Math.min(100, Math.max(0, (cacheRead / denom) * 100)), 1);
+}
+
+function formatSeriesLabel(ms, window) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  if (window === "1h" || window === "24h") {
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  return `${d.toLocaleString("en-US", { month: "short" })} ${d.getDate()}`;
+}
+
+function emptySeries(window, nowMs, hours) {
+  const windowMs = hours * 3_600_000;
+  const startMs = nowMs - windowMs;
+  const bucketMs = windowMs / WIDGET_SERIES_BUCKETS;
+  return Array.from({ length: WIDGET_SERIES_BUCKETS }, (_, i) => ({
+    label: formatSeriesLabel(startMs + i * bucketMs, window),
+    costUsd: 0,
+    traces: 0,
+    tokens: 0,
+  }));
+}
+
+function emptyStatsSnapshot(window, nowMs, dailyUsd = DEFAULT_DAILY_BUDGET_USD, hours = WIDGET_WINDOW_HOURS[window]) {
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    window,
+    projectId: null,
+    currency: "USD",
+    costUsd: 0,
+    todayCostUsd: 0,
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cacheHitPct: 0,
+    traces: { total: 0, ok: 0, error: 0, running: 0, errorRate: 0 },
+    burnUsdPerHour: 0,
+    budget: {
+      dailyUsd: roundMoney(dailyUsd),
+      spentTodayUsd: 0,
+      remainingUsd: roundMoney(dailyUsd),
+      usedPct: 0,
+    },
+    topModel: null,
+    topProvider: null,
+    comparison: {
+      prevCostUsd: 0,
+      costDeltaPct: 0,
+      prevTraces: 0,
+      tracesDeltaPct: 0,
+      prevTokens: 0,
+      tokensDeltaPct: 0,
+    },
+    series: emptySeries(window, nowMs, hours),
+    providers: [],
+    models: [],
+    syncedAt: null,
+    stale: true,
+  };
+}
+
+function tableColumns(db, table) {
+  try {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all();
+    return new Set(rows.map((row) => row.name));
+  } catch {
+    return new Set();
+  }
+}
+
+function readDailyBudget(db) {
+  if (!tableColumns(db, "hx_settings").has("value")) {
+    return DEFAULT_DAILY_BUDGET_USD;
+  }
+  const row = db
+    .prepare(`SELECT value FROM hx_settings WHERE key = 'dailyBudgetUsd'`)
+    .get();
+  if (!row) return DEFAULT_DAILY_BUDGET_USD;
+  let parsed;
+  try {
+    parsed = JSON.parse(row.value);
+  } catch {
+    return DEFAULT_DAILY_BUDGET_USD;
+  }
+  return typeof parsed === "number" && Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_DAILY_BUDGET_USD;
+}
+
+function readSyncedAt(db) {
+  if (!tableColumns(db, "hx_sync_state").has("last_synced_at")) return null;
+  const row = db
+    .prepare(`SELECT MAX(last_synced_at) AS synced_at FROM hx_sync_state`)
+    .get();
+  return typeof row?.synced_at === "string" && row.synced_at
+    ? row.synced_at
+    : null;
+}
+
+function spanUsage(attrs) {
+  const input = readNum(attrs, [
+    "inputTokens",
+    "input_tokens",
+    "promptTokens",
+    "prompt_tokens",
+  ]);
+  const output = readNum(attrs, [
+    "outputTokens",
+    "output_tokens",
+    "completionTokens",
+    "completion_tokens",
+  ]);
+  const cacheRead = readNum(attrs, [
+    "cacheReadTokens",
+    "cache_read_tokens",
+    "cache_read_input_tokens",
+    "cachedTokens",
+    "cached_tokens",
+  ]);
+  const cacheWrite = readNum(attrs, [
+    "cacheWriteTokens",
+    "cache_write_tokens",
+    "cache_creation_input_tokens",
+    "cache_creation_tokens",
+  ]);
+  const model =
+    typeof attrs.model === "string" && attrs.model.trim()
+      ? attrs.model.trim()
+      : null;
+  const explicitCost =
+    typeof attrs.costUsd === "number"
+      ? attrs.costUsd
+      : typeof attrs.cost_usd === "number"
+        ? attrs.cost_usd
+        : null;
+  const tokens = input + output + cacheRead + cacheWrite;
+  const hasUsage = model !== null || tokens > 0 || explicitCost !== null;
+  return { model: model ?? "unknown", tokens, explicitCost, hasUsage };
+}
+
+/**
+ * Cost per model. Spans with an explicit cost keep it; the rest of each
+ * trace's `total_cost_usd` is split across its other usage spans by token
+ * count, so the model costs add up to the trace totals.
+ */
+function modelCosts(db, whereSql, params) {
+  const rows = db
+    .prepare(
+      `SELECT s.trace_id, s.attributes, t.total_cost_usd AS trace_cost
+       FROM hx_spans s
+       INNER JOIN hx_traces t ON t.id = s.trace_id
+       WHERE ${whereSql}`,
+    )
+    .all(...params);
+
+  const traces = new Map();
+  for (const row of rows) {
+    let attrs;
+    try {
+      attrs = JSON.parse(row.attributes || "{}");
+    } catch {
+      continue;
+    }
+    if (!attrs || typeof attrs !== "object") continue;
+    const usage = spanUsage(attrs);
+    if (!usage.hasUsage) continue;
+    const entry = traces.get(row.trace_id) ?? {
+      cost: Number(row.trace_cost) || 0,
+      spans: [],
+    };
+    entry.spans.push(usage);
+    traces.set(row.trace_id, entry);
+  }
+
+  const stats = new Map();
+  const add = (model, cost, tokens) => {
+    const cur = stats.get(model) ?? { cost: 0, tokens: 0 };
+    cur.cost += cost;
+    cur.tokens += tokens;
+    stats.set(model, cur);
+  };
+  for (const { cost, spans } of traces.values()) {
+    let explicitSum = 0;
+    const estimated = [];
+    for (const span of spans) {
+      if (span.explicitCost !== null) {
+        explicitSum += span.explicitCost;
+        add(span.model, span.explicitCost, span.tokens);
+      } else {
+        estimated.push(span);
+      }
+    }
+    const remainder = Math.max(0, cost - explicitSum);
+    if (estimated.length === 0) continue;
+    const weight = estimated.reduce((sum, span) => sum + span.tokens, 0);
+    for (const span of estimated) {
+      const shareCost =
+        remainder === 0
+          ? 0
+          : weight > 0
+            ? (remainder * span.tokens) / weight
+            : remainder / estimated.length;
+      add(span.model, shareCost, span.tokens);
+    }
+  }
+  return stats;
+}
+
+function buildStatsSnapshot(DatabaseSync, dbPath, days) {
+  const nowMs = Date.now();
+  const window = widgetWindowForDays(days);
+  const hours = days ? days * 24 : WIDGET_WINDOW_HOURS[window];
+
+  if (dbPath !== ":memory:" && !existsSync(dbPath)) {
+    return emptyStatsSnapshot(window, nowMs, DEFAULT_DAILY_BUDGET_USD, hours);
+  }
+
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const dailyUsd = readDailyBudget(db);
+    const snapshot = emptyStatsSnapshot(window, nowMs, dailyUsd, hours);
+    snapshot.syncedAt = readSyncedAt(db);
+    if (snapshot.syncedAt) {
+      const syncedMs = Date.parse(snapshot.syncedAt);
+      snapshot.stale =
+        !Number.isFinite(syncedMs) || nowMs - syncedMs >= WIDGET_STALE_AFTER_MS;
+    }
+
+    const traceCols = tableColumns(db, "hx_traces");
+    if (!traceCols.has("started_at") || !traceCols.has("status")) {
+      return snapshot;
+    }
+    const sumCol = (col) =>
+      traceCols.has(col) ? `COALESCE(SUM(t.${col}), 0)` : "0";
+
+    const windowMs = hours * 3_600_000;
+    const startMs = nowMs - windowMs;
+    const sinceIso = new Date(startMs).toISOString();
+    const prevSinceIso = new Date(startMs - windowMs).toISOString();
+    const startOfToday = new Date(nowMs);
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayIso = startOfToday.toISOString();
+
+    const summary = db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total,
+           COALESCE(SUM(CASE WHEN t.status = 'ok' THEN 1 ELSE 0 END), 0) AS ok,
+           COALESCE(SUM(CASE WHEN t.status = 'error' THEN 1 ELSE 0 END), 0) AS error,
+           COALESCE(SUM(CASE WHEN t.status = 'running' THEN 1 ELSE 0 END), 0) AS running,
+           ${sumCol("total_input_tokens")} AS input,
+           ${sumCol("total_output_tokens")} AS output,
+           ${sumCol("total_cache_read_tokens")} AS cache_read,
+           ${sumCol("total_cache_write_tokens")} AS cache_write,
+           ${sumCol("total_cost_usd")} AS cost
+         FROM hx_traces t
+         WHERE t.started_at >= ?`,
+      )
+      .get(sinceIso);
+
+    const prevSummary = db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total,
+           ${sumCol("total_input_tokens")} AS input,
+           ${sumCol("total_output_tokens")} AS output,
+           ${sumCol("total_cache_read_tokens")} AS cache_read,
+           ${sumCol("total_cache_write_tokens")} AS cache_write,
+           ${sumCol("total_cost_usd")} AS cost
+         FROM hx_traces t
+         WHERE t.started_at >= ? AND t.started_at < ?`,
+      )
+      .get(prevSinceIso, sinceIso);
+
+    const todayRow = db
+      .prepare(
+        `SELECT ${sumCol("total_cost_usd")} AS cost
+         FROM hx_traces t
+         WHERE t.started_at >= ?`,
+      )
+      .get(todayIso);
+
+    const total = Number(summary.total) || 0;
+    const errorCount = Number(summary.error) || 0;
+    const costUsd = Number(summary.cost) || 0;
+    const todayCostUsd = Number(todayRow?.cost) || 0;
+    const input = Number(summary.input) || 0;
+    const output = Number(summary.output) || 0;
+    const cacheRead = Number(summary.cache_read) || 0;
+    const cacheWrite = Number(summary.cache_write) || 0;
+    const totalTokens = input + output + cacheRead + cacheWrite;
+
+    const prevCostUsd = Number(prevSummary?.cost) || 0;
+    const prevTraces = Number(prevSummary?.total) || 0;
+    const prevTokens =
+      (Number(prevSummary?.input) || 0) +
+      (Number(prevSummary?.output) || 0) +
+      (Number(prevSummary?.cache_read) || 0) +
+      (Number(prevSummary?.cache_write) || 0);
+
+    snapshot.costUsd = roundMoney(costUsd);
+    snapshot.todayCostUsd = roundMoney(todayCostUsd);
+    snapshot.tokens = { input, output, cacheRead, cacheWrite };
+    snapshot.cacheHitPct = computeCacheHitPct(input, cacheRead, cacheWrite);
+    snapshot.traces = {
+      total,
+      ok: Number(summary.ok) || 0,
+      error: errorCount,
+      running: Number(summary.running) || 0,
+      errorRate: total > 0 ? roundTo(errorCount / total, 4) : 0,
+    };
+    snapshot.burnUsdPerHour = roundMoney(costUsd / hours);
+    snapshot.budget = {
+      dailyUsd: roundMoney(dailyUsd),
+      spentTodayUsd: roundMoney(todayCostUsd),
+      remainingUsd: roundMoney(Math.max(0, dailyUsd - todayCostUsd)),
+      usedPct: sharePct(todayCostUsd, dailyUsd),
+    };
+    snapshot.comparison = {
+      prevCostUsd: roundMoney(prevCostUsd),
+      costDeltaPct: deltaPct(costUsd, prevCostUsd),
+      prevTraces,
+      tracesDeltaPct: deltaPct(total, prevTraces),
+      prevTokens,
+      tokensDeltaPct: deltaPct(totalTokens, prevTokens),
+    };
+
+    // 8-bucket time series
+    const bucketRows = db
+      .prepare(
+        `SELECT t.started_at,
+                ${traceCols.has("total_cost_usd") ? "COALESCE(t.total_cost_usd, 0)" : "0"} AS cost,
+                ${traceCols.has("total_input_tokens") ? "COALESCE(t.total_input_tokens, 0)" : "0"} +
+                ${traceCols.has("total_output_tokens") ? "COALESCE(t.total_output_tokens, 0)" : "0"} +
+                ${traceCols.has("total_cache_read_tokens") ? "COALESCE(t.total_cache_read_tokens, 0)" : "0"} +
+                ${traceCols.has("total_cache_write_tokens") ? "COALESCE(t.total_cache_write_tokens, 0)" : "0"} AS tokens
+         FROM hx_traces t
+         WHERE t.started_at >= ?`,
+      )
+      .all(sinceIso);
+    const bucketMs = windowMs / WIDGET_SERIES_BUCKETS;
+    const rawBuckets = snapshot.series.map((b) => ({ ...b }));
+    for (const row of bucketRows) {
+      const ts = Date.parse(row.started_at);
+      if (!Number.isFinite(ts)) continue;
+      const idx = Math.min(
+        WIDGET_SERIES_BUCKETS - 1,
+        Math.max(0, Math.floor((ts - startMs) / bucketMs)),
+      );
+      rawBuckets[idx].costUsd += Number(row.cost) || 0;
+      rawBuckets[idx].traces += 1;
+      rawBuckets[idx].tokens += Number(row.tokens) || 0;
+    }
+    snapshot.series = rawBuckets.map((b) => ({
+      ...b,
+      costUsd: roundMoney(b.costUsd),
+    }));
+
+    if (traceCols.has("total_cost_usd")) {
+      const providerParts = [];
+      if (traceCols.has("provider")) {
+        providerParts.push(`NULLIF(TRIM(t.provider), '')`);
+      }
+      if (traceCols.has("metadata")) {
+        providerParts.push(
+          `CASE WHEN json_valid(t.metadata) THEN NULLIF(TRIM(json_extract(t.metadata, '$.provider')), '') END`,
+        );
+      }
+      providerParts.push(`'custom'`);
+      const providerRows = db
+        .prepare(
+          `SELECT COALESCE(${providerParts.join(", ")}) AS name,
+                  COALESCE(SUM(t.total_cost_usd), 0) AS cost,
+                  ${sumCol("total_input_tokens")} + ${sumCol("total_output_tokens")} + ${sumCol("total_cache_read_tokens")} + ${sumCol("total_cache_write_tokens")} AS tokens
+           FROM hx_traces t
+           WHERE t.started_at >= ?
+           GROUP BY 1
+           ORDER BY cost DESC, COUNT(*) DESC
+           LIMIT 4`,
+        )
+        .all(sinceIso);
+      snapshot.providers = providerRows.map((row) => {
+        const cost = Number(row.cost) || 0;
+        return {
+          name: String(row.name),
+          costUsd: roundMoney(cost),
+          tokens: Number(row.tokens) || 0,
+          sharePct: sharePct(cost, costUsd),
+        };
+      });
+      if (snapshot.providers.length > 0) {
+        const top = snapshot.providers[0];
+        snapshot.topProvider = {
+          name: top.name,
+          costUsd: top.costUsd,
+          sharePct: top.sharePct,
+        };
+      }
+
+      const spanCols = tableColumns(db, "hx_spans");
+      if (spanCols.has("trace_id") && spanCols.has("attributes")) {
+        const sortedModels = Array.from(
+          modelCosts(db, "t.started_at >= ?", [sinceIso]).entries(),
+        )
+          .map(([name, m]) => ({
+            name,
+            costUsd: roundMoney(m.cost),
+            tokens: m.tokens,
+            sharePct: sharePct(m.cost, costUsd),
+            rawCost: m.cost,
+          }))
+          .sort((a, b) => b.rawCost - a.rawCost || b.tokens - a.tokens)
+          .slice(0, 4);
+        snapshot.models = sortedModels.map(({ name, costUsd: c, tokens: t, sharePct: s }) => ({
+          name,
+          costUsd: c,
+          tokens: t,
+          sharePct: s,
+        }));
+        if (snapshot.models.length > 0) {
+          const top = snapshot.models[0];
+          snapshot.topModel = {
+            name: top.name,
+            costUsd: top.costUsd,
+            sharePct: top.sharePct,
+          };
+        }
+      }
+    }
+
+    return snapshot;
+  } finally {
+    db.close();
+  }
+}
+
 async function runStats(flags) {
   const { DatabaseSync } = await requireNodeSqlite();
   const dbPath = resolveDefaultDbPath(flags.db);
 
-  if (dbPath !== ":memory:" && !existsSync(dbPath)) {
+  if (!flags.json && dbPath !== ":memory:" && !existsSync(dbPath)) {
     console.log(`No Hextrail database yet at ${dbPath}.`);
     console.log("Run `hextrail` to start capturing local AI agent traces.");
     return;
@@ -580,6 +1061,12 @@ async function runStats(flags) {
       console.error(`Invalid --days "${flags.days}". Expected a positive integer.`);
       process.exit(1);
     }
+  }
+
+  if (flags.json) {
+    const snapshot = buildStatsSnapshot(DatabaseSync, dbPath, days);
+    process.stdout.write(`${JSON.stringify(snapshot)}\n`);
+    return;
   }
 
   const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -770,7 +1257,15 @@ function findSkillFiles(root, maxDepth = 3) {
   function walk(dir, depth) {
     if (depth > maxDepth) return;
     for (const entry of safeReaddir(dir)) {
-      if (entry === "node_modules" || entry === ".git") continue;
+      if (
+        entry === "node_modules" ||
+        entry === ".git" ||
+        entry === ".trash" ||
+        entry.startsWith(".hx-stage-") ||
+        entry.startsWith(".hx-backup-")
+      ) {
+        continue;
+      }
       const full = join(dir, entry);
       if (entry.toLowerCase() === "skill.md") {
         results.push(full);
@@ -794,6 +1289,7 @@ function parseSkillName(content, fallbackName) {
 
 function collectAntigravitySkillDirs(home) {
   const dirs = [
+    join(home, ".gemini", "config", "skills"),
     join(home, ".gemini", "antigravity", "skills"),
     join(home, ".gemini", "skills"),
   ];

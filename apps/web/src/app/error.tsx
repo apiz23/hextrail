@@ -25,16 +25,19 @@ export default function Error({
   }, [error]);
 
   return (
-    <StatePanel
-      tone="error"
-      icon={<CircleAlert className="size-5" />}
-      title="Something went wrong"
-      description="This page could not be rendered. Retrying re-runs the request."
-      action={
-        <Button variant="outline" size="sm" onClick={reset}>
-          Try again
-        </Button>
-      }
-    />
+    <main className="flex min-h-[70vh] items-center justify-center p-6">
+      <StatePanel
+        tone="error"
+        headingAs="h1"
+        icon={<CircleAlert className="size-5" />}
+        title="Something went wrong"
+        description="This page could not be rendered. Retrying re-runs the request."
+        action={
+          <Button variant="outline" size="sm" onClick={reset}>
+            Try again
+          </Button>
+        }
+      />
+    </main>
   );
 }

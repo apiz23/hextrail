@@ -62,7 +62,7 @@ export default async function SettingsPage({
     // resulting attribute mismatch on this wrapper; app state is unchanged.
     <div className="w-full space-y-6" suppressHydrationWarning>
       <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
           Manage local SQLite storage, retention, custom model pricing, API
           keys, and SDK/OTLP connection.

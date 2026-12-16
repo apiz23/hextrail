@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, Copy, Terminal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type SnippetKey = "cli" | "sdk" | "otlp";
 
@@ -80,15 +80,16 @@ export function CopyCommandButton({
 }: {
   command?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(command);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      setStatus("copied");
+      window.setTimeout(() => setStatus("idle"), 1800);
     } catch {
-      // Clipboard API may be unavailable in restricted contexts.
+      setStatus("error");
+      window.setTimeout(() => setStatus("idle"), 2400);
     }
   }
 
@@ -98,12 +99,17 @@ export function CopyCommandButton({
       variant="outline"
       onClick={handleCopy}
       aria-label={`Copy command ${command}`}
-      className="btn-step h-11 gap-2 rounded-full bg-card px-4 text-base"
+      className="btn-step h-11 gap-2 rounded-full bg-card px-4 text-sm"
     >
-      {copied ? (
+      {status === "copied" ? (
         <>
           <Check aria-hidden="true" className="text-success" data-icon="inline-start" />
           Copied
+        </>
+      ) : status === "error" ? (
+        <>
+          <Copy aria-hidden="true" className="text-destructive" data-icon="inline-start" />
+          Copy failed
         </>
       ) : (
         <>
@@ -115,13 +121,23 @@ export function CopyCommandButton({
           Copy
         </>
       )}
+      <span className="sr-only" aria-live="polite">
+        {status === "copied"
+          ? `Copied ${command}`
+          : status === "error"
+            ? "Could not access clipboard"
+            : ""}
+      </span>
     </Button>
   );
 }
 
 export function LandingCodeTabs() {
   const [activeTab, setActiveTab] = useState<SnippetKey>("cli");
-  const [copiedId, setCopiedId] = useState<SnippetKey | null>(null);
+  const [copyState, setCopyState] = useState<{
+    id: SnippetKey;
+    status: "copied" | "error";
+  } | null>(null);
 
   const current =
     SNIPPETS.find((snippet) => snippet.id === activeTab) ?? SNIPPETS[0];
@@ -129,57 +145,60 @@ export function LandingCodeTabs() {
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(current.code);
-      setCopiedId(current.id);
+      setCopyState({ id: current.id, status: "copied" });
       window.setTimeout(() => {
-        setCopiedId((prev) => (prev === current.id ? null : prev));
+        setCopyState((prev) => (prev?.id === current.id ? null : prev));
       }, 1800);
     } catch {
-      // Clipboard API may be unavailable in restricted contexts.
+      setCopyState({ id: current.id, status: "error" });
+      window.setTimeout(() => {
+        setCopyState((prev) => (prev?.id === current.id ? null : prev));
+      }, 2400);
     }
   }
 
+  const isCopied =
+    copyState?.id === current.id && copyState.status === "copied";
+  const isError = copyState?.id === current.id && copyState.status === "error";
+
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-md">
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => setActiveTab(value as SnippetKey)}
+      className="gap-0 overflow-hidden rounded-xl border border-border bg-card shadow-md"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2.5 sm:px-4">
-        <div
-          role="tablist"
+        <TabsList
           aria-label="Hextrail integration methods"
-          className="flex max-w-full items-center gap-1 overflow-x-auto"
+          className="h-auto max-w-full gap-1 overflow-x-auto bg-transparent p-0"
         >
-          {SNIPPETS.map((snippet) => {
-            const selected = snippet.id === activeTab;
-            return (
-              <button
-                key={snippet.id}
-                id={`tab-${snippet.id}`}
-                role="tab"
-                type="button"
-                aria-selected={selected}
-                aria-controls={`panel-${snippet.id}`}
-                onClick={() => setActiveTab(snippet.id)}
-                className={cn(
-                  "inline-flex h-9 shrink-0 items-center rounded-full px-3.5 font-mono text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
-                )}
-              >
-                {snippet.label}
-              </button>
-            );
-          })}
-        </div>
+          {SNIPPETS.map((snippet) => (
+            <TabsTrigger
+              key={snippet.id}
+              value={snippet.id}
+              className="h-9 shrink-0 rounded-full px-3.5 font-mono text-xs font-medium text-muted-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+            >
+              {snippet.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
         <Button
           type="button"
           variant="outline"
           onClick={handleCopy}
+          aria-label={`Copy ${current.label} snippet`}
           className="btn-step h-9 shrink-0 gap-1.5 rounded-full bg-card px-3 text-[13px]"
         >
-          {copiedId === current.id ? (
+          {isCopied ? (
             <>
               <Check aria-hidden="true" className="text-success" data-icon="inline-start" />
               Copied
+            </>
+          ) : isError ? (
+            <>
+              <Copy aria-hidden="true" className="text-destructive" data-icon="inline-start" />
+              Copy failed
             </>
           ) : (
             <>
@@ -191,29 +210,34 @@ export function LandingCodeTabs() {
               Copy
             </>
           )}
+          <span className="sr-only" aria-live="polite">
+            {isCopied
+              ? `Copied ${current.label} snippet`
+              : isError
+                ? "Could not access clipboard"
+                : ""}
+          </span>
         </Button>
       </div>
 
-      <div
-        id={`panel-${current.id}`}
-        role="tabpanel"
-        aria-labelledby={`tab-${current.id}`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[oklch(0.2_0_0)] px-4 py-2 font-mono text-[11px] text-[oklch(0.72_0_0)]">
-          <span className="inline-flex items-center gap-1.5 text-[oklch(0.97_0_0)]">
-            <Terminal
-              aria-hidden="true"
-              className="size-3.5 text-[oklch(0.78_0_0)]"
-            />
-            {current.filename}
-          </span>
-          <span className="truncate">{current.note}</span>
-        </div>
+      {SNIPPETS.map((snippet) => (
+        <TabsContent key={snippet.id} value={snippet.id} className="mt-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-code-surface px-4 py-2 font-mono text-[11px] text-code-foreground/75">
+            <span className="inline-flex items-center gap-1.5 text-code-foreground">
+              <Terminal
+                aria-hidden="true"
+                className="size-3.5 text-code-foreground/75"
+              />
+              {snippet.filename}
+            </span>
+            <span className="truncate">{snippet.note}</span>
+          </div>
 
-        <pre className="overflow-x-auto bg-[oklch(0.19_0_0)] p-4 font-mono text-xs leading-relaxed text-[oklch(0.95_0_0)] sm:p-5">
-          <code>{current.code}</code>
-        </pre>
-      </div>
-    </div>
+          <pre className="overflow-x-auto bg-code-surface p-4 font-mono text-xs leading-relaxed text-code-foreground sm:p-5">
+            <code>{snippet.code}</code>
+          </pre>
+        </TabsContent>
+      ))}
+    </Tabs>
   );
 }

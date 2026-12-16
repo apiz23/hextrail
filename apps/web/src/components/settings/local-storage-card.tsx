@@ -121,7 +121,10 @@ export function LocalStorageCard({
       setCopiedPath(true);
       setTimeout(() => setCopiedPath(false), 1800);
     } catch {
-      // Ignore clipboard failures.
+      setNotice({
+        tone: "error",
+        text: "Could not access the clipboard. Copy the database path manually.",
+      });
     }
   }
 
@@ -249,7 +252,7 @@ export function LocalStorageCard({
 
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="border bg-muted/20 p-3">
+          <div className="rounded-lg border bg-muted/20 p-3">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Database size
             </p>
@@ -257,7 +260,7 @@ export function LocalStorageCard({
               {formatBytes(dbStats.sizeBytes)}
             </p>
           </div>
-          <div className="border bg-muted/20 p-3">
+          <div className="rounded-lg border bg-muted/20 p-3">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Stored traces
             </p>
@@ -265,7 +268,7 @@ export function LocalStorageCard({
               {dbStats.traceCount.toLocaleString("en-US")}
             </p>
           </div>
-          <div className="border bg-muted/20 p-3">
+          <div className="rounded-lg border bg-muted/20 p-3">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Stored spans
             </p>
@@ -289,15 +292,18 @@ export function LocalStorageCard({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-6 rounded-lg"
+                className="size-8 rounded-lg"
                 aria-label="Copy SQLite database path"
                 onClick={handleCopyPath}
               >
                 {copiedPath ? (
-                  <Check className="size-3 text-success" />
+                  <Check aria-hidden="true" className="size-3.5 text-success" />
                 ) : (
-                  <Copy className="size-3 text-muted-foreground" />
+                  <Copy aria-hidden="true" className="size-3.5 text-muted-foreground" />
                 )}
+                <span className="sr-only" aria-live="polite">
+                  {copiedPath ? "Copied database path" : ""}
+                </span>
               </Button>
             </div>
           </div>
@@ -445,7 +451,7 @@ export function LocalStorageCard({
         {notice ? (
           <p
             role="status"
-            className={`border px-3 py-2 text-xs font-medium ${
+            className={`rounded-lg border px-3 py-2 text-xs font-medium ${
               notice.tone === "error"
                 ? "border-destructive/40 bg-destructive/10 text-destructive"
                 : "border-success/40 bg-success/10 text-success"

@@ -58,18 +58,19 @@ import {
   formatUsageSummary,
   type SkillUsageStat,
 } from "@/components/skills/skill-inspector-sheet";
+import { providerChartColor } from "@/components/usage/provider-colors";
 import type {
   ProviderId,
   SkillsDiscoveryResult,
 } from "@/lib/skills/discover";
 
 const PROVIDER_COLORS: Record<ProviderId, string> = {
-  claude: "var(--chart-3)",
-  codex: "var(--chart-2)",
-  antigravity: "var(--chart-1)",
-  agents: "var(--chart-4)",
-  cursor: "var(--chart-5)",
-  opencode: "var(--primary)",
+  claude: providerChartColor("claude"),
+  codex: providerChartColor("codex"),
+  antigravity: providerChartColor("antigravity"),
+  agents: providerChartColor("gemini"),
+  cursor: providerChartColor("cursor"),
+  opencode: providerChartColor("opencode"),
   workspace: "var(--muted-foreground)",
 };
 
@@ -81,6 +82,18 @@ const chartConfig = {
 } satisfies ChartConfig;
 
 type SortKey = "default" | "name" | "drift" | "missing" | "tokens" | "usage";
+
+function formatDisplayPath(targetPath: string): string {
+  const macOrLinux = targetPath.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+  if (macOrLinux) {
+    return `~${macOrLinux[1] ?? ""}`;
+  }
+  const win = targetPath.match(/^[A-Za-z]:\\Users\\[^\\]+(\\.*)?$/);
+  if (win) {
+    return `~${win[1] ?? ""}`;
+  }
+  return targetPath;
+}
 
 const SORT_OPTIONS: readonly { value: SortKey; label: string }[] = [
   { value: "default", label: "Default" },
@@ -173,9 +186,13 @@ export function SkillsMatrixView({
         });
         return;
       }
+      const displayPath =
+        typeof body?.targetPath === "string" && body.targetPath.length > 0
+          ? ` (${formatDisplayPath(body.targetPath)})`
+          : "";
       setSyncNotice({
         tone: "success",
-        text: `Copied "${skillName}" to ${targetLabel}.`,
+        text: `Copied "${skillName}" to ${targetLabel}${displayPath}. Start a new chat or reload the agent to load newly copied skills.`,
       });
       router.refresh();
     } catch {
@@ -212,11 +229,15 @@ export function SkillsMatrixView({
       const syncedCount = Array.isArray(body?.synced) ? body.synced.length : 0;
       const skippedCount = Array.isArray(body?.skipped) ? body.skipped.length : 0;
       const errorCount = Array.isArray(body?.errors) ? body.errors.length : 0;
+      const reloadHint =
+        syncedCount > 0
+          ? " Start a new chat or reload the agent to load newly copied skills."
+          : "";
       setSyncNotice({
         tone: errorCount > 0 && syncedCount === 0 ? "error" : "success",
         text: `Bulk sync to ${targetLabel}: ${syncedCount} synced, ${skippedCount} skipped${
           errorCount > 0 ? `, ${errorCount} errors` : ""
-        }.`,
+        }.${reloadHint}`,
       });
       router.refresh();
     } catch {
@@ -351,7 +372,7 @@ export function SkillsMatrixView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-extrabold tracking-tight">
             Providers &amp; Skills Hub
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -366,13 +387,13 @@ export function SkillsMatrixView({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {kpis.map((card) => {
           const Icon = card.icon;
           return (
             <Card key={card.label} className="rounded-lg">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
+                <CardTitle className="font-sans text-sm font-medium text-muted-foreground">
                   {card.label}
                 </CardTitle>
                 <Icon
@@ -406,7 +427,7 @@ export function SkillsMatrixView({
             <CardTitle>Skills per provider</CardTitle>
             <CardDescription>
               Read-only local scan of standard skill folders (~/.claude,
-              ~/.codex, ~/.agents, Antigravity, Cursor, OpenCode).
+              ~/.codex, ~/.agents, ~/.gemini/config/skills, Cursor, OpenCode).
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-2">
@@ -439,7 +460,7 @@ export function SkillsMatrixView({
                     cursor={{ fill: "var(--muted)", opacity: 0.35 }}
                     content={<ChartTooltipContent />}
                   />
-                  <Bar dataKey="skillCount" radius={0} maxBarSize={48}>
+                  <Bar dataKey="skillCount" radius={[4, 4, 0, 0]} maxBarSize={48}>
                     {activeProviders.map((p) => (
                       <Cell key={p.id} fill={PROVIDER_COLORS[p.id]} />
                     ))}
@@ -461,11 +482,12 @@ export function SkillsMatrixView({
             {discovery.providers.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between gap-2 border px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className="inline-block size-2"
+                    aria-hidden="true"
+                    className="inline-block size-2 rounded-full"
                     style={{
                       backgroundColor: p.detected
                         ? PROVIDER_COLORS[p.id]
@@ -490,7 +512,7 @@ export function SkillsMatrixView({
 
       {/* Bulk Sync Bar */}
       {syncableProviders.length > 0 && discovery.skills.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border bg-card px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
           <div className="space-y-0.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
               Bulk Sync
@@ -665,7 +687,7 @@ export function SkillsMatrixView({
               <table className="w-full caption-bottom text-sm">
                 <TableHeader className="sticky top-0 z-20 bg-card">
                   <TableRow>
-                    <TableHead className="sticky left-0 z-30 min-w-[260px] bg-card">
+                    <TableHead className="min-w-[180px] bg-card md:sticky md:left-0 md:z-30 md:min-w-[260px]">
                       Skill
                     </TableHead>
                     {activeProviders.map((p) => (
@@ -689,26 +711,24 @@ export function SkillsMatrixView({
                     return (
                       <TableRow
                         key={skill.id}
-                        className="transition-colors hover:bg-muted/40"
+                        onClick={() => setSelectedSkillId(skill.id)}
+                        className="cursor-pointer transition-colors hover:bg-muted/40 focus-within:bg-muted/40"
                       >
-                        <TableCell className="sticky left-0 z-10 bg-card align-top">
+                        <TableCell className="bg-card align-top md:sticky md:left-0 md:z-10">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setSelectedSkillId(skill.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedSkillId(skill.id);
+                              }}
                               className="cursor-pointer rounded-lg text-left font-mono text-xs font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {skill.name}
                             </button>
-                            <Badge
-                              variant="secondary"
-                              className="h-4 rounded-lg px-1.5 font-mono text-[10px] font-normal tabular-nums"
-                            >
-                              ~{skill.estimatedTokens.toLocaleString()} tok
-                            </Badge>
                             {skill.hasDrift ? (
                               <Badge className="h-4 rounded-lg border border-warning/40 bg-warning/15 px-1.5 text-[10px] font-medium text-warning">
-                                <GitCompareArrows className="size-2.5" />
+                                <GitCompareArrows aria-hidden="true" className="size-2.5" />
                                 Drifted
                               </Badge>
                             ) : null}
@@ -718,29 +738,26 @@ export function SkillsMatrixView({
                                 title={skill.frontmatterIssues.join("; ")}
                                 className="h-4 rounded-lg border-warning/40 bg-warning/10 px-1.5 text-[10px] font-normal text-warning"
                               >
-                                <AlertTriangle className="size-2.5" />
+                                <AlertTriangle aria-hidden="true" className="size-2.5" />
                                 {skill.frontmatterIssues.length}
                               </Badge>
                             ) : null}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                            <span>~{skill.estimatedTokens.toLocaleString()} tok</span>
                             {skill.installedCount === 1 ? (
-                              <Badge
-                                variant="outline"
-                                className="h-4 rounded-lg px-1.5 text-[10px] font-normal"
-                              >
-                                1 provider
-                              </Badge>
+                              <span>· 1 provider</span>
                             ) : null}
                             {hasUsageData ? (
-                              <Badge
-                                variant="outline"
-                                className={`h-4 rounded-lg px-1.5 text-[10px] font-normal tabular-nums ${
+                              <span
+                                className={
                                   usage && usage.count > 0
-                                    ? "border-primary/40 text-primary"
-                                    : "text-muted-foreground"
-                                }`}
+                                    ? "font-medium text-foreground"
+                                    : undefined
+                                }
                               >
-                                {formatUsageSummary(usage)}
-                              </Badge>
+                                · {formatUsageSummary(usage)}
+                              </span>
                             ) : null}
                           </div>
                           {skill.description ? (
@@ -769,25 +786,33 @@ export function SkillsMatrixView({
                                   className="inline-flex items-center justify-center gap-1"
                                   title={
                                     skill.hasDrift && status.contentHash
-                                      ? `${p.label} · sha256:${status.contentHash.slice(0, 8)}`
+                                      ? `Drifted on ${p.label} · sha256:${status.contentHash.slice(0, 8)}`
                                       : `Installed on ${p.label}`
                                   }
                                 >
-                                  <CheckCircle2
-                                    aria-label={`Installed on ${p.label}`}
-                                    className={`size-4 ${
-                                      skill.hasDrift
-                                        ? "text-warning"
-                                        : "text-success"
-                                    }`}
-                                  />
+                                  {skill.hasDrift ? (
+                                    <AlertTriangle
+                                      aria-hidden="true"
+                                      className="size-4 text-warning"
+                                    />
+                                  ) : (
+                                    <CheckCircle2
+                                      aria-hidden="true"
+                                      className="size-4 text-success"
+                                    />
+                                  )}
+                                  <span className="sr-only">
+                                    {skill.hasDrift
+                                      ? `Drifted on ${p.label}`
+                                      : `Installed on ${p.label}`}
+                                  </span>
                                 </span>
                               ) : canCopy ? (
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-7 gap-1 rounded-lg px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                  className="h-8 gap-1 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
                                   disabled={syncingKey !== null || bulkSyncing}
                                   title={`Copy "${skill.name}" from ${sourceProvider} to ${p.label}`}
                                   onClick={(e) => {
@@ -815,10 +840,15 @@ export function SkillsMatrixView({
                                   Copy
                                 </Button>
                               ) : (
-                                <Minus
-                                  aria-label={`Not installed on ${p.label}`}
-                                  className="mx-auto size-4 text-muted-foreground/35"
-                                />
+                                <span className="inline-flex items-center justify-center">
+                                  <Minus
+                                    aria-hidden="true"
+                                    className="mx-auto size-4 text-muted-foreground/35"
+                                  />
+                                  <span className="sr-only">
+                                    Not installed on {p.label}
+                                  </span>
+                                </span>
                               )}
                             </TableCell>
                           );

@@ -15,20 +15,13 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import {
+  providerChartColor,
+  providerLabel,
+} from "@/components/usage/provider-colors";
 import { formatPercent } from "@/lib/format";
 import { formatTokenCount, formatUsd } from "@/lib/queries/pricing";
 import type { ProviderUsagePoint } from "@/lib/queries/types";
-
-const PROVIDER_META: Record<string, { label: string; color: string }> = {
-  claude: { label: "Claude", color: "var(--chart-3)" },
-  "claude-code": { label: "Claude", color: "var(--chart-3)" },
-  codex: { label: "Codex", color: "var(--chart-2)" },
-  antigravity: { label: "Antigravity", color: "var(--chart-1)" },
-  gemini: { label: "Gemini", color: "var(--chart-4)" },
-  sdk: { label: "SDK / OTLP", color: "var(--chart-5)" },
-  otlp: { label: "SDK / OTLP", color: "var(--chart-5)" },
-  custom: { label: "SDK / OTLP", color: "var(--chart-5)" },
-};
 
 const chartConfig = {
   totalTokens: {
@@ -36,16 +29,6 @@ const chartConfig = {
     color: "var(--chart-1)",
   },
 } satisfies ChartConfig;
-
-function getProviderMeta(raw: string): { label: string; color: string } {
-  const key = raw.trim().toLowerCase();
-  return (
-    PROVIDER_META[key] ?? {
-      label: raw,
-      color: "var(--muted-foreground)",
-    }
-  );
-}
 
 export function ProviderUsageChart({
   data,
@@ -56,14 +39,11 @@ export function ProviderUsageChart({
   const totalTokens = data.reduce((sum, item) => sum + item.totalTokens, 0);
   const totalCostUsd = data.reduce((sum, item) => sum + item.costUsd, 0);
 
-  const chartData = data.map((item) => {
-    const meta = getProviderMeta(item.provider);
-    return {
-      ...item,
-      label: meta.label,
-      color: meta.color,
-    };
-  });
+  const chartData = data.map((item) => ({
+    ...item,
+    label: providerLabel(item.provider),
+    color: providerChartColor(item.provider),
+  }));
 
   return (
     <Card className="rounded-lg">
@@ -118,7 +98,7 @@ export function ProviderUsageChart({
                     cursor={{ fill: "var(--muted)", opacity: 0.35 }}
                     content={<ChartTooltipContent />}
                   />
-                  <Bar dataKey="totalTokens" radius={0} maxBarSize={48}>
+                  <Bar dataKey="totalTokens" radius={[4, 4, 0, 0]} maxBarSize={48}>
                     {chartData.map((entry) => (
                       <Cell key={entry.provider} fill={entry.color} />
                     ))}
@@ -138,13 +118,13 @@ export function ProviderUsageChart({
                 return (
                   <div
                     key={entry.provider}
-                    className="flex items-center justify-between gap-3 border bg-muted/20 px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
                         <span
                           aria-hidden="true"
-                          className="inline-block size-2 shrink-0"
+                          className="inline-block size-2 shrink-0 rounded-full"
                           style={{ backgroundColor: entry.color }}
                         />
                         <span className="truncate font-medium text-foreground">

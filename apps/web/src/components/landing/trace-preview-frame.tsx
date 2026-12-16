@@ -106,23 +106,16 @@ export function TracePreviewFrame() {
 
   return (
     <div
+      role="region"
       aria-label="Hextrail trace detail preview"
       className="overflow-hidden rounded-xl border border-border bg-card shadow-md"
     >
       {/* Header bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/50 px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5 font-mono text-xs text-muted-foreground">
-          <span
-            aria-hidden="true"
-            className="flex shrink-0 items-center gap-1.5"
-          >
-            <span className="size-2.5 rounded-full bg-destructive/60" />
-            <span className="size-2.5 rounded-full bg-warning/60" />
-            <span className="size-2.5 rounded-full bg-success/60" />
-          </span>
+        <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground">
           <Terminal
             aria-hidden="true"
-            className="ml-1 size-3.5 shrink-0 text-primary"
+            className="size-3.5 shrink-0 text-primary"
           />
           <span className="truncate text-foreground">
             http://127.0.0.1:3737/traces
@@ -171,12 +164,15 @@ export function TracePreviewFrame() {
             </div>
           </div>
 
-          {/* Ruler */}
-          <div className="mb-2 hidden grid-cols-4 border-b border-border pb-1.5 pl-44 pr-16 font-mono text-[10px] tabular-nums text-muted-foreground sm:grid">
-            <span>0ms</span>
-            <span className="text-center">700ms</span>
-            <span className="text-center">1,400ms</span>
-            <span className="text-right">2,140ms</span>
+          {/* Ruler aligned with span row columns: flex-1 label + w-36 bar track + w-16 duration */}
+          <div className="mb-2 hidden items-center gap-3 border-b border-border px-2.5 pb-1.5 font-mono text-[10px] tabular-nums text-muted-foreground sm:flex">
+            <span className="min-w-0 flex-1">Span</span>
+            <div className="flex w-36 shrink-0 items-center justify-between">
+              <span>0ms</span>
+              <span>1.1s</span>
+              <span>2.1s</span>
+            </div>
+            <span className="w-16 shrink-0 text-right">Duration</span>
           </div>
 
           <ol className="space-y-1">
