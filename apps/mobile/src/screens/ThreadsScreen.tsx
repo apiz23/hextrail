@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -23,38 +24,70 @@ export interface ThreadsScreenProps {
   onRefresh: () => void;
   onReconnect: () => void;
   onSelectThread: (threadId: string) => void;
-  onOpenStats: () => void;
-  onOpenSettings: () => void;
+  onOpenStats?: () => void;
+  onOpenSettings?: () => void;
 }
 
 function pillColor(pill: ConnectionPill): { bg: string; fg: string; dot: string } {
   switch (pill) {
     case 'LAN':
-      return { bg: COLORS.successDim, fg: COLORS.success, dot: COLORS.success };
+      return { bg: COLORS.successDim, fg: COLORS.successText, dot: COLORS.success };
     case 'Tailscale':
-      return { bg: COLORS.accentDim, fg: COLORS.accent, dot: COLORS.accent };
+      return { bg: COLORS.accentDim, fg: COLORS.accentText, dot: COLORS.accent };
     case 'Reconnecting':
-      return { bg: COLORS.warningDim, fg: COLORS.warning, dot: COLORS.warning };
+      return { bg: COLORS.warningDim, fg: COLORS.warningText, dot: COLORS.warning };
     case 'Host Asleep':
-      return { bg: COLORS.surfaceElevated, fg: COLORS.textMuted, dot: COLORS.textMuted };
+      return { bg: COLORS.surfaceElevated, fg: COLORS.textSecondary, dot: COLORS.textMuted };
   }
 }
 
-function statusBadgeStyle(status: ThreadStatus): { label: string; bg: string; fg: string } {
+function statusBadgeStyle(
+  status: ThreadStatus,
+): { label: string; bg: string; fg: string; border: string } {
   switch (status) {
     case 'waiting_approval':
-      return { label: 'APPROVAL', bg: COLORS.warningDim, fg: COLORS.warning };
+      return {
+        label: 'APPROVAL',
+        bg: COLORS.warningDim,
+        fg: COLORS.warningText,
+        border: COLORS.warning,
+      };
     case 'running':
-      return { label: 'RUNNING', bg: COLORS.successDim, fg: COLORS.success };
+      return {
+        label: 'RUNNING',
+        bg: COLORS.successDim,
+        fg: COLORS.successText,
+        border: COLORS.success,
+      };
     case 'error':
-      return { label: 'ERROR', bg: COLORS.dangerDim, fg: COLORS.danger };
+      return {
+        label: 'ERROR',
+        bg: COLORS.dangerDim,
+        fg: COLORS.dangerText,
+        border: COLORS.danger,
+      };
     case 'interrupted':
-      return { label: 'INTERRUPTED', bg: COLORS.surfaceElevated, fg: COLORS.textSecondary };
+      return {
+        label: 'INTERRUPTED',
+        bg: COLORS.surfaceElevated,
+        fg: COLORS.textSecondary,
+        border: COLORS.border,
+      };
     case 'archived':
-      return { label: 'ARCHIVED', bg: COLORS.surfaceElevated, fg: COLORS.textMuted };
+      return {
+        label: 'ARCHIVED',
+        bg: COLORS.surfaceElevated,
+        fg: COLORS.textMuted,
+        border: COLORS.border,
+      };
     case 'idle':
     default:
-      return { label: 'IDLE', bg: COLORS.surfaceElevated, fg: COLORS.textSecondary };
+      return {
+        label: 'IDLE',
+        bg: COLORS.surfaceElevated,
+        fg: COLORS.textSecondary,
+        border: COLORS.border,
+      };
   }
 }
 
@@ -74,17 +107,21 @@ export function ThreadsScreen({
   onRefresh,
   onReconnect,
   onSelectThread,
-  onOpenStats,
-  onOpenSettings,
 }: ThreadsScreenProps) {
   const pill = useMemo(() => deriveConnectionPill(state), [state]);
   const pillColors = pillColor(pill);
 
   const renderThread = ({ item }: { item: DerivedThread }) => {
     const badge = statusBadgeStyle(item.status);
+    const metaLine = [item.repo, item.branch, item.provider].filter(Boolean).join(' · ');
+    const approvalA11y =
+      item.pendingApprovalCount > 0 ? `, ${item.pendingApprovalCount} pending approval` : '';
+
     return (
       <Pressable
         onPress={() => onSelectThread(item.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title}, status ${badge.label}${approvalA11y}`}
         style={({ pressed }) => [
           styles.threadCard,
           item.status === 'waiting_approval' && styles.threadCardAttention,
@@ -95,14 +132,19 @@ export function ThreadsScreen({
           <Text style={styles.threadTitle} numberOfLines={1}>
             {item.title}
           </Text>
-          <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
+          <View
+            style={[
+              styles.statusBadge,
+              { backgroundColor: badge.bg, borderColor: badge.border },
+            ]}
+          >
             <Text style={[styles.statusBadgeText, { color: badge.fg }]}>{badge.label}</Text>
           </View>
         </View>
 
         <View style={styles.threadMetaRow}>
           <Text style={styles.threadMetaText} numberOfLines={1}>
-            {[item.repo, item.branch, item.provider].filter(Boolean).join(' · ')}
+            {metaLine || item.provider}
           </Text>
           <Text style={styles.threadTime}>{formatRelativeTime(item.lastActivityAt)}</Text>
         </View>
@@ -128,51 +170,136 @@ export function ThreadsScreen({
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.topBar}>
         <View style={styles.hostBlock}>
-          <Text style={styles.hostName} numberOfLines={1}>
+          <Text style={styles.hostName} numberOfLines={1} ellipsizeMode="tail">
             {state.hostName ?? 'Host Daemon'}
           </Text>
           <View style={styles.pillRow}>
-            <View style={[styles.pill, { backgroundColor: pillColors.bg }]}>
+            <View
+              style={[styles.pill, { backgroundColor: pillColors.bg }]}
+              accessibilityLabel={`Connection status: ${pill}`}
+            >
               <View style={[styles.pillDot, { backgroundColor: pillColors.dot }]} />
               <Text style={[styles.pillText, { color: pillColors.fg }]}>{pill}</Text>
             </View>
-            <Text style={styles.monitorTag}>Read-only monitor</Text>
+            <Text style={styles.monitorTag} numberOfLines={1}>
+              Read-only monitor
+            </Text>
           </View>
         </View>
 
         <View style={styles.topActions}>
-          <Pressable onPress={onOpenStats} style={styles.actionChip}>
-            <Text style={styles.actionChipText}>Stats</Text>
-          </Pressable>
           {pill === 'Reconnecting' || pill === 'Host Asleep' ? (
-            <Pressable onPress={onReconnect} style={styles.actionChip}>
-              <Text style={styles.actionChipText}>Reconnect</Text>
+            <Pressable
+              onPress={onReconnect}
+              hitSlop={5}
+              accessibilityRole="button"
+              accessibilityLabel="Reconnect to host daemon"
+              style={({ pressed }) => [
+                styles.actionChip,
+                styles.reconnectChip,
+                pressed && styles.actionChipPressed,
+              ]}
+            >
+              <Text style={styles.reconnectChipText}>Reconnect</Text>
             </Pressable>
           ) : null}
-          <Pressable onPress={onOpenSettings} style={styles.actionChip}>
-            <Text style={styles.actionChipText}>Settings</Text>
+          <Pressable
+            onPress={onRefresh}
+            disabled={refreshing}
+            hitSlop={5}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh threads"
+            accessibilityState={{ disabled: refreshing, busy: refreshing }}
+            style={({ pressed }) => [
+              styles.actionChip,
+              refreshing && styles.actionChipDisabled,
+              pressed && !refreshing && styles.actionChipPressed,
+            ]}
+          >
+            {refreshing ? (
+              <View style={styles.refreshInner}>
+                <ActivityIndicator size="small" color={COLORS.accentText} />
+                <Text style={styles.actionChipText}>Syncing</Text>
+              </View>
+            ) : (
+              <Text style={styles.actionChipText}>Refresh</Text>
+            )}
           </Pressable>
         </View>
       </View>
 
-      <View style={styles.countsRow}>
-        <View style={styles.countTile}>
-          <Text style={[styles.countValue, state.counts.waitingApproval > 0 && styles.warnText]}>
+      <View
+        style={styles.countsRow}
+        accessibilityLabel={`Thread status counts: ${state.counts.waitingApproval} approval, ${state.counts.running} running, ${state.counts.error} error, ${state.counts.idle} idle`}
+      >
+        <View
+          style={[
+            styles.countTile,
+            state.counts.waitingApproval > 0 && styles.countTileWarn,
+          ]}
+        >
+          <Text
+            style={[
+              styles.countValue,
+              state.counts.waitingApproval > 0 && styles.warnText,
+            ]}
+          >
             {state.counts.waitingApproval}
           </Text>
-          <Text style={styles.countLabel}>Approval</Text>
+          <Text
+            style={[
+              styles.countLabel,
+              state.counts.waitingApproval > 0 && styles.warnText,
+            ]}
+          >
+            Approval
+          </Text>
         </View>
-        <View style={styles.countTile}>
-          <Text style={[styles.countValue, state.counts.running > 0 && styles.successText]}>
+        <View
+          style={[
+            styles.countTile,
+            state.counts.running > 0 && styles.countTileSuccess,
+          ]}
+        >
+          <Text
+            style={[
+              styles.countValue,
+              state.counts.running > 0 && styles.successText,
+            ]}
+          >
             {state.counts.running}
           </Text>
-          <Text style={styles.countLabel}>Running</Text>
+          <Text
+            style={[
+              styles.countLabel,
+              state.counts.running > 0 && styles.successText,
+            ]}
+          >
+            Running
+          </Text>
         </View>
-        <View style={styles.countTile}>
-          <Text style={[styles.countValue, state.counts.error > 0 && styles.dangerText]}>
+        <View
+          style={[
+            styles.countTile,
+            state.counts.error > 0 && styles.countTileDanger,
+          ]}
+        >
+          <Text
+            style={[
+              styles.countValue,
+              state.counts.error > 0 && styles.dangerText,
+            ]}
+          >
             {state.counts.error}
           </Text>
-          <Text style={styles.countLabel}>Error</Text>
+          <Text
+            style={[
+              styles.countLabel,
+              state.counts.error > 0 && styles.dangerText,
+            ]}
+          >
+            Error
+          </Text>
         </View>
         <View style={styles.countTile}>
           <Text style={styles.countValue}>{state.counts.idle}</Text>
@@ -192,7 +319,10 @@ export function ThreadsScreen({
         data={state.threads}
         keyExtractor={(item) => item.id}
         renderItem={renderThread}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          state.threads.length === 0 && styles.listContentEmpty,
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -206,10 +336,29 @@ export function ThreadsScreen({
             <Text style={styles.emptyHint}>
               Start a session on your host daemon or pull down to refresh.
             </Text>
-            <Pressable onPress={onReconnect} style={styles.reconnectButton}>
-              <Text style={styles.reconnectButtonText}>Reconnect to Host</Text>
-            </Pressable>
+            <View style={styles.emptyActions}>
+              <Pressable
+                onPress={onReconnect}
+                accessibilityRole="button"
+                accessibilityLabel="Reconnect to Host"
+                style={({ pressed }) => [
+                  styles.reconnectButton,
+                  pressed && styles.reconnectButtonPressed,
+                ]}
+              >
+                <Text style={styles.reconnectButtonText}>Reconnect to Host</Text>
+              </Pressable>
+            </View>
           </View>
+        }
+        ListFooterComponent={
+          state.threads.length > 0 ? (
+            <View style={styles.listFooter}>
+              <Text style={styles.listFooterText}>
+                Read-only monitor · No remote control from mobile
+              </Text>
+            </View>
+          ) : undefined
         }
       />
     </SafeAreaView>
@@ -230,10 +379,11 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
-    gap: 8,
+    gap: 10,
   },
   hostBlock: {
     flex: 1,
+    minWidth: 0,
     gap: 6,
   },
   hostName: {
@@ -244,6 +394,7 @@ const styles = StyleSheet.create({
   pillRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
   monitorTag: {
@@ -271,20 +422,44 @@ const styles = StyleSheet.create({
   },
   topActions: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
   actionChip: {
+    minHeight: 38,
+    justifyContent: 'center',
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 11,
+    borderRadius: 10,
+    paddingHorizontal: 12,
     paddingVertical: 7,
+  },
+  actionChipPressed: {
+    backgroundColor: COLORS.surfaceHover,
+    borderColor: COLORS.borderStrong,
+  },
+  actionChipDisabled: {
+    opacity: 0.7,
   },
   actionChipText: {
     color: COLORS.textPrimary,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
+  },
+  reconnectChip: {
+    backgroundColor: COLORS.accentDim,
+    borderColor: COLORS.accent,
+  },
+  reconnectChipText: {
+    color: COLORS.accentText,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  refreshInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   countsRow: {
     flexDirection: 'row',
@@ -297,9 +472,23 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingVertical: 10,
+    paddingHorizontal: 4,
     alignItems: 'center',
+    gap: 2,
+  },
+  countTileWarn: {
+    backgroundColor: COLORS.warningDim,
+    borderColor: COLORS.warning,
+  },
+  countTileSuccess: {
+    backgroundColor: COLORS.successDim,
+    borderColor: COLORS.success,
+  },
+  countTileDanger: {
+    backgroundColor: COLORS.dangerDim,
+    borderColor: COLORS.danger,
   },
   countValue: {
     color: COLORS.textPrimary,
@@ -311,29 +500,28 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: '600',
-    marginTop: 2,
   },
   warnText: {
-    color: COLORS.warning,
+    color: COLORS.warningText,
   },
   successText: {
-    color: COLORS.success,
+    color: COLORS.successText,
   },
   dangerText: {
-    color: COLORS.danger,
+    color: COLORS.dangerText,
   },
   errorStrip: {
     marginHorizontal: 16,
-    marginBottom: 8,
+    marginBottom: 10,
     backgroundColor: COLORS.dangerDim,
     borderColor: COLORS.danger,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
   errorStripText: {
-    color: COLORS.danger,
+    color: COLORS.dangerText,
     fontSize: 12,
   },
   listContent: {
@@ -341,19 +529,24 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     gap: 10,
   },
+  listContentEmpty: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
   threadCard: {
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 12,
     padding: 14,
-    gap: 6,
+    gap: 8,
   },
   threadCardAttention: {
     borderColor: COLORS.warning,
   },
   threadCardPressed: {
-    opacity: 0.82,
+    backgroundColor: COLORS.surfaceHover,
+    borderColor: COLORS.borderStrong,
   },
   threadHeader: {
     flexDirection: 'row',
@@ -363,19 +556,21 @@ const styles = StyleSheet.create({
   },
   threadTitle: {
     flex: 1,
+    minWidth: 0,
     color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: '700',
   },
   statusBadge: {
     borderRadius: 6,
+    borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   statusBadgeText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
   threadMetaRow: {
     flexDirection: 'row',
@@ -385,6 +580,7 @@ const styles = StyleSheet.create({
   },
   threadMetaText: {
     flex: 1,
+    minWidth: 0,
     color: COLORS.textMuted,
     fontSize: 12,
     fontFamily: MONO_FONT,
@@ -396,30 +592,33 @@ const styles = StyleSheet.create({
   threadPreview: {
     color: COLORS.textSecondary,
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   approvalStrip: {
-    marginTop: 4,
+    marginTop: 2,
     backgroundColor: COLORS.warningDim,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    borderColor: COLORS.warning,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
   approvalStripText: {
-    color: COLORS.warning,
+    color: COLORS.warningText,
     fontSize: 12,
     fontWeight: '600',
   },
   emptyBox: {
-    marginTop: 48,
     alignItems: 'center',
     paddingHorizontal: 24,
+    paddingVertical: 32,
     gap: 10,
   },
   emptyTitle: {
     color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: '700',
+    textAlign: 'center',
   },
   emptyHint: {
     color: COLORS.textSecondary,
@@ -427,18 +626,35 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 19,
   },
-  reconnectButton: {
+  emptyActions: {
     marginTop: 6,
-    backgroundColor: COLORS.accentDim,
-    borderColor: COLORS.accent,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+  },
+  reconnectButton: {
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  reconnectButtonPressed: {
+    backgroundColor: COLORS.primaryPressed,
   },
   reconnectButtonText: {
-    color: COLORS.accent,
+    color: COLORS.primaryText,
     fontSize: 14,
     fontWeight: '700',
+  },
+  listFooter: {
+    paddingTop: 6,
+    paddingBottom: 6,
+    alignItems: 'center',
+  },
+  listFooterText: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
   },
 });

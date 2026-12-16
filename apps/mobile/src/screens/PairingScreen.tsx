@@ -197,6 +197,8 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
     setPhase({ stage: 'idle' });
   }, [cancelInFlight]);
 
+  const connectDisabled = phase.stage === 'probing' || manualUri.trim().length === 0;
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
@@ -204,23 +206,34 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          <View style={styles.headerRow}>
-            <View>
-              <Text style={styles.eyebrow}>HEXTRAIL READ-ONLY MONITOR</Text>
-              <Text style={styles.title}>Pair Host Daemon</Text>
+          <View style={styles.headerBlock}>
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleCol}>
+                <Text style={styles.eyebrow}>HEXTRAIL READ-ONLY MONITOR</Text>
+                <Text style={styles.title}>Pair Host Daemon</Text>
+              </View>
+              {onCancel ? (
+                <Pressable
+                  onPress={onCancel}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel pairing"
+                  style={({ pressed }) => [
+                    styles.ghostButton,
+                    pressed && styles.secondaryButtonPressed,
+                  ]}
+                >
+                  <Text style={styles.ghostButtonText}>Cancel</Text>
+                </Pressable>
+              ) : null}
             </View>
-            {onCancel ? (
-              <Pressable onPress={onCancel} style={styles.ghostButton}>
-                <Text style={styles.ghostButtonText}>Cancel</Text>
-              </Pressable>
-            ) : null}
-          </View>
 
-          <Text style={styles.subtitle}>
-            Run <Text style={styles.inlineCode}>agentd pair</Text> on your host machine, then scan
-            the QR code or paste the <Text style={styles.inlineCode}>t3pair://v1</Text> URI to pair
-            this view-only monitor (no remote control).
-          </Text>
+            <Text style={styles.subtitle}>
+              Run <Text style={styles.inlineCode}>agentd pair</Text> on your host machine, then scan
+              the QR code or paste the <Text style={styles.inlineCode}>t3pair://v1</Text> URI to pair
+              this view-only monitor (no remote control).
+            </Text>
+          </View>
 
           {notice ? (
             <View style={styles.noticeBanner}>
@@ -255,7 +268,15 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
                 <Text style={styles.pollingText}>Waiting for host confirmation…</Text>
               </View>
 
-              <Pressable onPress={handleReset} style={styles.secondaryButton}>
+              <Pressable
+                onPress={handleReset}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel Pairing"
+                style={({ pressed }) => [
+                  styles.secondaryButton,
+                  pressed && styles.secondaryButtonPressed,
+                ]}
+              >
                 <Text style={styles.secondaryButtonText}>Cancel Pairing</Text>
               </Pressable>
             </View>
@@ -273,13 +294,26 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
                     />
                     <Pressable
                       onPress={() => setScannerOpen(false)}
-                      style={styles.closeScannerButton}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close Camera"
+                      style={({ pressed }) => [
+                        styles.closeScannerButton,
+                        pressed && styles.secondaryButtonPressed,
+                      ]}
                     >
                       <Text style={styles.closeScannerText}>Close Camera</Text>
                     </Pressable>
                   </View>
                 ) : (
-                  <Pressable onPress={() => void handleOpenScanner()} style={styles.primaryButton}>
+                  <Pressable
+                    onPress={() => void handleOpenScanner()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Scan Pairing QR Code"
+                    style={({ pressed }) => [
+                      styles.primaryButton,
+                      pressed && styles.primaryButtonPressed,
+                    ]}
+                  >
                     <Text style={styles.primaryButtonText}>Scan Pairing QR Code</Text>
                   </Pressable>
                 )}
@@ -313,20 +347,31 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
 
                 <Pressable
                   onPress={() => void startPairing(manualUri)}
-                  disabled={phase.stage === 'probing' || manualUri.trim().length === 0}
-                  style={[
+                  disabled={connectDisabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    phase.stage === 'probing' ? 'Probing Tailscale and LAN' : 'Connect and Pair'
+                  }
+                  accessibilityState={{ disabled: connectDisabled, busy: phase.stage === 'probing' }}
+                  style={({ pressed }) => [
                     styles.primaryButton,
-                    (phase.stage === 'probing' || manualUri.trim().length === 0) &&
-                      styles.buttonDisabled,
+                    connectDisabled && styles.buttonDisabled,
+                    pressed && !connectDisabled && styles.primaryButtonPressed,
                   ]}
                 >
                   {phase.stage === 'probing' ? (
                     <View style={styles.inlineRow}>
                       <ActivityIndicator size="small" color={COLORS.textPrimary} />
-                      <Text style={styles.primaryButtonText}>Probing Tailscale & LAN…</Text>
+                      <Text style={styles.buttonDisabledText}>Probing Tailscale & LAN…</Text>
                     </View>
                   ) : (
-                    <Text style={styles.primaryButtonText}>Connect & Pair</Text>
+                    <Text
+                      style={
+                        connectDisabled ? styles.buttonDisabledText : styles.primaryButtonText
+                      }
+                    >
+                      Connect & Pair
+                    </Text>
                   )}
                 </Pressable>
               </View>
@@ -354,16 +399,26 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 32,
     gap: 16,
+  },
+  headerBlock: {
+    gap: 10,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 12,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   eyebrow: {
-    color: COLORS.accent,
+    color: COLORS.accentText,
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.4,
@@ -377,7 +432,7 @@ const styles = StyleSheet.create({
   subtitle: {
     color: COLORS.textSecondary,
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   inlineCode: {
     fontFamily: MONO_FONT,
@@ -388,13 +443,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.warningDim,
     borderColor: COLORS.warning,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 14,
   },
   noticeText: {
-    color: COLORS.warning,
+    color: COLORS.warningText,
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   card: {
     backgroundColor: COLORS.surface,
@@ -408,7 +463,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 1.2,
+    letterSpacing: 1.1,
   },
   scannerBox: {
     borderRadius: 12,
@@ -422,9 +477,13 @@ const styles = StyleSheet.create({
     height: 260,
   },
   closeScannerButton: {
-    backgroundColor: COLORS.surfaceElevated,
-    paddingVertical: 10,
+    minHeight: 48,
+    justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: COLORS.surfaceElevated,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingVertical: 12,
   },
   closeScannerText: {
     color: COLORS.textPrimary,
@@ -437,8 +496,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   input: {
+    minHeight: 46,
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
     borderWidth: 1,
     borderRadius: 10,
     color: COLORS.textPrimary,
@@ -449,32 +509,48 @@ const styles = StyleSheet.create({
   uriInput: {
     fontFamily: MONO_FONT,
     fontSize: 12,
-    minHeight: 80,
+    minHeight: 84,
     textAlignVertical: 'top',
   },
   primaryButton: {
-    backgroundColor: COLORS.accent,
-    borderRadius: 10,
+    minHeight: 48,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
     paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  primaryButtonPressed: {
+    backgroundColor: COLORS.primaryPressed,
+  },
   buttonDisabled: {
-    opacity: 0.45,
-  },
-  primaryButtonText: {
-    color: COLORS.textPrimary,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  secondaryButton: {
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 11,
+  },
+  primaryButtonText: {
+    color: COLORS.primaryText,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  buttonDisabledText: {
+    color: COLORS.textMuted,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  secondaryButton: {
+    minHeight: 48,
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.borderStrong,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryButtonPressed: {
+    backgroundColor: COLORS.surfaceHover,
   },
   secondaryButtonText: {
     color: COLORS.textPrimary,
@@ -482,10 +558,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   ghostButton: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
   },
   ghostButtonText: {
     color: COLORS.textSecondary,
@@ -504,7 +584,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 6,
     textAlign: 'center',
-    paddingVertical: 12,
+    paddingVertical: 14,
     backgroundColor: COLORS.bg,
     borderRadius: 12,
     borderWidth: 1,
@@ -533,7 +613,7 @@ const styles = StyleSheet.create({
   metaMono: {
     color: COLORS.textSecondary,
     fontFamily: MONO_FONT,
-    fontSize: 11,
+    fontSize: 12,
     flex: 1,
     textAlign: 'right',
   },
@@ -545,7 +625,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   pollingText: {
-    color: COLORS.accent,
+    color: COLORS.accentText,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -553,18 +633,18 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.dangerDim,
     borderColor: COLORS.danger,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 14,
     gap: 4,
   },
   errorTitle: {
-    color: COLORS.danger,
+    color: COLORS.dangerText,
     fontSize: 13,
     fontWeight: '700',
   },
   errorText: {
     color: COLORS.textPrimary,
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
   },
 });

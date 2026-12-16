@@ -8,16 +8,26 @@ export interface SettingsScreenProps {
   credentials: PairedCredentials | null;
   wsState: WsControllerState;
   backLabel?: string;
-  onBack: () => void;
+  onBack?: () => void;
   onOpenStats?: () => void;
   onReconnect: () => void;
   onRepair: () => void;
   onRevokeLocal: () => Promise<void> | void;
 }
 
-function DiagRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+function DiagRow({
+  label,
+  value,
+  mono = false,
+  isLast = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  isLast?: boolean;
+}) {
   return (
-    <View style={styles.diagRow}>
+    <View style={[styles.diagRow, isLast && styles.diagRowLast]}>
       <Text style={styles.diagLabel}>{label}</Text>
       <Text
         style={[styles.diagValue, mono && styles.diagMono]}
@@ -59,16 +69,45 @@ export function SettingsScreen({
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.topBar}>
-        <Pressable onPress={onBack} style={styles.backButton}>
-          <Text style={styles.backButtonText}>‹ {backLabel}</Text>
-        </Pressable>
-        <Text style={styles.title} numberOfLines={1}>
-          Host Diagnostics & Settings
-        </Text>
-        {onOpenStats && backLabel !== 'Stats' ? (
-          <Pressable onPress={onOpenStats} style={styles.statsChip}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={`Back to ${backLabel}`}
+            style={({ pressed }) => [
+              styles.backButton,
+              pressed && styles.buttonPressedNeutral,
+            ]}
+          >
+            <Text style={styles.backButtonText}>‹ {backLabel}</Text>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.titleBlock}>
+          <Text style={onBack ? styles.titleCompact : styles.title} numberOfLines={1}>
+            Host Diagnostics & Settings
+          </Text>
+          {!onBack ? (
+            <Text style={styles.headerSub} numberOfLines={1}>
+              Read-only monitor · TLS pinned · DPoP bound
+            </Text>
+          ) : null}
+        </View>
+
+        {onOpenStats && onBack && backLabel !== 'Stats' ? (
+          <Pressable
+            onPress={onOpenStats}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Open Stats"
+            style={({ pressed }) => [
+              styles.statsChip,
+              pressed && styles.buttonPressedNeutral,
+            ]}
+          >
             <Text style={styles.statsChipText}>Stats</Text>
           </Pressable>
         ) : null}
@@ -77,7 +116,11 @@ export function SettingsScreen({
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.card}>
           <Text style={styles.cardLabel}>MONITOR MODE</Text>
-          <DiagRow label="Access Scope" value="Read-only monitor (view-only, no remote control)" />
+          <DiagRow
+            label="Access Scope"
+            value="Read-only monitor (view-only, no remote control)"
+            isLast
+          />
           <Text style={styles.footnote}>
             Observes usage stats, live thread events, unified diffs, and pending host approval counts.
             Approvals, prompts, and interrupts remain controlled on the host or in T3 Code.
@@ -113,8 +156,11 @@ export function SettingsScreen({
             label="Reconnect Attempts"
             value={String(wsState.reconnectAttempt)}
             mono
+            isLast={!wsState.lastError}
           />
-          {wsState.lastError ? <DiagRow label="Last Error" value={wsState.lastError} /> : null}
+          {wsState.lastError ? (
+            <DiagRow label="Last Error" value={wsState.lastError} isLast />
+          ) : null}
         </View>
 
         <View style={styles.card}>
@@ -130,21 +176,46 @@ export function SettingsScreen({
           <DiagRow
             label="Paired At"
             value={credentials ? new Date(credentials.pairedAt).toLocaleString() : '—'}
+            isLast
           />
         </View>
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>DEVICE ACTIONS</Text>
 
-          <Pressable onPress={onReconnect} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonText}>Reconnect WebSocket</Text>
+          <Pressable
+            onPress={onReconnect}
+            accessibilityRole="button"
+            accessibilityLabel="Reconnect WebSocket"
+            style={({ pressed }) => [
+              styles.reconnectButton,
+              pressed && styles.buttonPressedNeutral,
+            ]}
+          >
+            <Text style={styles.reconnectButtonText}>Reconnect WebSocket</Text>
           </Pressable>
 
-          <Pressable onPress={onRepair} style={styles.secondaryButton}>
+          <Pressable
+            onPress={onRepair}
+            accessibilityRole="button"
+            accessibilityLabel="Re-pair with New QR Code"
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              pressed && styles.buttonPressedNeutral,
+            ]}
+          >
             <Text style={styles.secondaryButtonText}>Re-pair with New QR Code</Text>
           </Pressable>
 
-          <Pressable onPress={confirmRevoke} style={styles.dangerButton}>
+          <Pressable
+            onPress={confirmRevoke}
+            accessibilityRole="button"
+            accessibilityLabel="Revoke Local Device and Clear Keys"
+            style={({ pressed }) => [
+              styles.dangerButton,
+              pressed && styles.dangerButtonPressed,
+            ]}
+          >
             <Text style={styles.dangerButtonText}>Revoke Local Device & Clear Keys</Text>
           </Pressable>
 
@@ -169,33 +240,54 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
     gap: 10,
   },
   backButton: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
   },
   backButtonText: {
-    color: COLORS.accent,
-    fontSize: 14,
+    color: COLORS.accentText,
+    fontSize: 13,
     fontWeight: '700',
   },
-  title: {
+  titleBlock: {
     flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  title: {
+    color: COLORS.textPrimary,
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  titleCompact: {
     color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: '700',
   },
+  headerSub: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
   statsChip: {
-    paddingHorizontal: 10,
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.border,
     borderWidth: 1,
@@ -207,7 +299,8 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 16,
-    gap: 16,
+    paddingBottom: 24,
+    gap: 14,
   },
   card: {
     backgroundColor: COLORS.surface,
@@ -221,7 +314,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 1.2,
+    letterSpacing: 1.1,
     marginBottom: 2,
   },
   diagRow: {
@@ -229,9 +322,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: 12,
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.border,
+  },
+  diagRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
   },
   diagLabel: {
     color: COLORS.textSecondary,
@@ -239,6 +336,7 @@ const styles = StyleSheet.create({
   },
   diagValue: {
     flex: 1,
+    minWidth: 0,
     color: COLORS.textPrimary,
     fontSize: 13,
     fontWeight: '600',
@@ -246,42 +344,71 @@ const styles = StyleSheet.create({
   },
   diagMono: {
     fontFamily: MONO_FONT,
-    fontSize: 11,
+    fontSize: 12,
+  },
+  reconnectButton: {
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.accentDim,
+    borderColor: COLORS.accent,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  reconnectButtonText: {
+    color: COLORS.accentText,
+    fontSize: 14,
+    fontWeight: '700',
   },
   secondaryButton: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 12,
+    minHeight: 48,
+    justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.borderStrong,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
   secondaryButtonText: {
     color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: '600',
   },
+  buttonPressedNeutral: {
+    backgroundColor: COLORS.surfaceHover,
+    borderColor: COLORS.borderStrong,
+  },
   dangerButton: {
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
     backgroundColor: COLORS.dangerDim,
     borderColor: COLORS.danger,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingVertical: 12,
-    alignItems: 'center',
+    paddingHorizontal: 16,
+  },
+  dangerButtonPressed: {
+    opacity: 0.85,
   },
   dangerButtonText: {
-    color: COLORS.danger,
+    color: COLORS.dangerText,
     fontSize: 14,
     fontWeight: '700',
   },
   footnote: {
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     fontSize: 12,
-    lineHeight: 17,
-    marginTop: 4,
+    lineHeight: 18,
+    marginTop: 2,
   },
   inlineCode: {
     fontFamily: MONO_FONT,
-    color: COLORS.textSecondary,
+    color: COLORS.textPrimary,
   },
 });

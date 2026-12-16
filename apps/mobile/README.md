@@ -18,11 +18,13 @@ This app is strictly a **view-only monitor** with **no remote control**:
 
 ## Screens
 
+Top-level monitor views (`Stats`, `Threads`, `Settings`) share a persistent bottom navigation bar (`BottomNav`) with a live waiting-approval badge on `Threads`. `Pairing` and `ThreadDetail` render full-screen without the bottom tab bar.
+
 - **Pairing (`PairingScreen`)**: QR code scanner, manual `t3pair://v1` URI fallback, endpoint probing, and 4-digit SAS confirmation.
-- **Stats (`StatsScreen`, default home after boot/pairing)**: Read-only usage monitor querying `GET /api/stats?days=1|7|30` (`Today`, `7d`, `30d`) with Bearer + ECDSA P-256 DPoP. Displays estimated/reported spend, total tokens, cache hit rate, turns, token/activity breakdown (input/output/cache read/cache write, tool calls, approvals, errors), provider share bars, daily token mini-chart (`7d`/`30d`), top models (with unpriced model badges/note), top tools, and live thread/approval link to `Threads`.
-- **Threads (`ThreadsScreen`)**: Live read-only thread list with status counts (`Approval`, `Running`, `Error`, `Idle`), connection pill, pull-to-refresh, pending host approval counts, and `Stats` navigation back to home.
+- **Stats (`StatsScreen`, default home after boot/pairing)**: Read-only usage monitor querying `GET /api/stats?days=1|7|30` (`Today`, `7d`, `30d`) with Bearer + ECDSA P-256 DPoP. Displays estimated/reported spend, total tokens, cache hit rate, turns, token/activity breakdown (input/output/cache read/cache write, tool calls, approvals, errors), provider share bars, daily token mini-chart (`7d`/`30d`), top models (with unpriced model badges/note), top tools, and an embedded live thread/approval strip linking to `Threads`.
+- **Threads (`ThreadsScreen`)**: Live read-only thread list with status counts (`Approval`, `Running`, `Error`, `Idle`), connection pill, pull-to-refresh, and pending host approval counts.
 - **Thread Detail (`ThreadDetailScreen`)**: Read-only `Stream` | `Diff (N files)` segmented viewer, parsed unified diff cards, and a view-only `Waiting for host approval` indicator when approvals are pending on the host.
-- **Settings (`SettingsScreen`)**: Read-only monitor scope info, connection & TLS SPKI pinning diagnostics, manual WebSocket reconnect, re-pair flow, local device revoke/key wipe, and back/Stats navigation.
+- **Settings (`SettingsScreen`)**: Read-only monitor scope info, connection & TLS SPKI pinning diagnostics, manual WebSocket reconnect, re-pair flow, and local device revoke/key wipe.
 
 ## Development & Test Commands
 

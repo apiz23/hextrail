@@ -51,18 +51,18 @@ function formatApprovalInput(input: unknown): string {
 function eventKindColor(kind: ServerEventFrame['kind']): string {
   switch (kind) {
     case 'user_prompt':
-      return COLORS.accent;
+      return COLORS.accentText;
     case 'assistant_delta':
       return COLORS.textPrimary;
     case 'tool_call':
     case 'tool_result':
       return COLORS.purple;
     case 'approval_requested':
-      return COLORS.warning;
+      return COLORS.warningText;
     case 'approval_resolved':
-      return COLORS.success;
+      return COLORS.successText;
     case 'error':
-      return COLORS.danger;
+      return COLORS.dangerText;
     default:
       return COLORS.textMuted;
   }
@@ -113,7 +113,16 @@ export function ThreadDetailScreen({
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
-        <Pressable onPress={onBack} style={styles.backButton}>
+        <Pressable
+          onPress={onBack}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Back to Threads"
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.backButtonPressed,
+          ]}
+        >
           <Text style={styles.backButtonText}>‹ Threads</Text>
         </Pressable>
         <View style={styles.titleBlock}>
@@ -129,10 +138,17 @@ export function ThreadDetailScreen({
         </View>
       </View>
 
-      <View style={styles.segmentContainer}>
+      <View style={styles.segmentContainer} accessibilityRole="tablist">
         <Pressable
           onPress={() => setActiveTab('stream')}
-          style={[styles.segmentButton, activeTab === 'stream' && styles.segmentActive]}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'stream' }}
+          accessibilityLabel={`Stream, ${events.length} events`}
+          style={({ pressed }) => [
+            styles.segmentButton,
+            activeTab === 'stream' && styles.segmentActive,
+            pressed && activeTab !== 'stream' && styles.segmentPressed,
+          ]}
         >
           <Text
             style={[styles.segmentText, activeTab === 'stream' && styles.segmentTextActive]}
@@ -142,7 +158,14 @@ export function ThreadDetailScreen({
         </Pressable>
         <Pressable
           onPress={() => setActiveTab('diff')}
-          style={[styles.segmentButton, activeTab === 'diff' && styles.segmentActive]}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'diff' }}
+          accessibilityLabel={`Diff, ${diffs.length} ${diffs.length === 1 ? 'file' : 'files'}`}
+          style={({ pressed }) => [
+            styles.segmentButton,
+            activeTab === 'diff' && styles.segmentActive,
+            pressed && activeTab !== 'diff' && styles.segmentPressed,
+          ]}
         >
           <Text style={[styles.segmentText, activeTab === 'diff' && styles.segmentTextActive]}>
             Diff ({diffs.length} {diffs.length === 1 ? 'file' : 'files'})
@@ -172,7 +195,16 @@ export function ThreadDetailScreen({
                       : styles.riskLow,
                 ]}
               >
-                <Text style={styles.riskBadgeText}>
+                <Text
+                  style={[
+                    styles.riskBadgeText,
+                    activeApproval.riskLevel === 'high'
+                      ? styles.riskHighText
+                      : activeApproval.riskLevel === 'medium'
+                        ? styles.riskMediumText
+                        : styles.riskLowText,
+                  ]}
+                >
                   {activeApproval.riskLevel.toUpperCase()}
                 </Text>
               </View>
@@ -203,17 +235,27 @@ export function ThreadDetailScreen({
           data={events}
           keyExtractor={(item) => `${item.threadId}:${item.seq}:${item.globalId}`}
           renderItem={renderEvent}
-          contentContainerStyle={styles.streamContent}
+          contentContainerStyle={[
+            styles.streamContent,
+            events.length === 0 && styles.emptyListContent,
+          ]}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>No events yet</Text>
               <Text style={styles.emptyText}>No events received for this thread yet.</Text>
             </View>
           }
         />
       ) : (
-        <ScrollView contentContainerStyle={styles.diffScroll}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.diffScroll,
+            diffs.length === 0 && styles.emptyListContent,
+          ]}
+        >
           {diffs.length === 0 ? (
             <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>No diffs recorded</Text>
               <Text style={styles.emptyText}>No unified diffs recorded in this thread.</Text>
             </View>
           ) : (
@@ -283,18 +325,28 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   backButton: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+  },
+  backButtonPressed: {
+    backgroundColor: COLORS.surfaceHover,
+    borderColor: COLORS.borderStrong,
   },
   backButtonText: {
-    color: COLORS.accent,
-    fontSize: 14,
+    color: COLORS.accentText,
+    fontSize: 13,
     fontWeight: '700',
   },
   titleBlock: {
     flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   title: {
     color: COLORS.textPrimary,
@@ -310,51 +362,57 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
   readOnlyBadgeText: {
     color: COLORS.textSecondary,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
   segmentContainer: {
     flexDirection: 'row',
-    margin: 12,
+    marginHorizontal: 14,
+    marginVertical: 12,
     padding: 4,
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     gap: 4,
   },
   segmentButton: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 7,
+    minHeight: 38,
+    justifyContent: 'center',
     alignItems: 'center',
+    borderRadius: 8,
   },
   segmentActive: {
-    backgroundColor: COLORS.surfaceElevated,
+    backgroundColor: COLORS.primary,
+  },
+  segmentPressed: {
+    backgroundColor: COLORS.surfaceHover,
   },
   segmentText: {
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     fontSize: 13,
     fontWeight: '600',
   },
   segmentTextActive: {
-    color: COLORS.textPrimary,
+    color: COLORS.primaryText,
+    fontWeight: '700',
   },
   pendingApprovalBanner: {
-    marginHorizontal: 12,
+    marginHorizontal: 14,
     marginBottom: 10,
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.warning,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 14,
     gap: 8,
   },
   approvalHeaderRow: {
@@ -365,7 +423,8 @@ const styles = StyleSheet.create({
   },
   approvalTitle: {
     flex: 1,
-    color: COLORS.warning,
+    minWidth: 0,
+    color: COLORS.warningText,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -376,13 +435,15 @@ const styles = StyleSheet.create({
   },
   pendingCountBadge: {
     backgroundColor: COLORS.warningDim,
+    borderColor: COLORS.warning,
+    borderWidth: 1,
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
   pendingCountText: {
-    color: COLORS.warning,
-    fontSize: 10,
+    color: COLORS.warningText,
+    fontSize: 11,
     fontWeight: '800',
   },
   riskBadge: {
@@ -400,40 +461,54 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.successDim,
   },
   riskBadgeText: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
+  },
+  riskHighText: {
+    color: COLORS.dangerText,
+  },
+  riskMediumText: {
+    color: COLORS.warningText,
+  },
+  riskLowText: {
+    color: COLORS.successText,
   },
   approvalCode: {
     backgroundColor: COLORS.bg,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 10,
     padding: 10,
     color: COLORS.textPrimary,
     fontFamily: MONO_FONT,
     fontSize: 12,
+    lineHeight: 17,
   },
   approvalReason: {
     color: COLORS.textSecondary,
     fontSize: 12,
+    lineHeight: 17,
   },
   approvalNotice: {
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     fontSize: 11,
     fontWeight: '600',
   },
   streamContent: {
-    paddingHorizontal: 12,
-    paddingBottom: 16,
-    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 20,
+    gap: 10,
+  },
+  emptyListContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
   },
   eventCard: {
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 14,
     gap: 6,
   },
   eventHeader: {
@@ -460,23 +535,23 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
   },
   diffScroll: {
-    paddingHorizontal: 12,
-    paddingBottom: 16,
+    paddingHorizontal: 14,
+    paddingBottom: 20,
     gap: 12,
   },
   diffFileCard: {
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     overflow: 'hidden',
   },
   diffFileHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: COLORS.surfaceElevated,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
@@ -484,6 +559,7 @@ const styles = StyleSheet.create({
   },
   diffFilePath: {
     flex: 1,
+    minWidth: 0,
     color: COLORS.textPrimary,
     fontFamily: MONO_FONT,
     fontSize: 12,
@@ -495,10 +571,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   diffAddStat: {
-    color: COLORS.success,
+    color: COLORS.successText,
   },
   diffDelStat: {
-    color: COLORS.danger,
+    color: COLORS.dangerText,
   },
   diffLineRow: {
     flexDirection: 'row',
@@ -518,12 +594,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   emptyBox: {
-    paddingVertical: 44,
+    paddingVertical: 48,
+    paddingHorizontal: 24,
     alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
   },
   emptyText: {
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     fontSize: 13,
+    textAlign: 'center',
   },
   readOnlyFooter: {
     borderTopWidth: 1,
@@ -534,8 +618,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   readOnlyFooterText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
+    color: COLORS.textSecondary,
+    fontSize: 11,
     fontWeight: '600',
   },
 });

@@ -14,6 +14,7 @@ import {
   WsController,
   type WsControllerState,
 } from './src/lib/ws-controller.js';
+import { BottomNav, type BottomNavTab } from './src/components/BottomNav.js';
 import { PairingScreen } from './src/screens/PairingScreen.js';
 import { SettingsScreen } from './src/screens/SettingsScreen.js';
 import { StatsScreen } from './src/screens/StatsScreen.js';
@@ -233,6 +234,16 @@ export default function App() {
     setRoute({ name: 'Pairing' });
   }, []);
 
+  const handleSelectTab = useCallback((tab: BottomNavTab) => {
+    if (tab === 'Stats') {
+      setRoute({ name: 'Stats' });
+    } else if (tab === 'Threads') {
+      setRoute({ name: 'Threads' });
+    } else {
+      setRoute({ name: 'Settings' });
+    }
+  }, []);
+
   if (booting) {
     return (
       <SafeAreaProvider>
@@ -245,6 +256,9 @@ export default function App() {
     );
   }
 
+  const isTabRoute =
+    route.name === 'Stats' || route.name === 'Threads' || route.name === 'Settings';
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
@@ -253,26 +267,6 @@ export default function App() {
           onPaired={handlePaired}
           onCancel={credentials ? () => setRoute({ name: 'Stats' }) : undefined}
           notice={notice}
-        />
-      ) : route.name === 'Stats' ? (
-        <StatsScreen
-          credentials={credentials}
-          baseUrl={wsState.endpointUrl ?? credentials?.tsUrl ?? ''}
-          wsState={wsState}
-          refreshKey={statsRefreshKey}
-          onOpenThreads={() => setRoute({ name: 'Threads' })}
-          onOpenSettings={() => setRoute({ name: 'Settings', returnTo: 'Stats' })}
-          onReconnect={handleReconnect}
-        />
-      ) : route.name === 'Threads' ? (
-        <ThreadsScreen
-          state={wsState}
-          refreshing={refreshing}
-          onRefresh={handleRefresh}
-          onReconnect={handleReconnect}
-          onSelectThread={(threadId) => setRoute({ name: 'ThreadDetail', threadId })}
-          onOpenStats={() => setRoute({ name: 'Stats' })}
-          onOpenSettings={() => setRoute({ name: 'Settings', returnTo: 'Threads' })}
         />
       ) : route.name === 'ThreadDetail' ? (
         <ThreadDetailScreen
@@ -283,24 +277,56 @@ export default function App() {
           onBack={() => setRoute({ name: 'Threads' })}
         />
       ) : (
-        <SettingsScreen
-          credentials={credentials}
-          wsState={wsState}
-          backLabel={route.returnTo === 'Threads' ? 'Threads' : 'Stats'}
-          onBack={() =>
-            setRoute(route.returnTo === 'Threads' ? { name: 'Threads' } : { name: 'Stats' })
-          }
-          onOpenStats={() => setRoute({ name: 'Stats' })}
-          onReconnect={handleReconnect}
-          onRepair={() => setRoute({ name: 'Pairing' })}
-          onRevokeLocal={handleRevokeLocal}
-        />
+        <View style={styles.appShell}>
+          <View style={styles.screenArea}>
+            {route.name === 'Stats' ? (
+              <StatsScreen
+                credentials={credentials}
+                baseUrl={wsState.endpointUrl ?? credentials?.tsUrl ?? ''}
+                wsState={wsState}
+                refreshKey={statsRefreshKey}
+                onOpenThreads={() => setRoute({ name: 'Threads' })}
+                onReconnect={handleReconnect}
+              />
+            ) : route.name === 'Threads' ? (
+              <ThreadsScreen
+                state={wsState}
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                onReconnect={handleReconnect}
+                onSelectThread={(threadId) => setRoute({ name: 'ThreadDetail', threadId })}
+              />
+            ) : (
+              <SettingsScreen
+                credentials={credentials}
+                wsState={wsState}
+                onReconnect={handleReconnect}
+                onRepair={() => setRoute({ name: 'Pairing' })}
+                onRevokeLocal={handleRevokeLocal}
+              />
+            )}
+          </View>
+          {isTabRoute ? (
+            <BottomNav
+              activeTab={route.name}
+              onSelectTab={handleSelectTab}
+              waitingApprovalCount={wsState.counts.waitingApproval}
+            />
+          ) : null}
+        </View>
       )}
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  appShell: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  screenArea: {
+    flex: 1,
+  },
   bootContainer: {
     flex: 1,
     backgroundColor: COLORS.bg,
