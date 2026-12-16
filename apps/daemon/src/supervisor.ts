@@ -7,9 +7,13 @@ import type {
   ThreadRow,
   ThreadStatus,
 } from '@hextrail/protocol';
+import { ClaudeCodeAdapter } from './adapters/claude-code.js';
+import { CodexAdapter } from './adapters/codex.js';
 import { DemoAdapter } from './adapters/demo.js';
+import { OpenCodeAdapter } from './adapters/opencode-acp.js';
+import { ProcessAgentAdapter } from './adapters/process-adapter.js';
 import { ShellAdapter } from './adapters/shell.js';
-import type { AgentAdapter, AgentEvent } from './adapters/types.js';
+import type { AgentAdapter, AgentEvent, ToolCallResolution } from './adapters/types.js';
 import { handleToolCallPolicy } from './policy-gate.js';
 import { redactValue } from './redact.js';
 import type { DaemonStore } from './store.js';
@@ -62,6 +66,7 @@ interface ManagedThread {
   paused: boolean;
   pendingPromptQueue: string[];
   pendingApprovals: Map<string, PendingApprovalTimer>;
+  pendingToolEvents: Map<string, Record<string, unknown>>;
   unsubscribe: () => void;
   exited: boolean;
 }
@@ -158,6 +163,7 @@ export class Supervisor {
       paused: false,
       pendingPromptQueue: [],
       pendingApprovals: new Map(),
+      pendingToolEvents: new Map(),
       unsubscribe: () => {},
       exited: false,
     };
@@ -169,7 +175,10 @@ export class Supervisor {
     this.managed.set(thread.id, managed);
 
     adapter.start();
-    const pid = adapter instanceof ShellAdapter ? adapter.pid : null;
+    const pid =
+      adapter instanceof ShellAdapter || adapter instanceof ProcessAgentAdapter
+        ? adapter.pid
+        : null;
     const updated =
       this.store.updateThreadStatus(thread.id, 'running', { activePid: pid }) ?? thread;
     this.emitEvent(thread.id, 'status_change', { status: 'running' satisfies ThreadStatus });
@@ -242,12 +251,15 @@ export class Supervisor {
 
     const approval = res.approval;
     const managed = this.managed.get(approval.thread_id);
+    let toolData: Record<string, unknown> | undefined;
     if (managed) {
       const timerEntry = managed.pendingApprovals.get(approval.id);
       if (timerEntry) {
         clearTimeout(timerEntry.timer);
         managed.pendingApprovals.delete(approval.id);
       }
+      toolData = managed.pendingToolEvents.get(approval.id);
+      managed.pendingToolEvents.delete(approval.id);
     }
 
     this.emitEvent(approval.thread_id, 'approval_resolved', {
@@ -263,14 +275,23 @@ export class Supervisor {
       this.store.updateThreadStatus(approval.thread_id, 'running');
       this.emitEvent(approval.thread_id, 'status_change', { status: 'running' });
 
-      const controlPayload = JSON.stringify({
-        type: 'approval_resolved',
-        approvalId: approval.id,
-        decision: input.decision,
-        tool: approval.tool_name,
-        input: safeJsonParse(approval.input_json),
-      });
-      managed.adapter.sendPrompt(controlPayload);
+      this.resolveAdapterToolCall(
+        managed,
+        {
+          decision: approval.status === 'approved' ? 'approved' : 'rejected',
+          tool: approval.tool_name,
+          input: safeJsonParse(approval.input_json),
+          ...(toolData ? { data: toolData } : {}),
+          ...(input.decision === 'reject' ? { reason: 'Rejected by device' } : {}),
+        },
+        {
+          type: 'approval_resolved',
+          approvalId: approval.id,
+          decision: input.decision,
+          tool: approval.tool_name,
+          input: safeJsonParse(approval.input_json),
+        },
+      );
 
       this.flushQueuedPrompts(managed);
     }
@@ -300,8 +321,21 @@ export class Supervisor {
           reason: 'interrupted',
           tool: expired.tool_name,
         });
+        if (managed && !managed.exited) {
+          const toolData = managed.pendingToolEvents.get(expired.id);
+          if (typeof managed.adapter.resolveToolCall === 'function') {
+            this.resolveAdapterToolCall(managed, {
+              decision: 'expired',
+              tool: expired.tool_name,
+              input: safeJsonParse(expired.input_json),
+              ...(toolData ? { data: toolData } : {}),
+              reason: 'interrupted',
+            });
+          }
+        }
       }
     }
+    managed?.pendingToolEvents.clear();
 
     this.store.updateThreadStatus(threadId, 'interrupted', { activePid: null });
     this.emitEvent(threadId, 'status_change', { status: 'interrupted' });
@@ -327,18 +361,27 @@ export class Supervisor {
   }
 
   private handleAdapterEvent(managed: ManagedThread, cwd: string, event: AgentEvent): void {
+    if (event.kind === 'status_change' && typeof event.data.providerSessionId === 'string') {
+      const providerSessionId = event.data.providerSessionId;
+      if (providerSessionId.length > 0) {
+        this.store.updateThreadProviderSessionId(managed.threadId, providerSessionId);
+      }
+    }
+
     if (event.kind === 'tool_call') {
       this.emitEvent(managed.threadId, 'tool_call', event.data);
 
-      handleToolCallPolicy({
+      const data = event.data;
+      const result = handleToolCallPolicy({
         threadId: managed.threadId,
         cwd,
-        data: event.data,
+        data,
         store: this.store,
         policyConfig: this.policyConfig,
-        emitEvent: (tid, kind, data) => this.emitEvent(tid, kind, data),
+        emitEvent: (tid, kind, payload) => this.emitEvent(tid, kind, payload),
         onAskPending: (pending) => {
           managed.paused = true;
+          managed.pendingToolEvents.set(pending.approvalId, data);
           this.store.updateThreadStatus(managed.threadId, 'waiting_approval');
           this.emitEvent(managed.threadId, 'status_change', {
             status: 'waiting_approval' satisfies ThreadStatus,
@@ -356,6 +399,23 @@ export class Supervisor {
           });
         },
       });
+
+      if (result.decision === 'allow') {
+        managed.adapter.resolveToolCall?.({
+          decision: 'allow',
+          tool: result.tool,
+          input: extractToolInput(data),
+          data,
+        });
+      } else if (result.decision === 'deny') {
+        managed.adapter.resolveToolCall?.({
+          decision: 'deny',
+          tool: result.tool,
+          input: extractToolInput(data),
+          data,
+          reason: result.outcome.reason,
+        });
+      }
       return;
     }
 
@@ -364,6 +424,8 @@ export class Supervisor {
 
   private handleApprovalTimeout(managed: ManagedThread, approvalId: string, tool: string): void {
     managed.pendingApprovals.delete(approvalId);
+    const toolData = managed.pendingToolEvents.get(approvalId);
+    managed.pendingToolEvents.delete(approvalId);
     const expired = this.store.expireApproval(approvalId);
     if (!expired) return;
 
@@ -379,15 +441,43 @@ export class Supervisor {
       this.store.updateThreadStatus(managed.threadId, 'running');
       this.emitEvent(managed.threadId, 'status_change', { status: 'running' });
 
-      managed.adapter.sendPrompt(
-        JSON.stringify({
+      this.resolveAdapterToolCall(
+        managed,
+        {
+          decision: 'expired',
+          tool,
+          input: safeJsonParse(expired.input_json),
+          ...(toolData ? { data: toolData } : {}),
+          reason: 'timeout',
+        },
+        {
           type: 'approval_resolved',
           approvalId: expired.id,
           decision: 'expired',
           tool,
-        }),
+        },
       );
       this.flushQueuedPrompts(managed);
+    }
+  }
+
+  private resolveAdapterToolCall(
+    managed: ManagedThread,
+    resolution: ToolCallResolution,
+    legacyPayload?: Record<string, unknown>,
+  ): void {
+    if (typeof managed.adapter.resolveToolCall === 'function') {
+      try {
+        managed.adapter.resolveToolCall(resolution);
+      } catch (err) {
+        this.emitEvent(managed.threadId, 'error', {
+          message: err instanceof Error ? err.message : 'Failed to resolve tool call',
+        });
+      }
+      return;
+    }
+    if (legacyPayload) {
+      managed.adapter.sendPrompt(JSON.stringify(legacyPayload));
     }
   }
 
@@ -441,8 +531,37 @@ export class Supervisor {
         cwd: thread.cwd,
       });
     }
+    if (thread.provider === 'claude_code') {
+      return new ClaudeCodeAdapter({
+        command: opts?.command,
+        ...(opts?.args ? { args: opts.args } : {}),
+        cwd: thread.cwd,
+        model: thread.model,
+      });
+    }
+    if (thread.provider === 'codex') {
+      return new CodexAdapter({
+        command: opts?.command,
+        ...(opts?.args ? { args: opts.args } : {}),
+        cwd: thread.cwd,
+        model: thread.model,
+      });
+    }
+    if (thread.provider === 'opencode') {
+      return new OpenCodeAdapter({
+        command: opts?.command,
+        ...(opts?.args ? { args: opts.args } : {}),
+        cwd: thread.cwd,
+      });
+    }
     return new DemoAdapter();
   }
+}
+
+function extractToolInput(data: Record<string, unknown>): unknown {
+  if ('input' in data) return data.input;
+  if ('args' in data) return data.args;
+  return data;
 }
 
 function safeJsonParse(raw: string): unknown {

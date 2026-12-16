@@ -1,6 +1,30 @@
+export {
+  ClaudeCodeAdapter,
+  buildClaudeCodeArgs,
+  type ClaudeCodeAdapterOptions,
+} from './adapters/claude-code.js';
+export {
+  CodexAdapter,
+  type CodexAdapterOptions,
+  type CodexApprovalPolicy,
+  type CodexSandboxMode,
+} from './adapters/codex.js';
 export { DemoAdapter, type DemoAdapterOptions, type DemoPromptHandler } from './adapters/demo.js';
+export {
+  OpenCodeAdapter,
+  type OpenCodeAdapterOptions,
+} from './adapters/opencode-acp.js';
+export {
+  ProcessAgentAdapter,
+  type AgentProcessSpec,
+} from './adapters/process-adapter.js';
 export { ShellAdapter, type ShellAdapterOptions } from './adapters/shell.js';
-export type { AgentAdapter, AgentEvent } from './adapters/types.js';
+export type {
+  AgentAdapter,
+  AgentEvent,
+  ToolCallResolution,
+  ToolCallResolutionDecision,
+} from './adapters/types.js';
 export { runCli, defaultDbPath, defaultTlsDir } from './cli.js';
 export { handleToolCallPolicy, type PendingToolCall, type PolicyGateResult } from './policy-gate.js';
 export { redactSecrets, redactValue } from './redact.js';

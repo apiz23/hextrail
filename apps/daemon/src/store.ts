@@ -364,6 +364,12 @@ export class DaemonStore {
     this.db.prepare('UPDATE threads SET active_pid = ? WHERE id = ?').run(pid, id);
   }
 
+  updateThreadProviderSessionId(id: string, providerSessionId: string): void {
+    this.db
+      .prepare('UPDATE threads SET provider_session_id = ? WHERE id = ?')
+      .run(providerSessionId, id);
+  }
+
   /**
    * Appends an event, assigns the next per-thread `seq` and global `id`,
    * and updates `threads.last_seq`, `last_activity_at`, and `last_preview`

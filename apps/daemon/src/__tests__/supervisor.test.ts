@@ -4,8 +4,17 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ServerEventFrame } from '@hextrail/protocol';
 import { DemoAdapter } from '../adapters/demo.js';
+import type { ToolCallResolution } from '../adapters/types.js';
 import { DaemonStore } from '../store.js';
 import { Supervisor, WorkspaceContainmentError } from '../supervisor.js';
+
+class ResolvingDemoAdapter extends DemoAdapter {
+  readonly resolutions: ToolCallResolution[] = [];
+
+  resolveToolCall(resolution: ToolCallResolution): void {
+    this.resolutions.push(resolution);
+  }
+}
 
 const tempDirs: string[] = [];
 
@@ -115,6 +124,90 @@ describe('Supervisor', () => {
         (f) => f.kind === 'approval_resolved' && f.data.decision === 'expired',
       ),
     ).toBe(true);
+
+    supervisor.stopAll();
+    store.close();
+  });
+
+  it('delivers policy decisions to adapters with resolveToolCall', async () => {
+    const { root } = makeWorkspace();
+    const store = new DaemonStore(':memory:');
+    const adapter = new ResolvingDemoAdapter();
+    const supervisor = new Supervisor({
+      store,
+      workspaceRoots: [root],
+      policyRules: [
+        { id: 'deny-rm', tool: 'bash', decision: 'deny', risk: 'high', match: 'rm\\s+-rf' },
+      ],
+      approvalTimeoutMs: 40,
+    });
+
+    const thread = supervisor.createThread({
+      title: 'Resolution Test',
+      provider: 'demo',
+      cwd: root,
+      adapter,
+    });
+
+    // Allowed tool call resolves directly
+    supervisor.sendPrompt(thread.id, 'read: package.json');
+    expect(adapter.resolutions.at(-1)).toMatchObject({
+      decision: 'allow',
+      tool: 'read',
+    });
+
+    // Denied tool call resolves deny without pausing
+    supervisor.sendPrompt(thread.id, 'bash: rm -rf /');
+    expect(store.pendingApprovals(thread.id)).toHaveLength(0);
+    expect(adapter.resolutions.at(-1)).toMatchObject({
+      decision: 'deny',
+      tool: 'bash',
+    });
+
+    // Ask -> approve resolves protocol-level and does not inject the legacy JSON prompt
+    supervisor.sendPrompt(thread.id, 'bash: npm test');
+    const pending = store.pendingApprovals(thread.id);
+    expect(pending).toHaveLength(1);
+    supervisor.resolveApproval({
+      approvalId: pending[0]!.id,
+      actionHash: pending[0]!.action_hash,
+      decision: 'approve',
+    });
+    expect(adapter.resolutions.at(-1)).toMatchObject({
+      decision: 'approved',
+      tool: 'bash',
+    });
+    expect(adapter.receivedPrompts.some((p) => p.includes('"approval_resolved"'))).toBe(false);
+
+    // Ask -> reject resolves rejected
+    supervisor.sendPrompt(thread.id, 'bash: npm run build');
+    const pendingReject = store.pendingApprovals(thread.id);
+    expect(pendingReject).toHaveLength(1);
+    supervisor.resolveApproval({
+      approvalId: pendingReject[0]!.id,
+      actionHash: pendingReject[0]!.action_hash,
+      decision: 'reject',
+    });
+    expect(adapter.resolutions.at(-1)).toMatchObject({
+      decision: 'rejected',
+      tool: 'bash',
+    });
+
+    // Timeout resolves expired
+    supervisor.sendPrompt(thread.id, 'bash: sleep 1');
+    expect(store.pendingApprovals(thread.id)).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(adapter.resolutions.at(-1)).toMatchObject({
+      decision: 'expired',
+      tool: 'bash',
+    });
+
+    // Provider session id emitted by adapters is persisted
+    adapter.emit({
+      kind: 'status_change',
+      data: { status: 'idle', providerSessionId: 'sess_test_123' },
+    });
+    expect(store.getThread(thread.id)?.provider_session_id).toBe('sess_test_123');
 
     supervisor.stopAll();
     store.close();
