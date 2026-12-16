@@ -1,15 +1,27 @@
 import {
   ackFrameSchema,
+  adminPairConfirmRequestSchema,
+  adminPairConfirmResponseSchema,
+  adminPairPendingItemSchema,
+  adminPairPendingResponseSchema,
+  adminPairStartRequestSchema,
+  adminPairStartResponseSchema,
   approvalDecisionSchema,
   approvalRowSchema,
   approvalStatusSchema,
   deviceRowSchema,
   deviceStatusSchema,
+  ed25519PublicJwkSchema,
   errorCodeSchema,
   eventKindSchema,
   eventRowSchema,
   helloFrameSchema,
   interruptThreadFrameSchema,
+  pairConfirmStatusSchema,
+  pairExchangePendingSchema,
+  pairExchangeRequestSchema,
+  pairPollResponseSchema,
+  pairPollStatusSchema,
   pingFrameSchema,
   providerSchema,
   replayBatchFrameSchema,
@@ -19,6 +31,7 @@ import {
   serverEventFrameSchema,
   summaryItemSchema,
   summaryResponseSchema,
+  t3PairPayloadSchema,
   threadRowSchema,
   threadStatusSchema,
   wsClientFrameSchema,
@@ -26,16 +39,28 @@ import {
 } from './schemas.js';
 import type {
   AckFrame,
+  AdminPairConfirmRequest,
+  AdminPairConfirmResponse,
+  AdminPairPendingItem,
+  AdminPairPendingResponse,
+  AdminPairStartRequest,
+  AdminPairStartResponse,
   ApprovalDecision,
   ApprovalRow,
   ApprovalStatus,
   DeviceRow,
   DeviceStatus,
+  Ed25519PublicJwk,
   ErrorCode,
   EventKind,
   EventRow,
   HelloFrame,
   InterruptThreadFrame,
+  PairConfirmStatus,
+  PairExchangePending,
+  PairExchangeRequest,
+  PairPollResponse,
+  PairPollStatus,
   PingFrame,
   Provider,
   ReplayBatchFrame,
@@ -45,6 +70,7 @@ import type {
   ServerEventFrame,
   SummaryItem,
   SummaryResponse,
+  T3PairPayload,
   ThreadRow,
   ThreadStatus,
   WsClientFrame,
@@ -145,4 +171,58 @@ export function isSummaryItem(value: unknown): value is SummaryItem {
 
 export function isSummaryResponse(value: unknown): value is SummaryResponse {
   return summaryResponseSchema.safeParse(value).success;
+}
+
+/* ---------- Phase 2: Pairing guards ---------- */
+
+export function isPairPollStatus(value: unknown): value is PairPollStatus {
+  return pairPollStatusSchema.safeParse(value).success;
+}
+
+export function isPairConfirmStatus(value: unknown): value is PairConfirmStatus {
+  return pairConfirmStatusSchema.safeParse(value).success;
+}
+
+export function isEd25519PublicJwk(value: unknown): value is Ed25519PublicJwk {
+  return ed25519PublicJwkSchema.safeParse(value).success;
+}
+
+export function isT3PairPayload(value: unknown): value is T3PairPayload {
+  return t3PairPayloadSchema.safeParse(value).success;
+}
+
+export function isPairExchangeRequest(value: unknown): value is PairExchangeRequest {
+  return pairExchangeRequestSchema.safeParse(value).success;
+}
+
+export function isPairExchangePending(value: unknown): value is PairExchangePending {
+  return pairExchangePendingSchema.safeParse(value).success;
+}
+
+export function isPairPollResponse(value: unknown): value is PairPollResponse {
+  return pairPollResponseSchema.safeParse(value).success;
+}
+
+export function isAdminPairStartRequest(value: unknown): value is AdminPairStartRequest {
+  return adminPairStartRequestSchema.safeParse(value).success;
+}
+
+export function isAdminPairStartResponse(value: unknown): value is AdminPairStartResponse {
+  return adminPairStartResponseSchema.safeParse(value).success;
+}
+
+export function isAdminPairPendingItem(value: unknown): value is AdminPairPendingItem {
+  return adminPairPendingItemSchema.safeParse(value).success;
+}
+
+export function isAdminPairPendingResponse(value: unknown): value is AdminPairPendingResponse {
+  return adminPairPendingResponseSchema.safeParse(value).success;
+}
+
+export function isAdminPairConfirmRequest(value: unknown): value is AdminPairConfirmRequest {
+  return adminPairConfirmRequestSchema.safeParse(value).success;
+}
+
+export function isAdminPairConfirmResponse(value: unknown): value is AdminPairConfirmResponse {
+  return adminPairConfirmResponseSchema.safeParse(value).success;
 }
