@@ -71,6 +71,7 @@ Require the CI workflow to pass before merge. Required status checks:
 | `Next.js production build` | `ci.yml` → `build-web` |
 | `Package build and tarball inspection` | `ci.yml` → `package` |
 | `Dependency audit (prod)` | `ci.yml` → `security` |
+| `Privacy & zero-egress audit` | `ci.yml` → `privacy` |
 | `Analyze (javascript-typescript)` | `codeql.yml` → `analyze` |
 
 Require these on PRs **and** on direct pushes to `main`.
@@ -147,10 +148,10 @@ Actions → **Release SDK** → **Run workflow** → type `publish` in the confi
 npm install @hextrail/sdk@<version>
 ```
 
-3. Tag the release if using git tags:
+3. Create a signed git tag after verifying the release:
 
 ```bash
-git tag sdk-v<version>
+git tag -s sdk-v<version> -m "Release @hextrail/sdk v<version>"
 git push origin sdk-v<version>
 ```
 
@@ -204,12 +205,12 @@ Before triggering, complete the same npm/git prerequisites as §1–§3, configu
 | Workflow filename | `release-cli.yml` |
 | Environment | `npm-release` |
 
-Then: Actions → **Release CLI** → **Run workflow** → type `publish` in the confirmation field → run. The workflow builds the standalone bundle, verifies the packed tarball contains `bin/hextrail.mjs` and the bundled `server.js`/static assets, and refuses to publish if any `.db` or `.env` file slipped in.
+Then: Actions → **Release CLI** → **Run workflow** → type `publish` in the confirmation field → run. The workflow builds the standalone bundle, verifies the packed tarball contains `bin/hextrail.mjs` and the bundled `server.js`/static assets, refuses to publish if any `.db` or `.env` file slipped in, packs the release tarball, records a GitHub build provenance attestation (`actions/attest-build-provenance@v2`), and publishes that exact attested tarball with `npm publish --provenance`.
 
-Tag the CLI release after a successful publish:
+Create a signed git tag after a successful publish:
 
 ```bash
-git tag cli-v<version>
+git tag -s cli-v<version> -m "Release hextrail CLI v<version>"
 git push origin cli-v<version>
 ```
 
@@ -222,10 +223,78 @@ git push origin cli-v<version>
 
 ---
 
-## 7. Local release commands
+## 7. Signed releases, provenance & privacy gate
+
+### 7.1 npm Trusted Publishing & GitHub artifact attestations
+
+Both `.github/workflows/release-sdk.yml` and `.github/workflows/release-cli.yml` follow a keyless, verifiable supply-chain flow:
+
+1. **No long-lived `NPM_TOKEN`:** Neither GitHub Actions secrets nor developer laptops hold long-lived npm publish tokens. Publishing relies exclusively on GitHub Actions OIDC (`id-token: write`, scoped only to the `publish` job behind the `npm-release` approval environment).
+2. **Pack once, attest, publish the exact tarball:** In the `publish` job, the workflow runs `npm pack` into `packages/sdk/` or `packages/cli/`, attests that exact `.tgz` file with `actions/attest-build-provenance@v2` (`attestations: write`, scoped only to `publish`), and publishes that exact tarball with `npm publish "./<tarball>" --provenance --access public`. Because the tarball is not re-packed between attestation and publish, the GitHub build provenance digest and the npm registry tarball digest are identical.
+3. **Verifying a published release:**
+
+```bash
+# Verify npm registry Sigstore provenance signatures on installed packages
+npm audit signatures
+
+# Verify a downloaded release tarball against GitHub's build provenance ledger
+gh attestation verify hextrail-<version>.tgz --owner apiz23
+gh attestation verify hextrail-sdk-<version>.tgz --owner apiz23
+```
+
+### 7.2 Signed git tags & checksums
+
+- Always sign release tags (`git tag -s`) using an SSH or GPG signing key registered on GitHub (`git tag -v sdk-v<version>` / `git tag -v cli-v<version>` to verify).
+- When attaching any manual release archives to a GitHub Release, generate and publish a `SHA256SUMS.txt` alongside them (`shasum -a 256 *.tgz > SHA256SUMS.txt` on macOS or `sha256sum *.tgz > SHA256SUMS.txt` on Linux) and keep `*.tgz` untracked (`*.tgz` is gitignored).
+
+### 7.3 Optional container provenance & keyless Cosign
+
+If publishing self-hosted container images built from the root `Dockerfile` to a registry (e.g., GHCR):
+
+```bash
+# Build and push with SLSA provenance + SBOM attestations
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --provenance=true \
+  --sbom=true \
+  --push \
+  -t ghcr.io/apiz23/hextrail:<version> .
+
+# Sign the immutable image digest using keyless Sigstore OIDC (no static signing key)
+cosign sign --yes ghcr.io/apiz23/hextrail@sha256:<digest>
+
+# Verify image signature
+cosign verify \
+  --certificate-identity-regexp "^https://github.com/apiz23/hextrail/" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  ghcr.io/apiz23/hextrail@sha256:<digest>
+```
+
+### 7.4 Key & credential hygiene
+
+- Never create or commit long-lived `NPM_TOKEN` / `NODE_AUTH_TOKEN` secrets.
+- Never commit `.tgz` tarballs, `.env` files, SQLite databases (`*.db`), TLS private keys (`key.pem`), or optional push tokens (`HEXTRAIL_PUSH_WORKER_TOKEN`, `PUSH_WORKER_TOKEN`).
+- Keep `id-token: write` and `attestations: write` scoped strictly to the environment-protected `publish` job — never workflow-wide.
+
+### 7.5 Zero-egress privacy gate
+
+Before any release (and automatically on every PR/push in `ci.yml` → `privacy`), run the static zero-egress audit and its unit test suite:
+
+```bash
+pnpm privacy:check
+pnpm privacy:test
+```
+
+The audit verifies zero analytics/telemetry packages across all workspace `package.json` files (including opt-in `apps/push-worker`), zero tracking APIs or telemetry domains in shipped source files, and no unrecognized hardcoded external URLs outside the documented allowlist in `scripts/privacy-check.mjs`.
+
+---
+
+## 8. Local release commands
 
 | Command | Does | Time |
 |---|---|---|
+| `pnpm privacy:check` | Static zero-egress & telemetry audit across workspace dependencies and shipped source | ~1 s |
+| `pnpm privacy:test` | Unit test suite for the zero-egress audit (`node --test`) | ~1 s |
 | `pnpm release:check` | Full `@hextrail/sdk` gate: builds, packs, inspects tarball, scans for secrets, installs into a clean project, typechecks with `skipLibCheck: false` | ~1–2 min |
 | `pnpm release:check:quick` | Same minus the external install and typecheck | ~20 s |
 | `pnpm release:preview` | `npm pack --dry-run` for `@hextrail/sdk` | ~5 s |

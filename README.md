@@ -133,14 +133,14 @@ Design and contracts:
 
 - [Architecture & design spec](docs/agent-monitor-design.md) — threat model, schema, WS protocol, pairing flow, widget states.
 - [Visual architecture diagram](docs/agent-monitor-diagram.html) — open locally in a browser.
-- [Phase 1 contract](docs/agent-monitor-phase1-contract.md), [Phase 2 contract](docs/agent-monitor-phase2-contract.md), and [Phase 3 contract](docs/agent-monitor-phase3-contract.md).
+- [Phase 1 contract](docs/agent-monitor-phase1-contract.md), [Phase 2 contract](docs/agent-monitor-phase2-contract.md), [Phase 3 contract](docs/agent-monitor-phase3-contract.md), and [Phase 4 contract](docs/agent-monitor-phase4-contract.md).
 
 Roadmap status (aligned with the design spec):
 
 - **Phase 1 — Daemon core (complete):** `@hextrail/protocol`, `@hextrail/policy`, and `agentd` loopback server; SQLite WAL store; supervisor; `ShellAdapter` + `DemoAdapter`; approval gate with expiry + fail-closed decisions; `/api/summary` with read-only widget token and ETag/304.
 - **Phase 2 — Monitor MVP (complete):** `@hextrail/crypto` (pairing payload, SPKI fingerprint, self-signed TLS material via Node only, P-256 DPoP signing/verification); `agentd` TLS server, strict Host allowlist, Origin rejection, QR exchange/poll flow, CLI `tls` + `pair` commands, DPoP nonce replay protection, instant revoke; read-only Expo/RN live viewer (pairing, thread list, live status stream, diff view, settings) + pure-TS client logic with tests; read-only `status:read` widget token and `GET /api/summary` (ETag/304).
 - **Phase 3 — Home-screen widgets (wiring landed; native build next):** `apps/mobile/widgets` ships WidgetKit (iOS) and Glance (Android) small/medium layouts with freshness/stale/asleep states, plus the local `HextrailWidgetBridge` Expo module and `withHextrailWidgets` config plugin to sync widget config/token (App Group + Keychain / SharedPreferences + Keystore), register the Android receiver/resources/Gradle deps, and copy widget sources during prebuild. Remaining: native `expo prebuild` + Xcode Widget Extension target + Gradle/Glance build + device verification and store distribution. The `status:read` widget token and `GET /api/summary` already ship in `agentd`; the current landing/README screenshot shows a Phase 3 layout preview.
-- **Phase 4 — Optional push & distribution (planned):** stateless wake worker (`{wake: true}` + optional AEAD), iOS Live Activities, signed releases, and CI zero-egress privacy test.
+- **Phase 4 — Optional push, Live Activities, signed releases & privacy gate (implemented; native iOS build next):** `apps/push-worker` ships the optional stateless Cloudflare Worker (`POST /v1/wake`, strict content-free `{"wake":true}` + optional opaque `aead`, zero logs/storage/CORS) alongside an opt-in `agentd` wake notifier (`HEXTRAIL_PUSH_WORKER_URL` / `HEXTRAIL_PUSH_WORKER_TOKEN`); `apps/mobile` adds lock-screen-safe, read-only iOS Live Activities scaffolds (`NSSupportsLiveActivities`, aggregate counts only, `t3app://threads` / `t3app://pair`); release workflows add GitHub artifact build provenance attestations (`actions/attest-build-provenance@v2`) alongside npm OIDC Trusted Publishing (`--provenance`); and CI runs a static zero-egress audit (`scripts/privacy-check.mjs`). Remaining: native ActivityKit / Live Activity Xcode build (`expo prebuild`) and app-store distribution.
 
 Adapter status: `agentd` ships `ClaudeCodeAdapter` (`claude --print --input-format stream-json --output-format stream-json`), `CodexAdapter` (`codex app-server --stdio` JSON-RPC 2.0), `OpenCodeAdapter` (`opencode acp` Agent Client Protocol), `ShellAdapter`, and `DemoAdapter`. Native adapters implement `resolveToolCall` so policy allow/deny/approved/rejected/expired decisions answer provider permission requests directly (for example Claude `control_response`, Codex approval decisions, ACP `session/request_permission`). Unit tests use fake CLI scripts over stdio; real-CLI/device integration is a good next contribution area.
 
@@ -152,6 +152,7 @@ Adapter status: `agentd` ships `ClaudeCodeAdapter` (`claude --print --input-form
 - **Single-device pairing:** 60-second single-use pairing token, 4-digit SAS confirmation on the host, rate-limited exchange attempts, and atomic revocation of the previous device (connected sockets close with `1008`).
 - **Read-only phone monitor:** the paired phone is view-only (live thread status, diffs, settings), with no prompt input, approve/reject, interrupts, or remote command execution. Tool approvals, policy edits, workspace roots, and new pairings stay on the host (or in the coding client). The widget token is read-only (`status:read`) and `/api/summary` is capped small and excludes raw commands, code, and file paths.
 - **Device-key signing:** paired devices sign their read-only requests and WebSocket upgrades with P-256 DPoP headers; nonce replay and stale timestamps are rejected.
+- **Privacy & provider ToS boundaries:** Hextrail runs 100% locally by default with zero telemetry (enforced in CI by `pnpm privacy:check`). The optional push wake worker is self-hostable, stateless, and strictly content-free (`{"wake":true}` or opaque AEAD). Hextrail never shares or pools credentials, scrapes provider UIs, or automates unofficial APIs — local adapters invoke official CLIs under your own account and normal provider quota/ToS.
 
 ## Optional self-hosted password lock
 
@@ -210,15 +211,16 @@ await hextrail.ingestTrace(payload);
 | Package / Path | Purpose |
 | --- | --- |
 | `apps/web` | Next.js App Router landing page + dashboard, local SQLite backend (`node:sqlite`), OTLP & trace ingestion APIs, Skills Hub |
-| `apps/daemon` | `@hextrail/daemon` / `agentd`: local-first agent monitor daemon, SQLite WAL store, supervisor + adapters, policy gate, TLS + pairing, DPoP verification, CLI |
-| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP (pairing, thread list, live status stream/diff viewer, settings) + pure-TS client tests |
+| `apps/daemon` | `@hextrail/daemon` / `agentd`: local-first agent monitor daemon, SQLite WAL store, supervisor + adapters, policy gate, TLS + pairing, DPoP verification, opt-in push wake notifier, CLI |
+| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP (pairing, thread list, live status stream/diff viewer, settings), Phase 3 widget wiring, Phase 4 Live Activities scaffold + pure-TS tests |
+| `apps/push-worker` | `@hextrail/push-worker`: optional, self-hostable stateless Cloudflare Worker (`POST /v1/wake`) for content-free `{"wake":true}` push wakes (zero logs, zero storage, zero CORS) |
 | `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, and summary DTOs |
 | `packages/policy` | `allow / ask / deny` rule engine, `realpath` containment, action hashing, secret redaction, fuzz tests |
 | `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
 | `packages/cli` | `hextrail` CLI (`npx hextrail`) bundling the standalone Next.js server, `stats`, `skills`, and `sync` commands |
 | `packages/sdk` | `@hextrail/sdk` zero-dependency TypeScript ingestion client & shared wire schema |
 | `docs/` | Agent monitor design + phase contracts, screenshot gallery, release notes, architecture diagram |
-| `.github/workflows/` | CI (`typecheck`, `lint`, `test`, SDK/server contract check, production build, SDK package check, dependency audit) |
+| `.github/workflows/` | CI (`typecheck`, `lint`, `test`, SDK/server contract check, production build, SDK package check, dependency audit, zero-egress privacy audit) and OIDC-signed release workflows (`release-sdk.yml`, `release-cli.yml`) |
 
 | Command | What it does |
 | --- | --- |
@@ -236,6 +238,8 @@ await hextrail.ingestTrace(payload);
 | `pnpm --filter @hextrail/web test` | Run web dashboard, ingestion, skills, and auth tests |
 | `pnpm seed:traces` | Send demo traces to a local server (`--key hx_live_...`) |
 | `pnpm sync:watch` | Optional manual poller against `POST /api/sync/local` |
+| `pnpm privacy:check` | Run the static zero-egress & telemetry privacy audit across dependencies and shipped source |
+| `pnpm privacy:test` | Run the `node --test` unit suite for `scripts/privacy-check.mjs` |
 | `pnpm release:check` | Build, pack, inspect, and externally typecheck `@hextrail/sdk` |
 
 ### Development & verification
@@ -266,6 +270,8 @@ All environment variables are optional. See [`.env.example`](.env.example).
 | `HEXTRAIL_RATE_LIMIT` | Requests allowed per window per API key | `600` |
 | `HEXTRAIL_RATE_WINDOW_SECONDS` | Rate-limit window length in seconds | `60` |
 | `HEXTRAIL_RATE_LIMIT_STORE` | Set to `memory` for in-memory rate limiting | SQLite (`hx_rate_limits`) |
+| `HEXTRAIL_PUSH_WORKER_URL` | Optional `agentd` wake worker `POST /v1/wake` URL (HTTPS required for remote hosts) | Unset (disabled; zero outbound calls) |
+| `HEXTRAIL_PUSH_WORKER_TOKEN` | Bearer token for `HEXTRAIL_PUSH_WORKER_URL` (sends content-free `{"wake":true}` only) | Unset (disabled) |
 
 `agentd` accepts `--db`, `--port`, `--host`, `--workspace`, `--unsafe-bind`, `--tls`, `--tls-cert`, `--tls-key`, and `--allowed-host` on the command line instead of environment variables. `NEXT_PUBLIC_SITE_URL` can set the absolute base URL used for Open Graph/Twitter image metadata on the landing page.
 
@@ -283,7 +289,7 @@ All environment variables are optional. See [`.env.example`](.env.example).
 - [x] Agent monitor Phase 2 monitor MVP: TLS 1.3 + SPKI pinning, QR + SAS pairing, DPoP-signed transport, instant revoke, read-only Expo/React Native live viewer + `status:read` widget token
 - [x] Provider-native daemon adapters: Claude Code stream-json, Codex app-server JSON-RPC, OpenCode ACP, protocol-level `resolveToolCall` policy responses (fake-CLI tests)
 - [ ] Agent monitor Phase 3: native home-screen widgets (WidgetKit/Glance) and stale/asleep states — layouts, config plugin, and widget config/token bridge implemented; native prebuild/target build + device verification + store distribution next (`GET /api/summary` already ships)
-- [ ] Agent monitor Phase 4: optional stateless push worker (`{wake: true}`), Live Activities, signed releases, CI zero-egress test
+- [ ] Agent monitor Phase 4: optional stateless push worker (`apps/push-worker`), opt-in `agentd` wake notifier, read-only iOS Live Activities scaffold, OIDC/attested signed releases, and CI zero-egress privacy audit (`pnpm privacy:check`) — implemented; native ActivityKit/Xcode prebuild & app-store distribution next
 - [ ] Publish `hextrail` and `@hextrail/sdk` to npm (see [`docs/RELEASING.md`](docs/RELEASING.md))
 
 ## Contributing

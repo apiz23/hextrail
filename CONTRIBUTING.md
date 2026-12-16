@@ -52,18 +52,20 @@ Use temp paths (`HEXTRAIL_DB_PATH=...`, `--db /tmp/agentd-test.db`, `--dir /tmp/
 | Path | What lives there |
 | --- | --- |
 | `apps/web` | Next.js App Router landing page (`src/app/(marketing)`), dashboard (`src/app/(dashboard)`), local SQLite layer (`src/lib/db`), ingestion APIs, Skills Hub, UI components |
-| `apps/daemon` | `@hextrail/daemon` / `agentd`: HTTP+WSS server, SQLite WAL event store, supervisor, shell/demo adapters, policy gate, TLS + pairing endpoints, DPoP verification, CLI |
-| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP screens + pure-TS pairing/DPoP/WebSocket/diff logic and tests |
+| `apps/daemon` | `@hextrail/daemon` / `agentd`: HTTP+WSS server, SQLite WAL event store, supervisor, provider-native/shell/demo adapters, policy gate, TLS + pairing endpoints, DPoP verification, opt-in push wake notifier, CLI |
+| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP screens, Phase 3 widget bridge/plugin/layouts, Phase 4 Live Activities scaffold + pure-TS tests |
+| `apps/push-worker` | `@hextrail/push-worker`: optional stateless Cloudflare Worker (`POST /v1/wake`, content-free `{"wake":true}` / opaque `aead`, zero logs/storage/CORS) |
 | `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, summary and pairing DTOs |
 | `packages/policy` | Rule engine, `realpath` workspace containment, `actionHash`, `redactSecrets`, fuzz tests |
 | `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
 | `packages/sdk` | `@hextrail/sdk` zero-dependency ingestion client + shared wire schema |
 | `packages/cli` | `hextrail` CLI bundling the standalone server + `stats`, `skills`, `sync` |
-| `docs/` | Agent monitor design spec, Phase 1/2 contracts, architecture diagram, release runbook, screenshot gallery |
+| `docs/` | Agent monitor design spec, Phase 1–4 contracts, architecture diagram, release runbook, screenshot gallery |
+| `scripts/` | Release verification (`release-check.mjs`) and zero-egress privacy audit (`privacy-check.mjs` + `privacy-check.test.mjs`) |
 | `apps/web/public/screenshots/` + `docs/screenshots/` | Landing page / README screenshots (keep both copies in sync) |
-| `.github/workflows/` | CI: typecheck, lint, tests (Linux/macOS/Windows), SDK/server contract, web build, SDK package check, production audit |
+| `.github/workflows/` | CI: typecheck, lint, tests (Linux/macOS/Windows), SDK/server contract, web build, SDK package check, production audit, privacy & zero-egress audit; OIDC-signed release workflows |
 
-Shared interfaces are pinned in [`docs/agent-monitor-phase1-contract.md`](docs/agent-monitor-phase1-contract.md) and [`docs/agent-monitor-phase2-contract.md`](docs/agent-monitor-phase2-contract.md), with architecture in [`docs/agent-monitor-design.md`](docs/agent-monitor-design.md). Do not rename or reshape exported contract symbols without updating the relevant contract doc and downstream packages in the same PR.
+Shared interfaces are pinned in [`docs/agent-monitor-phase1-contract.md`](docs/agent-monitor-phase1-contract.md), [`docs/agent-monitor-phase2-contract.md`](docs/agent-monitor-phase2-contract.md), [`docs/agent-monitor-phase3-contract.md`](docs/agent-monitor-phase3-contract.md), and [`docs/agent-monitor-phase4-contract.md`](docs/agent-monitor-phase4-contract.md), with architecture in [`docs/agent-monitor-design.md`](docs/agent-monitor-design.md). Do not rename or reshape exported contract symbols without updating the relevant contract doc and downstream packages in the same PR.
 
 ## Commands
 
@@ -76,6 +78,8 @@ pnpm --filter @hextrail/web build     # Production Next.js build (after SDK buil
 pnpm typecheck                        # Builds agent packages, then typechecks all workspaces
 pnpm test                             # Builds agent packages, then runs all Vitest suites
 pnpm lint                             # ESLint for apps/web
+pnpm privacy:check                    # Static zero-egress & telemetry privacy audit
+pnpm privacy:test                     # Unit tests for scripts/privacy-check.mjs
 ```
 
 Focused checks while iterating:
@@ -86,6 +90,7 @@ pnpm --filter @hextrail/web lint
 pnpm --filter @hextrail/web test
 pnpm --filter @hextrail/daemon test
 pnpm --filter @hextrail/mobile test
+pnpm --filter @hextrail/push-worker test
 pnpm --filter @hextrail/protocol test
 pnpm --filter @hextrail/policy test
 pnpm --filter @hextrail/crypto test
@@ -115,7 +120,9 @@ pnpm --filter hextrail test
 
 Hextrail's trust model is part of its product. Contributions must preserve it:
 
-- **No outbound telemetry or required cloud services.** Do not add analytics, hosted ingest, remote fonts/scripts, accounts, or network calls on the default local path.
+- **No outbound telemetry or required cloud services.** Do not add analytics, hosted ingest, remote fonts/scripts, accounts, or network calls on the default local path. Run `pnpm privacy:check` and `pnpm privacy:test` whenever adding dependencies or URLs to shipped source files; if a benign documentation or schema URL genuinely belongs in shipped code, add a narrow, documented rule to `scripts/privacy-check.mjs`.
+- **Optional push worker stays content-free and stateless.** Changes to `apps/push-worker` or the opt-in daemon wake notifier must preserve zero logs, zero storage (no KV/D1/R2), `Origin` rejection, no CORS, and strictly content-free `{"wake":true}` (or opaque `aead`) payloads.
+- **No credential sharing or provider scraping.** Keep all adapters on official local CLIs under single-user quota and provider Terms of Service.
 - **Fail closed.** Auth failures, unknown or missing `Host`, any `Origin` header, unknown pairing tokens, replayed DPoP nonces, expired host-side policy approvals, and unreachable hosts must deny by default.
 - **Loopback by default.** `agentd` binds `127.0.0.1` unless the operator explicitly passes `--unsafe-bind` and configures allowed hosts. Never weaken Host/Origin validation or TLS/SPKI checks.
 - **Redact before writing or broadcasting.** Apply secret redaction to trace metadata, span attributes, errors, `agentd` WS events, and summary payloads. Redaction is pattern-based, not full PII detection — still avoid storing prompts, file contents, and tool arguments.
@@ -133,14 +140,16 @@ Hextrail's trust model is part of its product. Contributions must preserve it:
 
 - **Web UI & landing page (`apps/web`):** onboarding and empty states, dashboard charts/accessibility, responsive polish, Skills Hub UX, landing page copy/showcase. Reuse the neutral token system and existing components; verify keyboard/focus behavior and check mobile widths.
 - **Daemon, policy & crypto (`apps/daemon`, `packages/protocol`, `packages/policy`, `packages/crypto`):** provider-native adapter improvements (Claude Code stream-json, Codex app-server JSON-RPC, and OpenCode ACP are implemented with fake-CLI tests; real-CLI integration and edge cases are a good next step), shell/demo adapters, policy rules and path-escape tests, redaction patterns, pairing/TLS/DpoP edge cases, and packaging.
-- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget layouts + `HextrailWidgetBridge` module + `withHextrailWidgets` config plugin, settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic and widget bridge wrapper are unit-tested with Vitest and need no native build; native widget target builds need `expo prebuild` + Xcode/Gradle.
+- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget layouts + `HextrailWidgetBridge` module + `withHextrailWidgets` config plugin, Phase 4 Live Activities scaffold (lock-screen-safe aggregate counts only, `NSSupportsLiveActivities`, `t3app://threads` / `t3app://pair`), settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic, widget bridge wrapper, and Live Activity state mappers are unit-tested with Vitest and need no native build; native widget and ActivityKit target builds need `expo prebuild` + Xcode/Gradle.
+- **Optional push wake worker (`apps/push-worker`):** stateless Cloudflare Worker (`POST /v1/wake`), strict payload validation, content-free upstream forwarding, and opt-in `agentd` wake notifier tests.
 - **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size, and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`. Keep the agent monitor preview read-only (Phase 3 widgets labelled as preview; no approve/reject bar, prompt input, or interrupt button).
-- **Tests & tooling:** new contract tests, cross-platform edge cases, CI improvements, and release checks.
+- **Tests, privacy & release tooling (`scripts/`, `.github/workflows/`):** zero-egress privacy audit (`privacy-check.mjs`), signed release attestations, contract tests, cross-platform edge cases, and release checks.
 
 ## Pull request checklist
 
 - [ ] The change is scoped to one logical purpose and linked to an issue (or explains why not).
 - [ ] `pnpm typecheck` and `pnpm test` pass (or the relevant filtered equivalents for the packages you touched).
+- [ ] `pnpm privacy:check` and `pnpm privacy:test` pass.
 - [ ] `pnpm --filter @hextrail/web lint` passes if you touched web code.
 - [ ] `pnpm --filter @hextrail/web build` passes if you touched the Next.js app or landing assets.
 - [ ] Tests were added or updated for behavior changes, and security-sensitive paths still cover failure/deny cases.

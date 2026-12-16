@@ -16,7 +16,9 @@
     "sync:watch": "node apps/web/scripts/sync-watch.mjs",
     "release:check": "node scripts/release-check.mjs",
     "release:check:quick": "node scripts/release-check.mjs --skip-install",
-    "release:preview": "pnpm --filter @hextrail/sdk exec npm pack --dry-run"
+    "release:preview": "pnpm --filter @hextrail/sdk exec npm pack --dry-run",
+    "privacy:check": "node scripts/privacy-check.mjs",
+    "privacy:test": "node --test scripts/privacy-check.test.mjs"
   },
 
   "devDependencies": {

@@ -116,9 +116,11 @@ jobs:
       url: https://www.npmjs.com/package/@hextrail/sdk
     permissions:
       contents: read
-      # The only reason to request this scope. Nothing in this job writes a
-      # secret to disk; npm exchanges the OIDC token directly.
+      # Scoped strictly to this publish job: `id-token: write` mints the
+      # short-lived OIDC token for npm Trusted Publishing and Sigstore signing;
+      # `attestations: write` records GitHub build provenance for the tarball.
       id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -155,11 +157,32 @@ jobs:
           fi
           echo "Version $VERSION is unpublished. Proceeding."
 
-      - name: Publish
-        # No NODE_AUTH_TOKEN. `--provenance` attaches a signed build attestation
-        # linking the tarball to this commit and workflow run.
+      - name: Pack release tarball
+        id: pack
         working-directory: packages/sdk
-        run: npm publish --provenance --access public
+        # Pack the exact tarball once so the artifact attested on GitHub and
+        # the tarball uploaded to npm have byte-identical digests.
+        run: |
+          rm -f ./*.tgz
+          TARBALL=$(npm pack --silent | tail -n 1)
+          if [ ! -f "$TARBALL" ]; then
+            echo "::error::Expected packed tarball '$TARBALL' was not created."
+            exit 1
+          fi
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "Packed packages/sdk/$TARBALL"
+
+      - name: Attest build provenance for release tarball
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: packages/sdk/*.tgz
+
+      - name: Publish
+        # No NODE_AUTH_TOKEN. Publishes the exact attested tarball; `--provenance`
+        # attaches a signed npm provenance attestation linking the package to this
+        # commit and workflow run.
+        working-directory: packages/sdk
+        run: npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
 
       - name: Summary
         run: |
@@ -168,7 +191,9 @@ jobs:
             echo "### Published \`@hextrail/sdk@$VERSION\`"
             echo ""
             echo "- https://www.npmjs.com/package/@hextrail/sdk/v/$VERSION"
+            echo "- Tarball: \`${{ steps.pack.outputs.tarball }}\`"
             echo "- Provenance attestation attached by \`npm publish --provenance\`"
+            echo "- GitHub artifact build provenance attested via \`actions/attest-build-provenance@v2\`"
             echo "- Commit: \`${{ github.sha }}\`"
             echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } >> "$GITHUB_STEP_SUMMARY"
