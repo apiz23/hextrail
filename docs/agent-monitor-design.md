@@ -1,13 +1,16 @@
 # Local Coding Agent Monitor — Architecture & Design Spec
 
-A T3 Code-inspired, local-first control plane (`agentd`) with a single-device mobile companion app, QR pairing, and home screen monitoring widgets.
+A T3 Code-inspired, local-first control plane (`agentd`) with a single-device **monitor-only** mobile companion app, QR pairing, and home screen monitoring widgets.
+
+> [!IMPORTANT]
+> **Direction update (Monitor-Only Mobile Companion):** Hextrail's phone companion and home screen widgets are now **read-only monitoring surfaces**. Interactive remote approvals and agent control are handled by T3 Code; Hextrail phone does **not** expose `send_prompt`, `resolve_approval` (approve/reject), or `interrupt_thread` controls. The TLS 1.3 + SPKI QR/SAS pairing protocol, `agentd` daemon core, SQLite WAL store, host-local `allow/ask/deny` policy gate, and scoped `status:read` `GET /api/summary` endpoint remain unchanged and valid. See [agent-monitor-phase3-contract.md](./agent-monitor-phase3-contract.md) for the pinned Phase 3 widgets contract.
 
 ## 1. Core Principles
 
-1. **Daemon is the single trust anchor.** The phone is a thin remote control and viewer. Code, git repos, provider credentials, and policy rules stay 100% on the user's host machine.
+1. **Daemon is the single trust anchor.** The phone is a thin, read-only monitor and status viewer (T3 Code handles remote approvals). Code, git repos, provider credentials, and policy rules stay 100% on the user's host machine.
 2. **Direct device-to-daemon transport.** No creator-hosted database, no user accounts, no cloud code relay. Connects over Tailscale (recommended) or opt-in LAN.
-3. **Fail closed.** Auth failures, unreachable hosts, or approval timeouts default to deny.
-4. **Remote cannot widen privilege.** Policy edits, workspace roots, and new device pairings are initiated locally on the host.
+3. **Fail closed.** Auth failures, unreachable hosts, or local approval timeouts default to deny.
+4. **Remote cannot widen privilege.** Policy edits, workspace roots, tool approvals, and new device pairings stay local on the host.
 
 ---
 
@@ -38,8 +41,8 @@ flowchart TB
         LAN["LAN + mDNS\nRFC1918 (Opt-in)"]
     end
 
-    subgraph Phone["Single Paired Mobile Device (iOS / Android)"]
-        App["Companion App\nWSS Live Stream + Diff + Approve"]
+    subgraph Phone["Single Paired Mobile Device (iOS / Android — Monitor-Only)"]
+        App["Companion App\nWSS Live Stream + Diff (Read-Only)"]
         Widget["Home Screen Widget\nWidgetKit / Glance\nGET /api/summary (status:read)"]
         KC["Keychain / Keystore\nDevice Key + Bearer + Read Token"]
 
@@ -91,7 +94,10 @@ sequenceDiagram
 
 ---
 
-## 4. Approval & Widget Refresh Flow
+## 4. Host Policy Gate & Widget Refresh Flow
+
+> [!NOTE]
+> Under the monitor-only direction, pending `ask` approvals are resolved locally on the host (or via T3 Code) rather than from the Hextrail mobile app. The daemon policy gate, `actionHash` verification, read-only WSS status broadcast, and widget summary refresh flow remain active.
 
 ```mermaid
 flowchart LR
@@ -99,11 +105,11 @@ flowchart LR
     Policy -- "allow" --> Exec["Execute locally"]
     Policy -- "deny" --> Reject["Return denied"]
     Policy -- "ask" --> Gate["Insert pending approval\nHash(tool, args, cwd)\nPause agent stdin"]
-    Gate --> WS["Broadcast event on WSS"]
+    Gate --> WS["Broadcast read-only event on WSS"]
     Gate -. "optional" .-> Wake["Send {wake: true} to Push Worker"]
     Wake -. "APNs / FCM" .-> Widget["Widget reload / Local Alert"]
-    WS --> Mobile["Mobile Approval Bar\nRaw command + Biometric confirm"]
-    Mobile -- "Signed resolve_approval" --> Gate
+    WS --> Mobile["Mobile Companion (Read-Only)\nShows waiting_approval badge"]
+    HostApproval["Host Local CLI / T3 Code\nApprove or Reject"] -- "resolve_approval" --> Gate
     Gate -- "approved" --> Exec
     Gate -- "rejected / timeout" --> Reject
 ```
@@ -187,10 +193,10 @@ t3pair://v1?ts=https://100.88.12.4:8443&lan=https://mbp.local:8443&fp=sha256:...
 
 ### WebSocket (`WSS /ws`)
 - **Client Commands (all include `reqId`):**
-  - `hello`: `{ "type": "hello", "cursors": { "thr_...": 42 }, "globalCursor": 1080 }`
-  - `send_prompt`: `{ "type": "send_prompt", "reqId": "req_1", "threadId": "thr_...", "text": "..." }`
-  - `resolve_approval`: `{ "type": "resolve_approval", "reqId": "req_2", "approvalId": "apr_...", "decision": "approve" | "reject", "actionHash": "..." }`
-  - `interrupt_thread`: `{ "type": "interrupt_thread", "reqId": "req_3", "threadId": "thr_..." }`
+  - `hello`: `{ "type": "hello", "cursors": { "thr_...": 42 }, "globalCursor": 1080 }` *(used by mobile companion for read-only replay + live stream)*
+  - *(Host-local / protocol-only — not exposed in monitor-only mobile companion)* `send_prompt`: `{ "type": "send_prompt", "reqId": "req_1", "threadId": "thr_...", "text": "..." }`
+  - *(Host-local / protocol-only — not exposed in monitor-only mobile companion)* `resolve_approval`: `{ "type": "resolve_approval", "reqId": "req_2", "approvalId": "apr_...", "decision": "approve" | "reject", "actionHash": "..." }`
+  - *(Host-local / protocol-only — not exposed in monitor-only mobile companion)* `interrupt_thread`: `{ "type": "interrupt_thread", "reqId": "req_3", "threadId": "thr_..." }`
 - **Server Events:**
   - `ack`, `replay_batch`, `event` (`globalId`, `threadId`, `seq`, `kind`, `ts`, `data`).
   - 15s heartbeat `ping` frames; drop socket after 3 missed `pong`s.
@@ -220,20 +226,23 @@ Authenticated with the read-only `status:read` widget token. Supports `ETag` / `
 
 ## 7. Mobile App & Home Screen Widget UX
 
-### Core Screens
+### Core Screens (Monitor-Only)
 1. **QR Scan Onboarding:** Camera viewfinder + manual URL fallback. Dual-probes LAN (1.5s timeout) and Tailscale concurrently.
-2. **Threads List:** Persistent connection status pill (`LAN`, `Tailscale`, `Reconnecting`, `Host Asleep`). Pinned sort order: `Waiting Approval` > `Running` > `Error` > `Done`.
-3. **Thread Detail:** Segmented `Stream` | `Diff (N files)` toggle. Unified mobile diff only. Contextual sticky bottom bar for `Approve / Reject` (biometric confirm for high-risk commands) or `Interrupt`.
-4. **Settings:** Host diagnostics (TLS, auth, LAN/Tailscale latency, WS upgrade), notification preferences, Re-pair, and Revoke Device.
+2. **Threads List:** Persistent connection status pill (`LAN`, `Tailscale`, `Reconnecting`, `Host Asleep`). Pinned sort order: `Waiting Approval` > `Running` > `Error` > `Idle` / `Done`.
+3. **Thread Detail (Read-Only):** Segmented `Stream` | `Diff (N files)` toggle. Unified mobile diff only. Displays read-only status banners (including pending approval notices pointing back to the host / T3 Code) with **no** phone-side prompt input, approve/reject, or interrupt actions.
+4. **Settings:** Host diagnostics (TLS, auth, LAN/Tailscale latency, WS upgrade), widget sync status, notification preferences, Re-pair, and Revoke Device.
 
 ### Home Screen Widgets & Live Activities
-- **Small Widget (2x2):** Host dot + priority hero metric (`1 NEEDS APPROVAL` / `2 RUNNING` / `ALL IDLE`) + top thread title + freshness timestamp.
+See [agent-monitor-phase3-contract.md](./agent-monitor-phase3-contract.md) for the complete pinned Phase 3 specification (shared config keys, Keychain/Keystore token storage, deep links, and native prebuild/SPKI follow-ups).
+
+- **Small Widget (2x2):** Host dot + priority hero metric (`1 NEEDS APPROVAL` / `2 RUNNING` / `1 ERROR` / `ALL IDLE` / `HOST ASLEEP` / `PAIR REQUIRED`) + top thread title + freshness timestamp.
 - **Medium Widget (4x2):** Host header + counts + up to 3 deep-linked rows (`t3app://thread/<id>`).
 - **Offline / Stale States:**
   - `< 2 min`: Normal.
   - `2–15 min`: Muted tint, spinners freeze to pause icon, shows `Last seen Xm ago`.
-  - `> 15 min` or connection refused: `Host Asleep` state, clears running animations.
-- **Refresh:** Baseline uses OS-scheduled `GET /api/summary` polling (~15–30 min, `$0`). Optional Phase 4 stateless push worker sends `{wake: true}` for 1–3s approval alerts and iOS Live Activities.
+  - `>= 15 min` or connection refused: `Host Asleep` state, clears running animations.
+  - Missing token or `401`/`403`: Fail closed (`PAIR REQUIRED`), clears cached summary items.
+- **Refresh:** Baseline uses OS-scheduled `GET /api/summary` polling (~15–30 min, `$0`) with `ETag` / `304 Not Modified`. Optional Phase 4 stateless push worker sends `{wake: true}` for 1–3s alerts and iOS Live Activities.
 
 ---
 
@@ -247,7 +256,7 @@ Authenticated with the read-only `status:read` widget token. Supports `ETag` / `
 | Shoulder-surfed QR | 60s TTL, single-use atomic consume, 4-digit SAS confirmation on desktop, 5-attempt lockout. |
 | LAN MITM | TLS 1.3 + out-of-band SPKI hash pinning from QR (survives Wi-Fi IP changes). |
 | Browser CSRF / DNS rebinding | Strict `Host` allowlist, reject any `Origin` header, no cookies/CORS. |
-| Prompt injection / unsafe exec | Daemon-enforced `allow/ask/deny` policy, `realpath` workspace containment, single-use action-hash approvals, biometric gate for destructive ops. |
+| Prompt injection / unsafe exec | Daemon-enforced host-local `allow/ask/deny` policy, `realpath` workspace containment, single-use action-hash approvals; phone companion is read-only (cannot execute or approve). |
 | Lock screen data leak | Separate `status:read` widget token (403 on writes) + redacted summary (no code/paths/commands). |
 | Creator server snooping | Zero creator backend for code/keys; optional push worker is open-source, stateless, zero logs, content-free `{wake: true}` default. |
 
@@ -259,17 +268,20 @@ Authenticated with the read-only `status:read` widget token. Supports `ETag` / `
 /
 ├─ apps/
 │  ├─ daemon/        # Node/Bun host daemon (agentd)
-│  ├─ mobile/        # Expo/RN (or native SwiftUI) + ios/Widgets + android/widgets
+│  ├─ mobile/        # Expo/RN monitor-only companion + widgets/ (iOS WidgetKit + Android Glance)
 │  └─ push-worker/   # Optional stateless Cloudflare Worker
 ├─ packages/
 │  ├─ protocol/      # Shared Zod schemas, WS frames, error codes
 │  ├─ crypto/        # Pairing, SPKI pinning, request signing, AEAD
 │  └─ policy/        # Rule engine + realpath containment + fuzz tests
 └─ docs/
-   └─ agent-monitor-design.md
+   ├─ agent-monitor-design.md
+   ├─ agent-monitor-phase1-contract.md
+   ├─ agent-monitor-phase2-contract.md
+   └─ agent-monitor-phase3-contract.md
 ```
 
-- **Phase 1 — Daemon Core (Local Only):** `agentd`, `protocol`, 1 CLI adapter, SQLite WAL event store, `allow/ask/deny` policy + path-escape tests, secret redaction, loopback bind only.
-- **Phase 2 — Pairing & Mobile MVP:** Tailscale/LAN TLS + SPKI pinning, 60s QR + 4-digit SAS pairing, device-key signing, mobile app (threads list, live stream, diff, biometric approve/reject, instant revoke).
-- **Phase 3 — Home Screen Widgets:** Scoped `status:read` token, `GET /api/summary` (`ETag`/`304`), WidgetKit (iOS) & Glance (Android) small/medium layouts, stale/asleep handling.
-- **Phase 4 — Optional Push & Distribution:** Stateless wake worker (`{wake: true}` + optional AEAD), iOS Live Activities, signed releases + CI zero-egress privacy test.
+- **Phase 1 — Daemon Core (Local Only) [Complete]:** `agentd`, `protocol`, 1 CLI adapter, SQLite WAL event store, `allow/ask/deny` policy + path-escape tests, secret redaction, loopback bind only.
+- **Phase 2 — Pairing & Monitor MVP [Complete]:** Tailscale/LAN TLS + SPKI pinning, 60s QR + 4-digit SAS pairing, device-key signing, single-device instant revoke, and mobile companion MVP (pairing, threads list, live stream, diff, settings). *(Historical note: Phase 2 originally prototyped interactive approval/prompt controls; under the monitor-only direction, mobile is read-only monitoring while approvals stay on host / T3 Code.)*
+- **Phase 3 — Home Screen Widgets [In Progress]:** Scoped `status:read` token, `GET /api/summary` (`ETag`/`304`), WidgetKit (iOS) & Glance (Android) small/medium layouts, stale/asleep & fail-closed handling, shared App Group / Keychain / SharedPreferences / Keystore config contract (native prebuild + SPKI pinning wiring follow-up). See [agent-monitor-phase3-contract.md](./agent-monitor-phase3-contract.md).
+- **Phase 4 — Optional Push & Distribution [Planned]:** Native prebuild + SPKI widget wiring, stateless wake worker (`{wake: true}` + optional AEAD), iOS Live Activities, signed releases + CI zero-egress privacy test.

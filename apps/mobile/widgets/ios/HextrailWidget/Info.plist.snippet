@@ -1,0 +1,39 @@
+<!--
+  HextrailWidgetExtension — Info.plist & Entitlements snippets.
+  Merge into your native Xcode Widget Extension target created via `expo prebuild`
+  (or an Expo config plugin).
+-->
+
+<!-- 1. Widget Extension Info.plist (NSExtension block) -->
+<key>NSExtension</key>
+<dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.widgetkit-extension</string>
+</dict>
+
+<!-- 2. Main App Info.plist (deep link URL scheme matching apps/mobile/app.json) -->
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLName</key>
+        <string>dev.hextrail.mobile</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>t3app</string>
+        </array>
+    </dict>
+</array>
+
+<!--
+  3. Entitlements (add to BOTH the main app target AND HextrailWidgetExtension target):
+
+  <key>com.apple.security.application-groups</key>
+  <array>
+      <string>group.dev.hextrail.mobile</string>
+  </array>
+
+  <key>keychain-access-groups</key>
+  <array>
+      <string>$(AppIdentifierPrefix)group.dev.hextrail.mobile</string>
+  </array>
+-->
