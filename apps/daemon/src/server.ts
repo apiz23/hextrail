@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  computeSpkiFingerprint,
+  createDpopReplayCache,
+  type DpopReplayCache,
+} from '@hextrail/crypto';
 import {
   ERROR_CODES,
   PROVIDERS,
@@ -17,6 +23,13 @@ import {
   type WsServerFrame,
 } from '@hextrail/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
+import { verifyRequestDpop } from './dpop.js';
+import {
+  checkRequestHardening,
+  HostAllowlist,
+  isLoopbackRemoteAddress,
+} from './hardening.js';
+import { PairingManager } from './pairing.js';
 import { redactSecrets, redactValue } from './redact.js';
 import { sha256Hex, type DaemonStore } from './store.js';
 import {
@@ -24,6 +37,7 @@ import {
   WorkspaceContainmentError,
   type Supervisor,
 } from './supervisor.js';
+import { loadOrCreateTlsIdentity, type TlsIdentity } from './tls.js';
 
 const MAX_SUMMARY_BYTES = 1536;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -38,6 +52,10 @@ const SUMMARY_STATUS_ORDER: Record<ThreadStatus, number> = {
   archived: 5,
 };
 
+export type DaemonTlsOptions =
+  | { cert: string; key: string }
+  | { dir: string; hosts?: string[] };
+
 export interface DaemonServerOptions {
   store: DaemonStore;
   supervisor: Supervisor;
@@ -47,6 +65,10 @@ export interface DaemonServerOptions {
   pingIntervalMs?: number;
   maxMissedPongs?: number;
   hostName?: string;
+  tls?: DaemonTlsOptions;
+  allowedHosts?: string[];
+  pairingTtlMs?: number;
+  now?: () => number;
 }
 
 interface WsClientState {
@@ -72,9 +94,16 @@ export class DaemonServer {
   private readonly pingIntervalMs: number;
   private readonly maxMissedPongs: number;
   private readonly hostName: string;
+  private readonly tlsOptions?: DaemonTlsOptions;
+  private readonly hostAllowlist: HostAllowlist;
+  private readonly now: () => number;
+  private readonly dpopReplayCache: DpopReplayCache;
+  private readonly pairing: PairingManager;
 
-  private httpServer: Server | null = null;
+  private httpServer: Server | HttpsServer | null = null;
   private wss: WebSocketServer | null = null;
+  private tlsIdentity: TlsIdentity | null = null;
+  private boundPort: number | null = null;
   private readonly clients = new Set<WsClientState>();
   private pingTimer: NodeJS.Timeout | null = null;
   private unsubscribeSupervisor: (() => void) | null = null;
@@ -88,12 +117,33 @@ export class DaemonServer {
     this.pingIntervalMs = options.pingIntervalMs ?? 15_000;
     this.maxMissedPongs = options.maxMissedPongs ?? 3;
     this.hostName = options.hostName ?? os.hostname();
+    this.tlsOptions = options.tls;
+    this.now = options.now ?? Date.now;
+    this.hostAllowlist = new HostAllowlist(this.host, options.allowedHosts);
+    this.dpopReplayCache = createDpopReplayCache(this.now);
+    this.pairing = new PairingManager({
+      store: this.store,
+      pairingTtlMs: options.pairingTtlMs,
+      now: this.now,
+    });
 
     if (!isLoopbackHost(this.host) && !this.unsafeBind) {
       throw new Error(
         `Refusing to bind non-loopback address "${this.host}" without --unsafe-bind`,
       );
     }
+  }
+
+  certPem(): string | null {
+    return this.tlsIdentity?.cert ?? null;
+  }
+
+  spkiFingerprint(): string | null {
+    return this.tlsIdentity?.spkiFingerprint ?? null;
+  }
+
+  isTlsEnabled(): boolean {
+    return this.tlsIdentity !== null;
   }
 
   async start(): Promise<{ host: string; port: number }> {
@@ -104,14 +154,48 @@ export class DaemonServer {
       }
     }
 
-    const httpServer = createServer((req, res) => {
-      void this.handleHttpRequest(req, res);
-    });
+    let httpServer: Server | HttpsServer;
+    if (this.tlsOptions) {
+      const identity: TlsIdentity =
+        'cert' in this.tlsOptions
+          ? {
+              cert: this.tlsOptions.cert,
+              key: this.tlsOptions.key,
+              spkiFingerprint: computeSpkiFingerprint(this.tlsOptions.cert),
+            }
+          : await loadOrCreateTlsIdentity(this.tlsOptions.dir, {
+              hosts: this.tlsOptions.hosts,
+            });
+      this.tlsIdentity = identity;
+      httpServer = createHttpsServer(
+        {
+          cert: identity.cert,
+          key: identity.key,
+          minVersion: 'TLSv1.3',
+        },
+        (req, res) => {
+          void this.handleHttpRequest(req, res);
+        },
+      );
+    } else {
+      this.tlsIdentity = null;
+      httpServer = createServer((req, res) => {
+        void this.handleHttpRequest(req, res);
+      });
+    }
+
     const wss = new WebSocketServer({ noServer: true });
 
     httpServer.on('upgrade', (req, socket, head) => {
+      const hardening = checkRequestHardening(req, this.hostAllowlist);
+      if (!hardening.ok) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
       const url = parseUrl(req);
-      if (url.pathname !== '/ws') {
+      if (!url || url.pathname !== '/ws') {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -150,6 +234,7 @@ export class DaemonServer {
 
     const address = httpServer.address();
     const boundPort = address && typeof address === 'object' ? address.port : this.port;
+    this.boundPort = boundPort;
     return { host: this.host, port: boundPort };
   }
 
@@ -185,29 +270,84 @@ export class DaemonServer {
       });
       this.httpServer = null;
     }
+    this.boundPort = null;
   }
 
   disconnectDevice(deviceId: string): void {
     for (const client of this.clients) {
       if (client.deviceId === deviceId) {
-        client.ws.close(1008, 'Device revoked');
+        try {
+          client.ws.close(1008, 'Device revoked');
+        } catch {
+          // ignore
+        }
+        this.clients.delete(client);
       }
     }
   }
 
   private async handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const hardening = checkRequestHardening(req, this.hostAllowlist);
+    if (!hardening.ok) {
+      sendJson(res, hardening.status, {
+        error: ERROR_CODES.FORBIDDEN,
+        message: hardening.message,
+      });
+      return;
+    }
+
     const url = parseUrl(req);
+    if (!url) {
+      sendJson(res, 400, { error: ERROR_CODES.BAD_REQUEST, message: 'Malformed request URL' });
+      return;
+    }
     const method = (req.method ?? 'GET').toUpperCase();
 
+    if (url.pathname.startsWith('/api/admin/')) {
+      if (!isLoopbackRemoteAddress(req.socket.remoteAddress)) {
+        sendJson(res, 403, {
+          error: ERROR_CODES.FORBIDDEN,
+          message: 'Admin endpoints are restricted to loopback peers',
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/admin/pair/start') {
+        await this.handleAdminPairStart(req, res);
+        return;
+      }
+      if (method === 'GET' && url.pathname === '/api/admin/pair/pending') {
+        sendJson(res, 200, { pending: this.pairing.listPending() });
+        return;
+      }
+      if (method === 'POST' && url.pathname === '/api/admin/pair/confirm') {
+        await this.handleAdminPairConfirm(req, res);
+        return;
+      }
+
+      sendJson(res, 404, { error: ERROR_CODES.NOT_FOUND, message: 'Not found' });
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/pair/exchange') {
+      await this.handlePairExchange(req, res);
+      return;
+    }
+
+    if (method === 'GET' && url.pathname.startsWith('/api/pair/requests/')) {
+      this.handlePairPoll(req, res, url.pathname);
+      return;
+    }
+
     if (method === 'GET' && url.pathname === '/api/summary') {
-      const auth = this.authenticateHttp(req, res, 'widget');
+      const auth = this.authenticateHttp(req, res, url.pathname, 'widget');
       if (!auth) return;
       this.handleSummary(req, res);
       return;
     }
 
     if (method === 'GET' && url.pathname === '/api/threads') {
-      const auth = this.authenticateHttp(req, res, 'full');
+      const auth = this.authenticateHttp(req, res, url.pathname, 'full');
       if (!auth) return;
       const threads = this.store.listThreads().map(redactThread);
       sendJson(res, 200, { threads });
@@ -215,7 +355,7 @@ export class DaemonServer {
     }
 
     if (method === 'POST' && url.pathname === '/api/threads') {
-      const auth = this.authenticateHttp(req, res, 'full');
+      const auth = this.authenticateHttp(req, res, url.pathname, 'full');
       if (!auth) return;
       await this.handleCreateThread(req, res);
       return;
@@ -227,6 +367,7 @@ export class DaemonServer {
   private authenticateHttp(
     req: IncomingMessage,
     res: ServerResponse,
+    pathname: string,
     requiredScope: 'full' | 'widget',
   ): { deviceId: string; scope: 'full' | 'widget' } | null {
     const token = extractBearerToken(req);
@@ -244,12 +385,143 @@ export class DaemonServer {
       return null;
     }
 
+    const dpop = verifyRequestDpop({
+      req,
+      device: auth.device,
+      accessToken: token,
+      pathname,
+      replayCache: this.dpopReplayCache,
+      now: this.now(),
+    });
+    if (!dpop.ok) {
+      sendJson(res, 401, {
+        error: ERROR_CODES.UNAUTHORIZED,
+        message: 'Invalid or missing DPoP proof',
+      });
+      return null;
+    }
+
     if (requiredScope === 'full' && auth.scope !== 'full') {
       sendJson(res, 403, { error: ERROR_CODES.FORBIDDEN, message: 'Insufficient token scope' });
       return null;
     }
 
     return { deviceId: auth.device.id, scope: auth.scope };
+  }
+
+  private async handleAdminPairStart(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.tlsIdentity) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'TLS must be enabled before pairing',
+      });
+      return;
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: err instanceof Error ? err.message : 'Invalid JSON body',
+      });
+      return;
+    }
+
+    const port = this.boundPort ?? this.port;
+    const defaultHost = formatUrlHost(this.host);
+    const defaultUrl = `https://${defaultHost}:${port}`;
+
+    const result = this.pairing.startPairing({
+      tailscaleUrl: body.tailscaleUrl,
+      lanUrl: body.lanUrl,
+      spkiFingerprint: this.tlsIdentity.spkiFingerprint,
+      defaultUrl,
+    });
+    sendJson(res, result.status, result.body);
+  }
+
+  private async handleAdminPairConfirm(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: err instanceof Error ? err.message : 'Invalid JSON body',
+      });
+      return;
+    }
+
+    const result = this.pairing.confirmPairing({
+      requestId: body.requestId,
+      approve: body.approve,
+      hostName: this.hostName,
+    });
+
+    if (result.revokedDeviceIds) {
+      for (const deviceId of result.revokedDeviceIds) {
+        this.disconnectDevice(deviceId);
+      }
+    }
+
+    sendJson(res, result.status, result.body);
+  }
+
+  private async handlePairExchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.tlsIdentity) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'TLS must be enabled for pairing',
+      });
+      return;
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: err instanceof Error ? err.message : 'Invalid JSON body',
+      });
+      return;
+    }
+
+    const result = this.pairing.exchange({
+      clientIp: req.socket.remoteAddress,
+      body,
+    });
+    sendJson(res, result.status, result.body);
+  }
+
+  private handlePairPoll(req: IncomingMessage, res: ServerResponse, pathname: string): void {
+    if (!this.tlsIdentity) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: 'TLS must be enabled for pairing',
+      });
+      return;
+    }
+
+    const rawId = pathname.slice('/api/pair/requests/'.length);
+    let requestId: string;
+    try {
+      requestId = decodeURIComponent(rawId);
+    } catch {
+      sendJson(res, 400, { error: ERROR_CODES.BAD_REQUEST, message: 'Invalid requestId' });
+      return;
+    }
+    if (!requestId || requestId.includes('/')) {
+      sendJson(res, 404, { error: ERROR_CODES.NOT_FOUND, message: 'Not found' });
+      return;
+    }
+
+    const pairTokenHeader =
+      typeof req.headers['x-pair-token'] === 'string' ? req.headers['x-pair-token'].trim() : null;
+    const result = this.pairing.pollRequest(requestId, pairTokenHeader || null);
+    sendJson(res, result.status, result.body);
   }
 
   private handleSummary(req: IncomingMessage, res: ServerResponse): void {
@@ -402,6 +674,19 @@ export class DaemonServer {
       return;
     }
 
+    const dpop = verifyRequestDpop({
+      req,
+      device: auth.device,
+      accessToken: token,
+      pathname: '/ws',
+      replayCache: this.dpopReplayCache,
+      now: this.now(),
+    });
+    if (!dpop.ok) {
+      ws.close(1008, 'Unauthorized');
+      return;
+    }
+
     const client: WsClientState = {
       ws,
       deviceId: auth.device.id,
@@ -427,6 +712,16 @@ export class DaemonServer {
   }
 
   private handleWsMessage(client: WsClientState, raw: string): void {
+    if (!this.store.isDeviceActive(client.deviceId)) {
+      try {
+        client.ws.close(1008, 'Device revoked');
+      } catch {
+        // ignore
+      }
+      this.clients.delete(client);
+      return;
+    }
+
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -565,8 +860,17 @@ export class DaemonServer {
   }
 
   private sendHeartbeats(): void {
-    const pingFrame: PingFrame = { type: 'ping', ts: Date.now() };
+    const pingFrame: PingFrame = { type: 'ping', ts: this.now() };
     for (const client of this.clients) {
+      if (!this.store.isDeviceActive(client.deviceId)) {
+        try {
+          client.ws.close(1008, 'Device revoked');
+        } catch {
+          // ignore
+        }
+        this.clients.delete(client);
+        continue;
+      }
       if (client.ws.readyState !== WebSocket.OPEN) continue;
       if (client.missedPongs >= this.maxMissedPongs) {
         client.ws.terminate();
@@ -586,6 +890,15 @@ export class DaemonServer {
   private broadcast(frame: WsServerFrame): void {
     const serialized = JSON.stringify(redactValue(frame));
     for (const client of this.clients) {
+      if (!this.store.isDeviceActive(client.deviceId)) {
+        try {
+          client.ws.close(1008, 'Device revoked');
+        } catch {
+          // ignore
+        }
+        this.clients.delete(client);
+        continue;
+      }
       if (client.ws.readyState === WebSocket.OPEN) {
         client.ws.send(serialized);
       }
@@ -623,8 +936,20 @@ function extractBearerToken(req: IncomingMessage): string | null {
   return match?.[1] ?? null;
 }
 
-function parseUrl(req: IncomingMessage): URL {
-  return new URL(req.url ?? '/', 'http://127.0.0.1');
+function parseUrl(req: IncomingMessage): URL | null {
+  try {
+    return new URL(req.url ?? '/', 'http://127.0.0.1');
+  } catch {
+    return null;
+  }
+}
+
+function formatUrlHost(host: string): string {
+  const normalized = host.trim().replace(/^\[|\]$/g, '');
+  if (!normalized || normalized === '0.0.0.0' || normalized === '::') {
+    return '127.0.0.1';
+  }
+  return normalized.includes(':') ? `[${normalized}]` : normalized;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
