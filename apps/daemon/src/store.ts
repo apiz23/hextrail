@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS events (
   UNIQUE(thread_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_events_thread_seq ON events(thread_id, seq);
+CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
 
 CREATE TABLE IF NOT EXISTS approvals (
   id                    TEXT PRIMARY KEY,
@@ -129,6 +130,16 @@ export interface CreateThreadInput {
   providerSessionId?: string | null;
   status?: ThreadStatus;
   createdAt?: number;
+}
+
+export interface StatsEventRow {
+  id: number;
+  thread_id: string;
+  kind: EventKind;
+  payload_json: string;
+  created_at: number;
+  provider: Provider;
+  model: string | null;
 }
 
 export interface CreateApprovalInput {
@@ -456,6 +467,30 @@ export class DaemonStore {
     return this.db
       .prepare('SELECT * FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq ASC')
       .all(threadId, afterSeq) as unknown as EventRow[];
+  }
+
+  /**
+   * Returns events with `created_at >= sinceMs` joined with their thread's
+   * `provider` and `model` for read-only stats aggregation (no cwd/title/paths).
+   */
+  listStatsEvents(sinceMs: number): StatsEventRow[] {
+    const cutoff = Number.isFinite(sinceMs) ? Math.max(0, Math.floor(sinceMs)) : 0;
+    return this.db
+      .prepare(
+        `SELECT
+           e.id,
+           e.thread_id,
+           e.kind,
+           e.payload_json,
+           e.created_at,
+           t.provider,
+           t.model
+         FROM events e
+         JOIN threads t ON t.id = e.thread_id
+         WHERE e.created_at >= ?
+         ORDER BY e.created_at ASC, e.id ASC`,
+      )
+      .all(cutoff) as unknown as StatsEventRow[];
   }
 
   insertApproval(input: CreateApprovalInput): ApprovalRow {

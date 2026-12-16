@@ -32,6 +32,12 @@ import {
 } from '@hextrail/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import { redactSecrets, redactValue } from './redact.js';
+import {
+  MAX_STATS_WINDOW_DAYS,
+  MIN_STATS_WINDOW_DAYS,
+  MS_PER_DAY,
+  buildStatsResponse,
+} from './stats.js';
 import { sha256Hex, type AuthDeviceResult, type DaemonStore } from './store.js';
 import {
   ThreadNotFoundError,
@@ -335,6 +341,18 @@ export class DaemonServer {
         return;
       }
       this.handleSummary(req, res);
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/stats') {
+      const auth = this.authenticateBearer(req, res, 'full');
+      if (!auth) return;
+      const dpop = this.verifyDpopIfRequired(req, auth, pathWithQuery, Buffer.alloc(0));
+      if (!dpop.ok) {
+        sendJson(res, 401, { error: ERROR_CODES.UNAUTHORIZED, message: dpop.reason });
+        return;
+      }
+      this.handleStats(url, res);
       return;
     }
 
@@ -653,16 +671,47 @@ export class DaemonServer {
     sendJson(res, 200, payload);
   }
 
-  private handleSummary(req: IncomingMessage, res: ServerResponse): void {
-    const threads = this.store.listThreads();
-    const counts = { waitingApproval: 0, running: 0, error: 0, idle: 0 };
-
-    for (const t of threads) {
-      if (t.status === 'waiting_approval') counts.waitingApproval += 1;
-      else if (t.status === 'running') counts.running += 1;
-      else if (t.status === 'error') counts.error += 1;
-      else if (t.status === 'idle') counts.idle += 1;
+  private handleStats(url: URL, res: ServerResponse): void {
+    const windowDays = parseStatsDaysQuery(url);
+    if (windowDays === null) {
+      sendJson(res, 400, {
+        error: ERROR_CODES.BAD_REQUEST,
+        message: `Invalid days parameter; expected integer between ${MIN_STATS_WINDOW_DAYS} and ${MAX_STATS_WINDOW_DAYS}`,
+      });
+      return;
     }
+
+    const now = this.now();
+    const windowStart = Math.max(0, now - windowDays * MS_PER_DAY);
+    const threads = this.store.listThreads();
+    const events = this.store.listStatsEvents(windowStart);
+    const stats = buildStatsResponse({
+      events,
+      threads,
+      now,
+      windowDays,
+    });
+
+    const body = JSON.stringify(redactValue(stats));
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(body, 'utf8'),
+      'Cache-Control': 'no-store',
+    });
+    res.end(body);
+  }
+
+  private handleSummary(req: IncomingMessage, res: ServerResponse): void {
+    const now = this.now();
+    const threads = this.store.listThreads();
+    const windowStart = Math.max(0, now - MS_PER_DAY);
+    const todayStats = buildStatsResponse({
+      events: this.store.listStatsEvents(windowStart),
+      threads,
+      now,
+      windowDays: 1,
+    });
+    const counts = todayStats.statusCounts;
 
     const sorted = [...threads].sort((a, b) => {
       const orderDiff = SUMMARY_STATUS_ORDER[a.status] - SUMMARY_STATUS_ORDER[b.status];
@@ -680,13 +729,14 @@ export class DaemonServer {
     }));
 
     const payload: SummaryResponse = {
-      ts: Date.now(),
+      ts: now,
       host: {
         name: truncate(redactSecrets(this.hostName), 64),
         online: true,
       },
       counts,
       items,
+      stats: todayStats.totals,
     };
 
     while (
@@ -701,6 +751,7 @@ export class DaemonServer {
         host: payload.host,
         counts: payload.counts,
         items: payload.items,
+        stats: payload.stats,
       }),
     ).slice(0, 24);
     const etag = `"${stateHash}"`;
@@ -1045,6 +1096,23 @@ function extractBearerToken(req: IncomingMessage): string | null {
 
 function parseUrl(req: IncomingMessage): URL {
   return new URL(req.url ?? '/', 'http://127.0.0.1');
+}
+
+function parseStatsDaysQuery(url: URL): number | null {
+  const values = url.searchParams.getAll('days');
+  if (values.length === 0) return MIN_STATS_WINDOW_DAYS;
+  if (values.length > 1) return null;
+  const raw = values[0]!;
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  if (
+    !Number.isInteger(parsed) ||
+    parsed < MIN_STATS_WINDOW_DAYS ||
+    parsed > MAX_STATS_WINDOW_DAYS
+  ) {
+    return null;
+  }
+  return parsed;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

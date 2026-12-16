@@ -36,6 +36,24 @@ export {
 export { redactSecrets, redactValue } from './redact.js';
 export { DaemonServer, isLoopbackHost, type DaemonServerOptions } from './server.js';
 export {
+  MAX_BY_MODEL_ROWS,
+  MAX_BY_TOOL_ROWS,
+  MAX_STATS_WINDOW_DAYS,
+  MIN_STATS_WINDOW_DAYS,
+  MODEL_PRICING_CATALOG,
+  MS_PER_DAY,
+  buildStatsResponse,
+  estimateCostUsd,
+  extractUsageFromEvent,
+  findModelPricing,
+  type BuildStatsInput,
+  type ExtractedUsage,
+  type ModelPricing,
+  type StatsEventInput,
+  type StatsThreadInput,
+  type UsageEventSource,
+} from './stats.js';
+export {
   DaemonStore,
   generateId,
   sha256Hex,
@@ -50,6 +68,7 @@ export {
   type PairingSessionRow,
   type PairingSessionStatus,
   type ResolveApprovalResult,
+  type StatsEventRow,
 } from './store.js';
 export {
   Supervisor,
