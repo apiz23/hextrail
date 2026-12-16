@@ -31,7 +31,7 @@ hextrail stats
 # Pull new Claude Code, Codex, Antigravity & Gemini CLI sessions
 hextrail sync
 
-# Audit SKILL.md drift across local AI providers
+# Audit SKILL.md drift across Claude Code, Codex, OpenCode & more
 hextrail skills`,
   },
   {

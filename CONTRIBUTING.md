@@ -1,6 +1,6 @@
 # Contributing to Hextrail
 
-Thanks for helping make Hextrail better. Hextrail is a 100% local-first AI agent observability tool and agent monitor, MIT-licensed and developed in the open. Contributions of every size are welcome: bug reports, docs fixes, test fixtures, provider adapters, web UI polish, mobile companion work, and daemon/policy/crypto hardening.
+Thanks for helping make Hextrail better. Hextrail is a 100% local-first AI agent flight recorder with a read-only phone monitor, MIT-licensed and developed in the open. Contributions of every size are welcome: bug reports, docs fixes, test fixtures, provider adapters, web UI polish, read-only mobile monitor work, and daemon/policy/crypto hardening.
 
 No cloud accounts, paid services, or external databases are needed to develop or test Hextrail. Everything runs on Node 22+'s built-in `node:sqlite`.
 
@@ -53,7 +53,7 @@ Use temp paths (`HEXTRAIL_DB_PATH=...`, `--db /tmp/agentd-test.db`, `--dir /tmp/
 | --- | --- |
 | `apps/web` | Next.js App Router landing page (`src/app/(marketing)`), dashboard (`src/app/(dashboard)`), local SQLite layer (`src/lib/db`), ingestion APIs, Skills Hub, UI components |
 | `apps/daemon` | `@hextrail/daemon` / `agentd`: HTTP+WSS server, SQLite WAL event store, supervisor, shell/demo adapters, policy gate, TLS + pairing endpoints, DPoP verification, CLI |
-| `apps/mobile` | `@hextrail/mobile`: Expo/React Native MVP screens + pure-TS pairing/DPoP/WebSocket/diff logic and tests |
+| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP screens + pure-TS pairing/DPoP/WebSocket/diff logic and tests |
 | `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, summary and pairing DTOs |
 | `packages/policy` | Rule engine, `realpath` workspace containment, `actionHash`, `redactSecrets`, fuzz tests |
 | `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
@@ -116,10 +116,10 @@ pnpm --filter hextrail test
 Hextrail's trust model is part of its product. Contributions must preserve it:
 
 - **No outbound telemetry or required cloud services.** Do not add analytics, hosted ingest, remote fonts/scripts, accounts, or network calls on the default local path.
-- **Fail closed.** Auth failures, unknown or missing `Host`, any `Origin` header, unknown pairing tokens, replayed DPoP nonces, expired approvals, and unreachable hosts must deny by default.
+- **Fail closed.** Auth failures, unknown or missing `Host`, any `Origin` header, unknown pairing tokens, replayed DPoP nonces, expired host-side policy approvals, and unreachable hosts must deny by default.
 - **Loopback by default.** `agentd` binds `127.0.0.1` unless the operator explicitly passes `--unsafe-bind` and configures allowed hosts. Never weaken Host/Origin validation or TLS/SPKI checks.
 - **Redact before writing or broadcasting.** Apply secret redaction to trace metadata, span attributes, errors, `agentd` WS events, and summary payloads. Redaction is pattern-based, not full PII detection — still avoid storing prompts, file contents, and tool arguments.
-- **Least privilege for remotes.** The phone is a thin remote. Policy edits, workspace roots, and new pairings are host-initiated; widget tokens stay `status:read` only and summary payloads stay small and free of code, paths, and raw commands.
+- **Least privilege for the phone.** The phone is a read-only monitor, not a remote control. Policy edits, workspace roots, tool approvals, interrupts, and new pairings stay host-side (or in the coding client); the phone streams live status/diffs only. Widget tokens stay `status:read` only and summary payloads stay small and free of code, paths, and raw commands.
 - **Security issues:** do not open a public issue with exploit details. Follow the repository's security reporting guidance or contact the maintainers privately first.
 
 ## How to pick an issue
@@ -133,8 +133,8 @@ Hextrail's trust model is part of its product. Contributions must preserve it:
 
 - **Web UI & landing page (`apps/web`):** onboarding and empty states, dashboard charts/accessibility, responsive polish, Skills Hub UX, landing page copy/showcase. Reuse the neutral token system and existing components; verify keyboard/focus behavior and check mobile widths.
 - **Daemon, policy & crypto (`apps/daemon`, `packages/protocol`, `packages/policy`, `packages/crypto`):** shell/demo adapter improvements, additional provider-native adapters (Claude Code/Codex/OpenCode are not implemented yet), policy rules and path-escape tests, redaction patterns, pairing/TLS/DpoP edge cases, and packaging.
-- **Mobile companion (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, thread stream/diff rendering, biometric approval flows, settings diagnostics. Pure-TS client logic is unit-tested with Vitest and needs no native build.
-- **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size, and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`.
+- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget preview layouts, settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic is unit-tested with Vitest and needs no native build.
+- **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size, and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`. Keep the agent monitor preview read-only (Phase 3 widgets labelled as preview; no approve/reject bar, prompt input, or interrupt button).
 - **Tests & tooling:** new contract tests, cross-platform edge cases, CI improvements, and release checks.
 
 ## Pull request checklist

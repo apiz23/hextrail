@@ -39,13 +39,13 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
   ),
-  title: "See every agent step, token, and approval",
+  title: "See every agent step, token, and cost",
   description:
-    "100% local-first AI agent observability and a local agent monitor on SQLite. Trace Claude Code, Codex, Antigravity, Gemini CLI, SDK, and OTLP runs; gate tool calls with agentd; pair a mobile companion over Tailscale or LAN.",
+    "100% local-first flight recorder and read-only mobile monitor on SQLite. Trace Claude Code, Codex, Antigravity, Gemini CLI, OpenCode skills, SDK, and OTLP runs; keep host-side policy in agentd; monitor live status and diffs from a paired phone over Tailscale or LAN.",
   openGraph: {
-    title: "See every agent step, token, and approval",
+    title: "See every agent step, token, and cost",
     description:
-      "Local-first AI agent observability on SQLite plus agentd: a policy-gated local daemon, paired mobile companion, and home-screen widget preview. Zero accounts, zero outbound telemetry.",
+      "Local-first AI agent observability on SQLite plus agentd: a host-side policy gate, read-only phone monitor, and Phase 3 home-screen widget preview. Zero accounts, zero outbound telemetry.",
     type: "website",
     siteName: "Hextrail",
     url: "/",
@@ -54,15 +54,15 @@ export const metadata: Metadata = {
         url: "/screenshots/landing.png",
         width: 1440,
         height: 900,
-        alt: "Hextrail landing page — local-first AI agent observability and agent monitor.",
+        alt: "Hextrail landing page — local-first flight recorder and read-only agent monitor for coding agents.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "See every agent step, token, and approval",
+    title: "See every agent step, token, and cost",
     description:
-      "Local-first AI agent observability on SQLite plus agentd: a policy-gated local daemon, paired mobile companion, and home-screen widget preview.",
+      "Local-first AI agent observability on SQLite plus agentd: a host-side policy gate, read-only phone monitor, and Phase 3 home-screen widget preview.",
     images: ["/screenshots/landing.png"],
   },
 };
@@ -92,15 +92,15 @@ const SKILLS_DRIFT = [
 const STEPS = [
   {
     title: "Boot it locally",
-    body: "Run npx hextrail. The standalone server opens on 127.0.0.1:3737 and writes to ~/.hextrail/hextrail.db. Build agentd when you want live policy gates and phone approvals.",
+    body: "Run npx hextrail. The standalone server opens on 127.0.0.1:3737 and writes to ~/.hextrail/hextrail.db. Build agentd when you want host-side policy gates and a read-only phone monitor.",
   },
   {
     title: "It picks up your sessions",
-    body: "Startup sync imports Claude Code, Codex, Antigravity, and Gemini CLI logs. SKILL.md files are scanned across every provider, and agentd keeps live threads in ~/.hextrail/agentd.db.",
+    body: "Startup sync imports Claude Code, Codex, Antigravity, and Gemini CLI logs. SKILL.md files are scanned across Claude Code, Codex, Antigravity, Shared Agents, Cursor, and OpenCode, and agentd keeps live threads in ~/.hextrail/agentd.db.",
   },
   {
-    title: "Read the recorder, approve from your phone",
-    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then approve or reject a paused tool call from the paired mobile companion.",
+    title: "Read the recorder, monitor from your phone",
+    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then check live thread status and diffs read-only from the paired phone. Prompts, approvals, and interrupts stay on the host or in your coding client.",
   },
 ] as const;
 
@@ -137,10 +137,10 @@ const AGENT_SOURCES: readonly AgentSource[] = [
     logos: ["gemini"],
   },
   {
-    name: "Cursor & OpenCode",
-    detail: "SKILL.md discovery, drift diffs, and cross-provider sync.",
-    tag: "Skills",
-    logos: ["cursor", "opencode"],
+    name: "OpenCode & Cursor",
+    detail: "SKILL.md discovery, drift diffs, cross-provider sync, and daemon provider support.",
+    tag: "Skills · daemon",
+    logos: ["opencode", "cursor"],
   },
   {
     name: "Your own agents",
@@ -151,7 +151,7 @@ const AGENT_SOURCES: readonly AgentSource[] = [
   {
     name: "Agent monitor (agentd)",
     detail:
-      "Shell-supervised threads behind an allow/ask/deny policy gate, streamed to a paired phone.",
+      "Host-side allow/ask/deny policy gate with a read-only phone monitor for live status and diffs.",
     tag: "Daemon · Phase 2",
     logos: [],
   },
@@ -160,8 +160,8 @@ const AGENT_SOURCES: readonly AgentSource[] = [
 const MONITOR_FEATURES = [
   {
     icon: ShieldCheck,
-    title: "Policy gate before exec",
-    body: "allow / ask / deny rules run before a tool call, workspace containment is checked with realpath, and approvals bind to a single-use action hash.",
+    title: "Host-side policy gate before exec",
+    body: "allow / ask / deny rules run locally on the host before a tool call, workspace containment is checked with realpath, and host-approved actions bind to a single-use action hash. Decisions never leave the host.",
   },
   {
     icon: Lock,
@@ -170,13 +170,13 @@ const MONITOR_FEATURES = [
   },
   {
     icon: Smartphone,
-    title: "Phone companion MVP",
-    body: "The Expo/React Native app streams threads over WSS, shows unified mobile diffs, and gates high-risk commands behind biometric confirm.",
+    title: "Read-only phone monitor",
+    body: "The Expo/React Native app streams live thread status and unified diffs over WSS as a viewer. No prompt input, approve/reject, interrupts, or remote command execution from the phone.",
   },
   {
     icon: Bot,
     title: "Home-screen widgets preview",
-    body: "Small 2×2 and medium 4×2 layouts show approval and running counts from agentd's read-only status:read summary endpoint. Native widgets are Phase 3.",
+    body: "Small 2×2 and medium 4×2 layouts show running and host-side needs-approval counts from agentd's read-only status:read summary endpoint. Native widgets are Phase 3, next up.",
   },
 ] as const;
 
@@ -236,8 +236,8 @@ const PROMISES = [
   },
   {
     icon: Smartphone,
-    title: "Pair a phone to your daemon, not a cloud",
-    body: "agentd binds loopback by default, pins TLS SPKI from the QR payload, signs device requests with a P-256 key, and keeps code, credentials, and policy on your host.",
+    title: "Read-only phone monitor, no cloud relay",
+    body: "agentd binds loopback by default, pins TLS SPKI from the QR payload, and signs device requests with a P-256 key. The paired phone only views status and diffs; code, credentials, policy, and approvals stay on your host.",
   },
 ] as const;
 
@@ -247,7 +247,7 @@ const SOLO_FEATURES = [
   "Pure node:sqlite at ~/.hextrail/hextrail.db",
   "Automatic Claude Code, Codex & Antigravity sync",
   "Skills Hub with SKILL.md drift diff",
-  "Local agentd daemon + paired phone companion (Phase 2)",
+  "Local agentd daemon + read-only phone monitor (Phase 2)",
 ] as const;
 
 const SELF_HOSTED_FEATURES = [
@@ -256,7 +256,7 @@ const SELF_HOSTED_FEATURES = [
   "POST /api/v1/traces & OTLP/HTTP JSON",
   "SHA-256 hashed project API keys",
   "Fixed-window SQLite rate limiting",
-  "Direct phone pairing over Tailscale or LAN (no cloud relay)",
+  "Read-only phone monitor over Tailscale or LAN (no cloud relay)",
 ] as const;
 
 const FAQS = [
@@ -286,11 +286,11 @@ const FAQS = [
   },
   {
     q: "Is there a mobile app or home-screen widget?",
-    a: "Yes to the mobile MVP: the Expo/React Native companion pairs with the local agentd daemon using QR + a 4-digit SAS, streams threads and diffs over WSS, and supports biometric approve/reject. Native home-screen widgets are still a Phase 3 preview; the read-only status:read summary endpoint they will use already ships in agentd.",
+    a: "Yes to the read-only monitor MVP: the Expo/React Native companion pairs with the local agentd daemon using QR + a 4-digit SAS and streams live thread status and diffs over WSS as a viewer. It cannot send prompts, approve or reject tool calls, or interrupt runs — those stay on the host or in your coding client, like T3 Code. Native home-screen widgets are still a Phase 3 preview, next up; the read-only status:read summary endpoint they will use already ships in agentd.",
   },
   {
     q: "Does the agent monitor need a cloud relay or accounts?",
-    a: "No. agentd binds 127.0.0.1 by default and refuses non-loopback binds without an explicit flag. Remote pairing uses TLS 1.3 with SPKI pinning over direct Tailscale WireGuard (recommended) or opt-in LAN, plus DPoP-style device signing and a single-device model where re-pairing or revoking closes old sessions. There is no creator backend and no user account.",
+    a: "No. agentd binds 127.0.0.1 by default and refuses non-loopback binds without an explicit flag. Phone pairing uses TLS 1.3 with SPKI pinning over direct Tailscale WireGuard (recommended) or opt-in LAN, plus DPoP-style device signing and a single-device model where re-pairing or revoking closes old sessions. The phone is a read-only viewer; policy, approvals, and tool execution stay on the host. There is no creator backend and no user account.",
   },
 ] as const;
 
@@ -313,18 +313,19 @@ export default function LandingPage() {
         <div className="relative mx-auto max-w-6xl px-4 pb-8 sm:pb-10 md:px-6">
           <div className="hero-enter mx-auto max-w-3xl text-center">
             <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[4.1rem]">
-              See every agent step, token, and approval.
+              See every agent step, token, and cost.
             </h1>
 
             <p className="mx-auto mt-6 max-w-2xl text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-              Hextrail is a local-first flight recorder and agent monitor for AI
-              coding agents. Trace Claude Code, Codex, Antigravity, Gemini CLI,
-              and custom runs in SQLite, gate risky tool calls with the local{" "}
+              Hextrail is a local-first flight recorder and read-only monitor for
+              AI coding agents. Trace Claude Code, Codex, Antigravity, Gemini CLI,
+              OpenCode skills, and custom SDK or OTLP runs in SQLite, keep
+              host-side tool policy in the local{" "}
               <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
                 agentd
               </code>{" "}
-              daemon, and approve them from a paired phone over Tailscale or LAN
-              — with zero accounts and zero outbound telemetry.
+              daemon, and monitor live status and diffs from a paired phone over
+              Tailscale or LAN — with zero accounts and zero outbound telemetry.
             </p>
 
             <div className="mx-auto mt-9 max-w-2xl rounded-xl border border-border bg-card p-2 text-left shadow-md">
@@ -370,7 +371,7 @@ export default function LandingPage() {
 
           <div className="hero-enter mx-auto mt-8 max-w-4xl text-center">
             <p className="text-sm font-semibold tracking-tight text-foreground">
-              Reads sessions from
+              Works across your agent stack
             </p>
             <ul className="mx-auto mt-4 flex flex-wrap items-center justify-center gap-2.5">
               {PROVIDERS.map((provider) => (
@@ -401,7 +402,7 @@ export default function LandingPage() {
                 Agent monitor
               </dt>
               <dd className="mt-1 text-sm text-muted-foreground">
-                Local agentd daemon + paired phone companion.
+                Local agentd daemon + read-only phone monitor.
               </dd>
             </div>
             <div className="bg-background px-4 py-3 text-left">
@@ -461,13 +462,13 @@ export default function LandingPage() {
                 Product tour
               </p>
               <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-                One local control plane. Four views.
+                One local flight recorder. Four views.
               </h2>
             </div>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
               Real screenshots of the local dashboard, trace waterfall, and
-              Skills Hub, plus the agent monitor phone and widget preview.
-              Demo data shown.
+              Skills Hub, plus the read-only agent monitor phone and Phase 3
+              widget preview. Demo data shown.
             </p>
           </div>
 
@@ -509,22 +510,25 @@ export default function LandingPage() {
                   aria-hidden="true"
                   className="size-1.5 rounded-full bg-success"
                 />
-                Agent monitor · Phase 2 MVP
+                Agent monitor · Phase 2 monitor MVP
               </Badge>
               <h2 className="mt-5 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-                The control plane stays on your machine. The remote control
-                fits in your pocket.
+                The policy gate stays on your host. The monitor fits in your
+                pocket.
               </h2>
               <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground">
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                   agentd
                 </code>{" "}
                 is a local-first daemon that supervises coding agent threads in
-                SQLite WAL, pauses tool calls for approval under an allow / ask
-                / deny policy, and streams events to one paired phone. The phone
-                is a thin viewer and remote — code, git repos, provider
-                credentials, and policy never leave the host. No creator
-                backend, no accounts, no cloud code relay.
+                SQLite WAL, pauses risky tool calls behind a host-side allow /
+                ask / deny policy, and streams live status and diffs to one
+                paired phone. The phone is monitor-only — read-only live status
+                and diffs, with no prompt input, no approve/reject, no
+                interrupts, and no remote command execution. Code, git repos,
+                provider credentials, approvals, and policy never leave the
+                host. No creator backend, no accounts, no cloud code relay;
+                remote approvals stay in your coding client, like T3 Code.
               </p>
 
               <ul className="mt-6 space-y-3 border-t border-border pt-5 text-base text-muted-foreground">
@@ -545,7 +549,7 @@ export default function LandingPage() {
                   />
                   <span>
                     Fail closed: auth failures, unknown Host headers, any Origin
-                    header, and approval timeouts deny by default.
+                    header, and host-side policy timeouts deny by default.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -554,9 +558,19 @@ export default function LandingPage() {
                     className="mt-0.5 size-4 shrink-0 text-success"
                   />
                   <span>
-                    Single paired device: QR + 4-digit SAS confirm, DPoP-style
-                    P-256 request signing, and instant revoke that closes live
-                    WebSockets.
+                    Single paired read-only viewer: QR + 4-digit SAS confirm,
+                    DPoP-style P-256 request signing, and instant revoke that
+                    closes live WebSockets.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Phone surface is view-only: live thread status, diffs, and
+                    settings — never prompts, approvals, or interrupts.
                   </span>
                 </li>
               </ul>
@@ -593,14 +607,14 @@ node apps/daemon/dist/cli.js pair \\
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                   --unsafe-bind
                 </code>{" "}
-                plus an explicit Host allowlist. Approval sessions are confirmed
-                locally with{" "}
+                plus an explicit Host allowlist. Pairing requests are confirmed
+                locally on the host with{" "}
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                   agentd pair pending
                 </code>{" "}
                 and{" "}
                 <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  approve &lt;pairingId&gt;
+                  pair approve &lt;pairingId&gt;
                 </code>
                 .
               </p>
@@ -620,17 +634,17 @@ node apps/daemon/dist/cli.js pair \\
                   className="ml-1 size-3.5 shrink-0 text-primary"
                 />
                 <span className="truncate text-foreground">
-                  agent monitor · phone threads + home-screen widget preview
+                  agent monitor · read-only phone monitor + Phase 3 widget preview
                 </span>
               </div>
               <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px]">
-                Phase 2 MVP · widgets preview
+                Phase 2 monitor MVP · widgets preview
               </span>
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/screenshots/agent-widget.png"
-              alt="Agent monitor preview: phone thread list with Tailscale/LAN pill, home-screen widget layouts showing 1 needs approval and 2 running, and a thread detail with approve or reject bar."
+              alt="Agent monitor preview: read-only phone thread list with a Tailscale/LAN pill and view-only badges, home-screen widget layouts showing 1 needs approval and 2 running as read-only status counts, and a view-only thread detail with live status stream and diff badge — no approve/reject controls, prompt input, or interrupt button."
               width={1440}
               height={900}
               loading="lazy"
@@ -680,7 +694,9 @@ node apps/daemon/dist/cli.js pair \\
               <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 apps/mobile
               </code>
-              . Native home-screen widgets are a Phase 3 preview.
+              . Phase 2 ships the read-only phone monitor (pairing, live
+              status/diff viewer, and widget token); native home-screen widgets
+              are Phase 3, next up.
             </span>
             <a
               href={MONITOR_DESIGN_URL}
@@ -1129,8 +1145,8 @@ node apps/daemon/dist/cli.js pair \\
                     className="mt-0.5 size-4 shrink-0 text-success"
                   />
                   <span>
-                    Local daemon, TLS + DPoP pairing, and read-only widget
-                    summary for live agent control.
+                    Local host-side policy gate, TLS + DPoP pairing, and a
+                    read-only phone monitor with widget summary.
                   </span>
                 </li>
               </ul>
@@ -1153,8 +1169,8 @@ node apps/daemon/dist/cli.js pair \\
             <p className="mt-4 text-base leading-relaxed text-muted-foreground">
               Same MIT-licensed codebase, SQLite engine, and local agentd
               daemon. Start with zero authentication on your laptop, or lock
-              the dashboard behind HEXTRAIL_PASSWORD in Docker. Phone pairing
-              stays direct host-to-phone over Tailscale or LAN.
+              the dashboard behind HEXTRAIL_PASSWORD in Docker. Read-only phone
+              monitoring stays direct host-to-phone over Tailscale or LAN.
             </p>
           </div>
 
@@ -1270,7 +1286,7 @@ node apps/daemon/dist/cli.js pair \\
             </div>
             <p className="max-w-md text-base leading-relaxed text-muted-foreground">
               Whether you work on the Next.js dashboard, the agentd daemon,
-              protocol, policy, crypto, the Expo companion, or docs and
+              protocol, policy, crypto, the read-only Expo monitor, or docs and
               screenshots — issues, fixes, and pull requests are welcome.
             </p>
           </div>

@@ -65,13 +65,13 @@ const SCREENS: readonly ShowcaseScreen[] = [
     id: "monitor",
     label: "Agent monitor",
     icon: Smartphone,
-    url: "agentd · TLS 1.3 + DPoP",
-    badge: "Phase 2 MVP · widgets preview",
+    url: "agentd · TLS 1.3 + DPoP · read-only",
+    badge: "Phase 2 monitor MVP · widgets preview",
     image: "/screenshots/agent-widget.png",
-    alt: "Hextrail agent monitor preview: phone thread list with a Tailscale/LAN connection pill, medium and small home-screen widget previews showing 1 needs approval and 2 running, and a thread detail with an approve or reject approval bar.",
-    title: "Local daemon on the host. Remote control in your pocket.",
+    alt: "Hextrail agent monitor preview: read-only phone thread list with a Tailscale/LAN connection pill and view-only badges, medium and small home-screen widget previews showing 1 needs approval and 2 running as read-only status counts, and a view-only thread detail with live stream and diff badge — no approve/reject controls, prompt input, or interrupt button.",
+    title: "Local daemon on the host. Read-only monitor in your pocket.",
     description:
-      "agentd runs coding agents behind a local allow/ask/deny policy gate and streams threads to one paired phone over Tailscale or opt-in LAN. The mobile MVP is implemented; native home-screen widgets are shown as a Phase 3 preview backed by agentd's read-only summary endpoint.",
+      "agentd supervises coding agent threads behind a host-side allow/ask/deny policy gate and streams live status and diffs to one paired phone over Tailscale or opt-in LAN. The phone monitor is read-only — no prompts, approvals, interrupts, or remote command execution. Native home-screen widgets are shown as a Phase 3 preview backed by agentd's read-only summary endpoint.",
   },
 ];
 

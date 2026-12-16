@@ -11,22 +11,22 @@
 
 ![Hextrail landing page](docs/screenshots/landing.png)
 
-**100% local-first AI agent observability and a local agent monitor.** Built on Node 22+'s built-in SQLite (`node:sqlite`) — zero cloud accounts, zero external databases, zero outbound telemetry.
+**100% local-first flight recorder and read-only monitor for AI coding agents.** Built on Node 22+'s built-in SQLite (`node:sqlite`) — zero cloud accounts, zero external databases, zero outbound telemetry.
 
 Hextrail is two things that share one local-first philosophy:
 
-- **A flight recorder** for AI coding agents. It imports sessions from Claude Code, Codex, Antigravity, and Gemini CLI, accepts `@hextrail/sdk` and OpenTelemetry OTLP/HTTP JSON traces, and keeps token spend, cache hits, spans, errors, and `SKILL.md` drift in one SQLite file you can copy, back up, or delete.
-- **A local agent monitor.** `agentd` is a standalone local daemon that supervises coding agent threads, pauses risky tool calls behind an `allow / ask / deny` policy gate, and streams threads + diffs to one paired phone companion over Tailscale or opt-in LAN — with TLS 1.3 + SPKI pinning and DPoP-signed requests instead of any cloud relay.
+- **A flight recorder** for AI coding agents. It imports sessions from Claude Code, Codex, Antigravity, and Gemini CLI, accepts `@hextrail/sdk` and OpenTelemetry OTLP/HTTP JSON traces (including OpenCode and custom runtimes via SDK/OTLP), and keeps token spend, cache hits, spans, errors, and `SKILL.md` drift across Claude Code, Codex, Antigravity, Shared Agents, Cursor, and OpenCode in one SQLite file you can copy, back up, or delete.
+- **A local agent monitor.** `agentd` is a standalone local daemon that supervises coding agent threads, pauses risky tool calls behind a host-side `allow / ask / deny` policy gate, and streams live thread status + diffs read-only to one paired phone over Tailscale or opt-in LAN — with TLS 1.3 + SPKI pinning and DPoP-signed requests instead of any cloud relay. The phone is a monitor-only viewer: it never sends prompts, approves or rejects tool calls, interrupts runs, or executes remote commands. Remote approvals stay in your coding client (for example T3 Code).
 
 ## Screenshots
 
-Screenshots use demo data from a local, temporary database. The agent monitor preview includes a Phase 3 home-screen widget layout mockup; native widgets are not shipped yet.
+Screenshots use demo data from a local, temporary database. The agent monitor preview shows the read-only phone monitor (live status + diff viewer) and a Phase 3 home-screen widget layout mockup; native widgets are not shipped yet.
 
 | Dashboard overview | Trace waterfall |
 | --- | --- |
 | [![Overview](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Trace waterfall](docs/screenshots/traces.png)](docs/screenshots/traces.png) |
 
-| Skills Hub | Agent monitor (Phase 2 MVP + widget preview) |
+| Skills Hub | Agent monitor (Phase 2 read-only monitor MVP + widget preview) |
 | --- | --- |
 | [![Skills Hub](docs/screenshots/skills.png)](docs/screenshots/skills.png) | [![Agent monitor](docs/screenshots/agent-widget.png)](docs/screenshots/agent-widget.png) |
 
@@ -105,14 +105,14 @@ node apps/daemon/dist/cli.js pair \
   --url https://100.88.12.4:8443 \
   --lan https://mbp.local:8443
 
-# Host-side confirmation for the phone
+# Host-side confirmation for the phone pairing request
 node apps/daemon/dist/cli.js pair pending
 node apps/daemon/dist/cli.js pair approve <pairingId>
 node apps/daemon/dist/cli.js devices list
 node apps/daemon/dist/cli.js devices revoke <deviceId>
 ```
 
-The mobile companion is the Expo/React Native source MVP in `apps/mobile` (not yet on app stores):
+The mobile app is a read-only monitor MVP: the Expo/React Native source in `apps/mobile` (not yet on app stores) pairs with `agentd`, streams live thread status and diffs as a viewer, and has no prompt input, approve/reject, interrupt, or remote-control actions:
 
 ```bash
 pnpm --filter @hextrail/mobile test
@@ -124,7 +124,7 @@ pnpm --filter @hextrail/mobile start
 - **Provider & Token Monitor** — Automatically imports and tracks sessions, token usage (input, output, cache read/write), and estimated USD spend across **Claude Code**, **Codex**, **Antigravity**, and **Gemini CLI**, plus **OpenTelemetry OTLP/HTTP JSON** (`POST /api/v1/otlp/v1/traces`) and **`@hextrail/sdk`** (`POST /api/v1/traces`).
 - **Skills Hub** — Scans local `SKILL.md` directories across Claude Code, Codex, Antigravity, Shared Agents (`~/.agents`), Cursor, OpenCode, and the current workspace. Detects content drift and missing placements, shows diffs, supports bulk non-destructive sync (`POST /api/skills/sync`), and tracks skill usage across traces.
 - **Trace Waterfall + Diff** — Inspect multi-span execution waterfalls, latency, span attributes, error payloads, side-by-side trace diffs, and JSON exports.
-- **Agent Monitor (`agentd`)** — Local-only control plane over HTTP/WSS with SQLite WAL event storage, process-group supervision, `ShellAdapter` + `DemoAdapter`, an `allow / ask / deny` policy engine with `realpath` workspace containment, single-use action-hash approvals, secret redaction, bearer-authenticated `/api/summary` (ETag/304, read-only widget scope), TLS 1.3 + SPKI pinning, 60-second QR + 4-digit SAS pairing, P-256 DPoP-style request signing, single-device revocation, and an Expo/React Native companion MVP (pairing, thread list, live stream, diff view, biometric approve/reject, settings).
+- **Agent Monitor (`agentd`)** — Local-only host daemon over HTTP/WSS with SQLite WAL event storage, process-group supervision, `ShellAdapter` + `DemoAdapter`, and a host-side `allow / ask / deny` policy engine with `realpath` workspace containment, single-use action-hash approvals, and secret redaction. Its read-only monitoring surface adds bearer-authenticated `/api/summary` (ETag/304, read-only widget scope), TLS 1.3 + SPKI pinning, 60-second QR + 4-digit SAS pairing, P-256 DPoP-style request signing, single-device revocation, and an Expo/React Native read-only monitor MVP (pairing, thread list, live status stream, diff view, settings) — no phone prompts, approvals, interrupts, or remote control.
 - **100% Local Privacy** — All traces, spans, projects, API keys, and sync watermarks live in a single local SQLite file (`~/.hextrail/hextrail.db` or `./.hextrail/hextrail.db`) in WAL mode. `agentd` keeps its own local database at `~/.hextrail/agentd.db` (override with `--db`). Zero outbound telemetry leaves your machine.
 
 ## Agent monitor architecture & status
@@ -138,20 +138,20 @@ Design and contracts:
 Roadmap status (aligned with the design spec):
 
 - **Phase 1 — Daemon core (complete):** `@hextrail/protocol`, `@hextrail/policy`, and `agentd` loopback server; SQLite WAL store; supervisor; `ShellAdapter` + `DemoAdapter`; approval gate with expiry + fail-closed decisions; `/api/summary` with read-only widget token and ETag/304.
-- **Phase 2 — Pairing & mobile MVP (complete):** `@hextrail/crypto` (pairing payload, SPKI fingerprint, self-signed TLS material via Node only, P-256 DPoP signing/verification); `agentd` TLS server, strict Host allowlist, Origin rejection, QR exchange/poll flow, CLI `tls` + `pair` commands, DPoP nonce replay protection, instant revoke; Expo/RN companion MVP screens + pure-TS client logic with tests.
-- **Phase 3 — Home-screen widgets (next / preview):** `status:read` widget token and `GET /api/summary` already ship in `agentd`. Native WidgetKit (iOS) and Glance (Android) small/medium layouts, stale/asleep rendering, and store distribution are next.
+- **Phase 2 — Monitor MVP (complete):** `@hextrail/crypto` (pairing payload, SPKI fingerprint, self-signed TLS material via Node only, P-256 DPoP signing/verification); `agentd` TLS server, strict Host allowlist, Origin rejection, QR exchange/poll flow, CLI `tls` + `pair` commands, DPoP nonce replay protection, instant revoke; read-only Expo/RN live viewer (pairing, thread list, live status stream, diff view, settings) + pure-TS client logic with tests; read-only `status:read` widget token and `GET /api/summary` (ETag/304).
+- **Phase 3 — Home-screen widgets (in progress / next):** Native WidgetKit (iOS) and Glance (Android) small/medium layouts, stale/asleep rendering, and store distribution are next. The `status:read` widget token and `GET /api/summary` they use already ship in `agentd`; the current landing/README screenshot shows a Phase 3 layout preview.
 - **Phase 4 — Optional push & distribution (planned):** stateless wake worker (`{wake: true}` + optional AEAD), iOS Live Activities, signed releases, and CI zero-egress privacy test.
 
 Current adapter note: `agentd` ships `ShellAdapter` and `DemoAdapter`. Provider-native adapters are not implemented yet and are a good area for contributions.
 
 ### Agent monitor security model (summary)
 
-- **Fail closed:** auth failures, unreachable hosts, unknown/missing `Host` headers, any `Origin` header, and approval timeouts deny by default.
+- **Fail closed:** auth failures, unreachable hosts, unknown/missing `Host` headers, any `Origin` header, and host-side policy approval timeouts deny by default.
 - **Loopback by default:** `agentd` binds `127.0.0.1:8443`; non-loopback binds require explicit `--unsafe-bind` plus an allowed-host configuration.
 - **Direct transport only:** Tailscale WireGuard (recommended) or opt-in LAN, with TLS 1.3 and out-of-band SPKI hash pinning from the QR payload. No creator backend, accounts, or cloud code relay.
 - **Single-device pairing:** 60-second single-use pairing token, 4-digit SAS confirmation on the host, rate-limited exchange attempts, and atomic revocation of the previous device (connected sockets close with `1008`).
-- **Remote cannot widen privilege:** policy edits, workspace roots, and new pairings are initiated locally on the host. The widget token is read-only (`status:read`) and `/api/summary` is capped small and excludes raw commands, code, and file paths.
-- **Device-key signing:** paired devices sign full-scope requests and WebSocket upgrades with P-256 DPoP headers; nonce replay and stale timestamps are rejected.
+- **Read-only phone monitor:** the paired phone is view-only (live thread status, diffs, settings), with no prompt input, approve/reject, interrupts, or remote command execution. Tool approvals, policy edits, workspace roots, and new pairings stay on the host (or in the coding client). The widget token is read-only (`status:read`) and `/api/summary` is capped small and excludes raw commands, code, and file paths.
+- **Device-key signing:** paired devices sign their read-only requests and WebSocket upgrades with P-256 DPoP headers; nonce replay and stale timestamps are rejected.
 
 ## Optional self-hosted password lock
 
@@ -211,7 +211,7 @@ await hextrail.ingestTrace(payload);
 | --- | --- |
 | `apps/web` | Next.js App Router landing page + dashboard, local SQLite backend (`node:sqlite`), OTLP & trace ingestion APIs, Skills Hub |
 | `apps/daemon` | `@hextrail/daemon` / `agentd`: local-first agent monitor daemon, SQLite WAL store, supervisor + adapters, policy gate, TLS + pairing, DPoP verification, CLI |
-| `apps/mobile` | `@hextrail/mobile`: Expo/React Native companion MVP (pairing, threads, live stream/diff, biometric approvals, settings) + pure-TS client tests |
+| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP (pairing, thread list, live status stream/diff viewer, settings) + pure-TS client tests |
 | `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, and summary DTOs |
 | `packages/policy` | `allow / ask / deny` rule engine, `realpath` containment, action hashing, secret redaction, fuzz tests |
 | `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
@@ -232,7 +232,7 @@ await hextrail.ingestTrace(payload);
 | `pnpm test` | Build agent packages, then run all Vitest suites across workspace packages |
 | `pnpm --filter @hextrail/daemon build` | Compile `agentd` to `apps/daemon/dist/` |
 | `pnpm --filter @hextrail/daemon test` | Run daemon/policy/pairing integration tests |
-| `pnpm --filter @hextrail/mobile test` | Run mobile pairing/DPoP/WS/diff/approval logic tests |
+| `pnpm --filter @hextrail/mobile test` | Run mobile pairing/DPoP/WS/read-only viewer logic tests |
 | `pnpm --filter @hextrail/web test` | Run web dashboard, ingestion, skills, and auth tests |
 | `pnpm seed:traces` | Send demo traces to a local server (`--key hx_live_...`) |
 | `pnpm sync:watch` | Optional manual poller against `POST /api/sync/local` |
@@ -280,8 +280,8 @@ All environment variables are optional. See [`.env.example`](.env.example).
 - [x] OTLP/HTTP JSON receiver (`POST /api/v1/otlp/v1/traces`) and `@hextrail/sdk`
 - [x] `hextrail` CLI package (`packages/cli`) and self-hosted `Dockerfile`
 - [x] Agent monitor Phase 1: `agentd` loopback HTTP+WSS, SQLite WAL store, supervisor, shell/demo adapters, policy gate, redaction, read-only summary API
-- [x] Agent monitor Phase 2: TLS 1.3 + SPKI pinning, QR + SAS pairing, DPoP device signing, instant revoke, Expo/React Native mobile MVP
-- [ ] Agent monitor Phase 3: native home-screen widgets (WidgetKit/Glance) and stale/asleep states — layouts previewed, `GET /api/summary` endpoint already implemented
+- [x] Agent monitor Phase 2 monitor MVP: TLS 1.3 + SPKI pinning, QR + SAS pairing, DPoP-signed transport, instant revoke, read-only Expo/React Native live viewer + `status:read` widget token
+- [ ] Agent monitor Phase 3: native home-screen widgets (WidgetKit/Glance) and stale/asleep states — in progress/next; layouts previewed, `GET /api/summary` endpoint already implemented
 - [ ] Agent monitor Phase 4: optional stateless push worker (`{wake: true}`), Live Activities, signed releases, CI zero-egress test
 - [ ] Publish `hextrail` and `@hextrail/sdk` to npm (see [`docs/RELEASING.md`](docs/RELEASING.md))
 
@@ -294,7 +294,7 @@ Hextrail is MIT-licensed and developed in the open. Bug reports, docs fixes, tes
 - **Where to start:**
   - **Web UI & landing page:** `apps/web` (Next.js App Router, Tailwind tokens, shadcn/ui primitives).
   - **Daemon, policy & crypto:** `apps/daemon`, `packages/protocol`, `packages/policy`, `packages/crypto` (Node ESM + Vitest; fail-closed security behavior is mandatory).
-  - **Mobile companion:** `apps/mobile` (Expo/React Native screens + pure-TS client logic with Vitest; no native build required for tests).
+  - **Read-only mobile monitor:** `apps/mobile` (Expo/React Native screens + pure-TS client logic with Vitest; read-only viewer and widget preview only, no remote control).
   - **Docs & screenshots:** `README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/` and `apps/web/public/screenshots/` (keep demo screenshots in both places in sync).
 - **Local-first contribution rules:** do not add outbound telemetry, hosted services, or required cloud dependencies to the default path; do not commit secrets, real session logs, or personal data; preserve fail-closed auth/policy behavior and redaction guarantees; add tests for behavior changes and update the relevant contract/design docs when changing shared interfaces.
 
