@@ -4,9 +4,9 @@ Native Kotlin / Jetpack Glance source scaffold for Hextrail's **monitor-only** h
 
 ## Files
 
-- `src/main/java/dev/hextrail/mobile/widget/WidgetState.kt` — `GET /api/summary` models, `SUMMARY_STATUS_ORDER` sorting, freshness (`<2m` fresh, `2-15m` stale/paused, `>=15m` or connection refused `HOST ASLEEP`), priority hero mapping, `t3app://thread/<id>` deep link builders, lock-screen sanitizer.
-- `src/main/java/dev/hextrail/mobile/widget/SummaryRepository.kt` — `SharedPreferences` config/cache store, Android Keystore AES-256-GCM `KeystoreWidgetTokenStore`, HTTPS `GET /api/summary` client with `Authorization: Bearer <widgetToken>`, `ETag`/`If-None-Match` (`304 Not Modified`), LAN -> Tailscale fallback, `SpkiPinningSocketFactory`, and fail-closed `401`/`403` handling.
-- `src/main/java/dev/hextrail/mobile/widget/HextrailGlanceWidget.kt` — Responsive Jetpack Glance composables for Small (`2x2`) and Medium (`4x2`) layouts with per-row `t3app://thread/<id>` deep links.
+- `src/main/java/dev/hextrail/mobile/widget/WidgetState.kt` — `GET /api/summary` models (including optional aggregate `WidgetStats` + `JSONObject` parser for today's tokens/cost/cache/activity totals), `SUMMARY_STATUS_ORDER` sorting, freshness (`<2m` fresh, `2-15m` stale/paused, `>=15m` or connection refused `HOST ASLEEP`), priority hero mapping, compact stats formatters (`formatCompactTokens`, `formatUsd`, `formatPercent`), `t3app://thread/<id>` deep link builders, lock-screen sanitizer.
+- `src/main/java/dev/hextrail/mobile/widget/SummaryRepository.kt` — `SharedPreferences` config/cache store, Android Keystore AES-256-GCM `KeystoreWidgetTokenStore`, HTTPS `GET /api/summary` client (parsing optional `stats` on both fresh fetches and cached summary JSON) with `Authorization: Bearer <widgetToken>`, `ETag`/`If-None-Match` (`304 Not Modified`), LAN -> Tailscale fallback, `SpkiPinningSocketFactory`, and fail-closed `401`/`403` handling.
+- `src/main/java/dev/hextrail/mobile/widget/HextrailGlanceWidget.kt` — Responsive Jetpack Glance composables for Small (`2x2`: priority hero + compact `Today $X · Y tok` footer) and Medium (`4x2`: `Today $X · Y tok · Z% cache` stats strip above up to 3 thread rows) layouts with per-row `t3app://thread/<id>` deep links.
 - `src/main/java/dev/hextrail/mobile/widget/HextrailWidgetReceiver.kt` — `GlanceAppWidgetReceiver` scheduling/canceling periodic WorkManager refreshes.
 - `src/main/java/dev/hextrail/mobile/widget/HextrailWidgetRefreshWorker.kt` — `CoroutineWorker` polling every 15 minutes (`NetworkType.CONNECTED`) and updating all widget instances.
 - `res/xml/hextrail_widget_info.xml` — `appwidget-provider` metadata (2x2 default, horizontal resize to 4x2, 30-minute OS fallback `updatePeriodMillis`).
@@ -54,5 +54,5 @@ Follow these manual steps only if you are integrating into a custom native Andro
 ## Refresh & Lock-Screen Rules
 
 - Baseline polling runs every **15 minutes** via `WorkManager` (`PeriodicWorkRequest` + `NetworkType.CONNECTED`) with a 30-minute `updatePeriodMillis` OS fallback.
-- Sends `If-None-Match` on every request so unchanged hosts return `304 Not Modified` with an empty body.
-- Zero code snippets, file paths, or raw commands are ever displayed on the widget surface.
+- Sends `If-None-Match` on every request so unchanged hosts return `304 Not Modified` with an empty body. The daemon preserves its `< 1536` byte `/api/summary` cap (`2048`-byte client defensive cap).
+- Today stats (`WidgetStats`) are optional numeric aggregates only (muted on stale, hidden on `HOST ASLEEP` and fail-closed `PAIR REQUIRED`); zero raw prompts, code snippets, file paths, or raw commands are ever displayed on the widget surface.

@@ -115,6 +115,7 @@ private fun SmallWidgetContent(
 ) {
     val freshness = snapshot.freshness(nowMs)
     val hero = snapshot.hero(nowMs)
+    val stats = snapshot.visibleStats(nowMs)
     val topItem = if (freshness == FreshnessState.ASLEEP || freshness == FreshnessState.UNCONFIGURED) {
         null
     } else {
@@ -177,7 +178,7 @@ private fun SmallWidgetContent(
         if (topItem != null) {
             Text(
                 text = WidgetFormatting.sanitizeDisplayText(topItem.title, 48),
-                maxLines = 2,
+                maxLines = if (stats != null) 1 else 2,
                 style = TextStyle(
                     color = ColorProvider(
                         if (freshness == FreshnessState.STALE) WidgetColors.textMuted else WidgetColors.textPrimary,
@@ -199,6 +200,22 @@ private fun SmallWidgetContent(
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
+        // Today aggregate stats footer (aggregates only; no code, paths, or commands)
+        if (stats != null) {
+            Text(
+                text = WidgetFormatting.formatSmallStatsLine(stats),
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(
+                        if (freshness == FreshnessState.STALE) WidgetColors.textMuted else WidgetColors.textSecondary,
+                    ),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+            Spacer(modifier = GlanceModifier.height(2.dp))
+        }
+
         // Freshness footer
         Text(
             text = snapshot.freshnessFooter(nowMs),
@@ -219,6 +236,7 @@ private fun MediumWidgetContent(
     val freshness = snapshot.freshness(nowMs)
     val hero = snapshot.hero(nowMs)
     val counts = snapshot.summary?.counts ?: SummaryCounts()
+    val stats = snapshot.visibleStats(nowMs)
     val isMuted = freshness != FreshnessState.FRESH
     val rows = if (freshness == FreshnessState.UNCONFIGURED || freshness == FreshnessState.ASLEEP) {
         emptyList()
@@ -299,14 +317,39 @@ private fun MediumWidgetContent(
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(6.dp))
+        Spacer(modifier = GlanceModifier.height(4.dp))
         Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(WidgetColors.border),
         ) {}
-        Spacer(modifier = GlanceModifier.height(6.dp))
+        Spacer(modifier = GlanceModifier.height(4.dp))
+
+        // Today aggregate stats strip (aggregates only; no code, paths, or commands)
+        if (stats != null) {
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(WidgetColors.surface)
+                    .cornerRadius(6.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = WidgetFormatting.formatMediumStatsLine(stats),
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = ColorProvider(
+                            if (isMuted) WidgetColors.textMuted else WidgetColors.textSecondary,
+                        ),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+            }
+            Spacer(modifier = GlanceModifier.height(4.dp))
+        }
 
         if (rows.isEmpty()) {
             Spacer(modifier = GlanceModifier.defaultWeight())
@@ -336,7 +379,7 @@ private fun MediumWidgetContent(
         } else {
             rows.forEachIndexed { index, item ->
                 if (index > 0) {
-                    Spacer(modifier = GlanceModifier.height(4.dp))
+                    Spacer(modifier = GlanceModifier.height(3.dp))
                 }
                 ThreadRow(item = item, isMuted = isMuted)
             }

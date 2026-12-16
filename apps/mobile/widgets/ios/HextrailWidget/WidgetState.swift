@@ -116,17 +116,117 @@ public struct SummaryItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct SummaryStats: Codable, Equatable, Sendable {
+    public let inputTokens: Int64
+    public let outputTokens: Int64
+    public let cacheReadTokens: Int64
+    public let cacheWriteTokens: Int64
+    public let totalTokens: Int64
+    public let cacheHitRate: Double
+    public let turns: Int
+    public let reportedCostUsd: Double
+    public let estimatedCostUsd: Double
+    public let totalCostUsd: Double
+    public let toolCalls: Int
+    public let approvalRequests: Int
+    public let errors: Int
+
+    public init(
+        inputTokens: Int64 = 0,
+        outputTokens: Int64 = 0,
+        cacheReadTokens: Int64 = 0,
+        cacheWriteTokens: Int64 = 0,
+        totalTokens: Int64 = 0,
+        cacheHitRate: Double = 0,
+        turns: Int = 0,
+        reportedCostUsd: Double = 0,
+        estimatedCostUsd: Double = 0,
+        totalCostUsd: Double = 0,
+        toolCalls: Int = 0,
+        approvalRequests: Int = 0,
+        errors: Int = 0
+    ) {
+        self.inputTokens = max(0, inputTokens)
+        self.outputTokens = max(0, outputTokens)
+        self.cacheReadTokens = max(0, cacheReadTokens)
+        self.cacheWriteTokens = max(0, cacheWriteTokens)
+        self.totalTokens = max(0, totalTokens)
+        self.cacheHitRate = Self.clampUnit(cacheHitRate)
+        self.turns = max(0, turns)
+        self.reportedCostUsd = Self.clampNonNegative(reportedCostUsd)
+        self.estimatedCostUsd = Self.clampNonNegative(estimatedCostUsd)
+        self.totalCostUsd = Self.clampNonNegative(totalCostUsd)
+        self.toolCalls = max(0, toolCalls)
+        self.approvalRequests = max(0, approvalRequests)
+        self.errors = max(0, errors)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens
+        case outputTokens
+        case cacheReadTokens
+        case cacheWriteTokens
+        case totalTokens
+        case cacheHitRate
+        case turns
+        case reportedCostUsd
+        case estimatedCostUsd
+        case totalCostUsd
+        case toolCalls
+        case approvalRequests
+        case errors
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            inputTokens: try container.decodeIfPresent(Int64.self, forKey: .inputTokens) ?? 0,
+            outputTokens: try container.decodeIfPresent(Int64.self, forKey: .outputTokens) ?? 0,
+            cacheReadTokens: try container.decodeIfPresent(Int64.self, forKey: .cacheReadTokens) ?? 0,
+            cacheWriteTokens: try container.decodeIfPresent(Int64.self, forKey: .cacheWriteTokens) ?? 0,
+            totalTokens: try container.decodeIfPresent(Int64.self, forKey: .totalTokens) ?? 0,
+            cacheHitRate: try container.decodeIfPresent(Double.self, forKey: .cacheHitRate) ?? 0,
+            turns: try container.decodeIfPresent(Int.self, forKey: .turns) ?? 0,
+            reportedCostUsd: try container.decodeIfPresent(Double.self, forKey: .reportedCostUsd) ?? 0,
+            estimatedCostUsd: try container.decodeIfPresent(Double.self, forKey: .estimatedCostUsd) ?? 0,
+            totalCostUsd: try container.decodeIfPresent(Double.self, forKey: .totalCostUsd) ?? 0,
+            toolCalls: try container.decodeIfPresent(Int.self, forKey: .toolCalls) ?? 0,
+            approvalRequests: try container.decodeIfPresent(Int.self, forKey: .approvalRequests) ?? 0,
+            errors: try container.decodeIfPresent(Int.self, forKey: .errors) ?? 0
+        )
+    }
+
+    private static func clampNonNegative(_ value: Double) -> Double {
+        guard value.isFinite, value > 0 else { return 0 }
+        return value
+    }
+
+    private static func clampUnit(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, value))
+    }
+}
+
 public struct SummaryResponse: Codable, Equatable, Sendable {
     public let ts: Int64
     public let host: SummaryHost
     public let counts: SummaryCounts
     public let items: [SummaryItem]
+    /// Optional additive today stats (aggregates only, lock-screen safe).
+    public let stats: SummaryStats?
 
-    public init(ts: Int64, host: SummaryHost, counts: SummaryCounts, items: [SummaryItem]) {
+    public init(
+        ts: Int64,
+        host: SummaryHost,
+        counts: SummaryCounts,
+        items: [SummaryItem],
+        stats: SummaryStats? = nil
+    ) {
         self.ts = ts
         self.host = host
         self.counts = counts
         self.items = items
+        self.stats = stats
     }
 }
 
@@ -252,6 +352,16 @@ public struct WidgetSnapshot: Equatable, Sendable {
             return []
         }
         return WidgetFormatting.sortSummaryItems(items)
+    }
+
+    /// Returns today's aggregate stats only when the host is reachable/fresh or stale
+    /// (hidden on `HOST ASLEEP` and fail-closed `PAIR REQUIRED`).
+    public func visibleStats(at now: Date) -> SummaryStats? {
+        let state = freshness(at: now)
+        guard state == .fresh || state == .stale else {
+            return nil
+        }
+        return summary?.stats
     }
 
     public func hero(at now: Date) -> HeroDisplay {
@@ -392,6 +502,68 @@ public enum WidgetFormatting {
             return safeBranch
         }
         return "\(safeRepo) · \(safeBranch)"
+    }
+
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    /// Formats token counts compactly (e.g., `0`, `850`, `1.2K`, `45.6K`, `1.2M`, `1.5B`).
+    public static func formatCompactTokens(_ tokens: Int64) -> String {
+        let clamped = max(0, tokens)
+        if clamped < 1_000 {
+            return "\(clamped)"
+        }
+        if clamped >= 999_500_000 {
+            return formatScaled(Double(clamped) / 1_000_000_000.0, suffix: "B")
+        }
+        if clamped >= 999_500 {
+            return formatScaled(Double(clamped) / 1_000_000.0, suffix: "M")
+        }
+        return formatScaled(Double(clamped) / 1_000.0, suffix: "K")
+    }
+
+    /// Formats USD spend compactly (e.g., `$0.00`, `<$0.01`, `$0.42`, `$12.35`, `$1250`).
+    public static func formatUsd(_ usd: Double) -> String {
+        guard usd.isFinite, usd > 0 else {
+            return "$0.00"
+        }
+        if usd < 0.01 {
+            return "<$0.01"
+        }
+        if usd >= 1_000.0 {
+            return String(format: "$%.0f", locale: posixLocale, usd)
+        }
+        return String(format: "$%.2f", locale: posixLocale, usd)
+    }
+
+    /// Formats a `0..1` ratio as a whole percentage (e.g., `0%`, `68%`, `100%`).
+    public static func formatPercent(_ rate: Double) -> String {
+        guard rate.isFinite else {
+            return "0%"
+        }
+        let clamped = min(1.0, max(0.0, rate))
+        let pct = Int((clamped * 100.0).rounded())
+        return "\(pct)%"
+    }
+
+    /// Compact Small (2x2) footer stats line: `Today $0.42 · 1.2M tok`.
+    public static func formatSmallStatsLine(_ stats: SummaryStats) -> String {
+        "Today \(formatUsd(stats.totalCostUsd)) · \(formatCompactTokens(stats.totalTokens)) tok"
+    }
+
+    /// Compact Medium (4x2) stats strip: `Today $0.42 · 1.2M tok · 68% cache`.
+    public static func formatMediumStatsLine(_ stats: SummaryStats) -> String {
+        "Today \(formatUsd(stats.totalCostUsd)) · \(formatCompactTokens(stats.totalTokens)) tok · \(formatPercent(stats.cacheHitRate)) cache"
+    }
+
+    private static func formatScaled(_ value: Double, suffix: String) -> String {
+        if value >= 100.0 {
+            return String(format: "%.0f", locale: posixLocale, value) + suffix
+        }
+        let formatted = String(format: "%.1f", locale: posixLocale, value)
+        if formatted.hasSuffix(".0") {
+            return String(formatted.dropLast(2)) + suffix
+        }
+        return formatted + suffix
     }
 }
 

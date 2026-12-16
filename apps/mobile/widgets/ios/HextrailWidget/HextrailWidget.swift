@@ -52,7 +52,22 @@ public struct HextrailTimelineProvider: TimelineProvider {
                     status: .running,
                     updatedAt: Int64(now.timeIntervalSince1970 * 1000) - 30_000
                 ),
-            ]
+            ],
+            stats: SummaryStats(
+                inputTokens: 320_000,
+                outputTokens: 80_000,
+                cacheReadTokens: 740_000,
+                cacheWriteTokens: 60_000,
+                totalTokens: 1_200_000,
+                cacheHitRate: 0.68,
+                turns: 14,
+                reportedCostUsd: 0.30,
+                estimatedCostUsd: 0.12,
+                totalCostUsd: 0.42,
+                toolCalls: 28,
+                approvalRequests: 2,
+                errors: 0
+            )
         )
         return HextrailWidgetEntry(
             date: now,
@@ -192,11 +207,12 @@ private struct SmallWidgetView: View {
     var body: some View {
         let freshness = entry.snapshot.freshness(at: entry.date)
         let hero = entry.snapshot.hero(at: entry.date)
+        let stats = entry.snapshot.visibleStats(at: entry.date)
         let topItem = (freshness == .asleep || freshness == .unconfigured)
             ? nil
             : entry.snapshot.sortedItems().first
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             // Host header
             HStack(spacing: 6) {
                 Circle()
@@ -228,7 +244,7 @@ private struct SmallWidgetView: View {
                 Text(WidgetFormatting.sanitizeDisplayText(topItem.title, maxLength: 48))
                     .font(.caption.weight(.medium))
                     .foregroundColor(freshness == .stale ? WidgetPalette.textMuted : WidgetPalette.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(stats == nil ? 2 : 1)
             } else if freshness == .asleep {
                 Text("Daemon unreachable")
                     .font(.caption2)
@@ -238,11 +254,20 @@ private struct SmallWidgetView: View {
 
             Spacer(minLength: 2)
 
-            // Freshness footer
-            Text(entry.snapshot.freshnessFooter(at: entry.date))
-                .font(.caption2)
-                .foregroundColor(WidgetPalette.textMuted)
-                .lineLimit(1)
+            // Today aggregate stats + freshness footer
+            VStack(alignment: .leading, spacing: 2) {
+                if let stats {
+                    Text(WidgetFormatting.formatSmallStatsLine(stats))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(freshness == .stale ? WidgetPalette.textMuted : WidgetPalette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Text(entry.snapshot.freshnessFooter(at: entry.date))
+                    .font(.caption2)
+                    .foregroundColor(WidgetPalette.textMuted)
+                    .lineLimit(1)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -257,12 +282,13 @@ private struct MediumWidgetView: View {
         let freshness = entry.snapshot.freshness(at: entry.date)
         let hero = entry.snapshot.hero(at: entry.date)
         let counts = entry.snapshot.summary?.counts ?? .zero
+        let stats = entry.snapshot.visibleStats(at: entry.date)
         let isMuted = (freshness != .fresh)
         let rows = (freshness == .unconfigured || freshness == .asleep)
             ? []
             : Array(entry.snapshot.sortedItems().prefix(3))
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             // Host header + freshness + counts
             HStack(spacing: 6) {
                 Circle()
@@ -296,6 +322,22 @@ private struct MediumWidgetView: View {
             Divider()
                 .overlay(WidgetPalette.border)
 
+            // Today aggregate stats strip (aggregates only; no code, paths, or commands)
+            if let stats {
+                HStack(spacing: 4) {
+                    Text(WidgetFormatting.formatMediumStatsLine(stats))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(isMuted ? WidgetPalette.textMuted : WidgetPalette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(WidgetPalette.surface.opacity(0.85))
+                .cornerRadius(5)
+            }
+
             if rows.isEmpty {
                 Spacer(minLength: 2)
                 HStack {
@@ -311,14 +353,14 @@ private struct MediumWidgetView: View {
                 }
                 Spacer(minLength: 2)
             } else {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 3) {
                     ForEach(rows) { item in
                         Link(destination: WidgetDeepLinks.threadURL(id: item.id)) {
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(WidgetPalette.color(for: item.status, muted: isMuted))
                                     .frame(width: 6, height: 6)
-                                VStack(alignment: .leading, spacing: 1) {
+                                VStack(alignment: .leading, spacing: 0) {
                                     Text(WidgetFormatting.sanitizeDisplayText(item.title, maxLength: 52))
                                         .font(.caption.weight(.medium))
                                         .foregroundColor(isMuted ? WidgetPalette.textMuted : WidgetPalette.textPrimary)

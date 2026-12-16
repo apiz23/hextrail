@@ -1,6 +1,9 @@
 package dev.hextrail.mobile.widget
 
 import android.net.Uri
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Shared storage keys and constants matching `docs/agent-monitor-phase3-contract.md`.
@@ -66,11 +69,52 @@ data class SummaryItem(
     val updatedAt: Long,
 )
 
+data class WidgetStats(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+    val cacheWriteTokens: Long = 0L,
+    val totalTokens: Long = 0L,
+    val cacheHitRate: Double = 0.0,
+    val turns: Int = 0,
+    val reportedCostUsd: Double = 0.0,
+    val estimatedCostUsd: Double = 0.0,
+    val totalCostUsd: Double = 0.0,
+    val toolCalls: Int = 0,
+    val approvalRequests: Int = 0,
+    val errors: Int = 0,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject?): WidgetStats? {
+            if (obj == null) return null
+            return WidgetStats(
+                inputTokens = obj.optLong("inputTokens", 0L).coerceAtLeast(0L),
+                outputTokens = obj.optLong("outputTokens", 0L).coerceAtLeast(0L),
+                cacheReadTokens = obj.optLong("cacheReadTokens", 0L).coerceAtLeast(0L),
+                cacheWriteTokens = obj.optLong("cacheWriteTokens", 0L).coerceAtLeast(0L),
+                totalTokens = obj.optLong("totalTokens", 0L).coerceAtLeast(0L),
+                cacheHitRate = safeFiniteDouble(obj.optDouble("cacheHitRate", 0.0)).coerceIn(0.0, 1.0),
+                turns = obj.optInt("turns", 0).coerceAtLeast(0),
+                reportedCostUsd = safeFiniteDouble(obj.optDouble("reportedCostUsd", 0.0)).coerceAtLeast(0.0),
+                estimatedCostUsd = safeFiniteDouble(obj.optDouble("estimatedCostUsd", 0.0)).coerceAtLeast(0.0),
+                totalCostUsd = safeFiniteDouble(obj.optDouble("totalCostUsd", 0.0)).coerceAtLeast(0.0),
+                toolCalls = obj.optInt("toolCalls", 0).coerceAtLeast(0),
+                approvalRequests = obj.optInt("approvalRequests", 0).coerceAtLeast(0),
+                errors = obj.optInt("errors", 0).coerceAtLeast(0),
+            )
+        }
+
+        private fun safeFiniteDouble(value: Double): Double =
+            if (value.isFinite()) value else 0.0
+    }
+}
+
 data class SummaryResponse(
     val ts: Long,
     val host: SummaryHost,
     val counts: SummaryCounts,
     val items: List<SummaryItem>,
+    val stats: WidgetStats? = null,
 )
 
 object FreshnessThresholds {
@@ -134,6 +178,18 @@ data class WidgetSnapshot(
         if (authRequired) return emptyList()
         val items = summary?.items ?: return emptyList()
         return WidgetFormatting.sortSummaryItems(items)
+    }
+
+    /**
+     * Returns today's aggregate stats only when the host is reachable/fresh or stale
+     * (hidden on `HOST ASLEEP` and fail-closed `PAIR REQUIRED`).
+     */
+    fun visibleStats(nowMs: Long): WidgetStats? {
+        val state = freshness(nowMs)
+        if (state != FreshnessState.FRESH && state != FreshnessState.STALE) {
+            return null
+        }
+        return summary?.stats
     }
 
     fun hero(nowMs: Long): HeroDisplay {
@@ -282,6 +338,61 @@ object WidgetFormatting {
             safeRepo.isEmpty() -> safeBranch
             else -> "$safeRepo · $safeBranch"
         }
+    }
+
+    /** Formats token counts compactly (e.g., `0`, `850`, `1.2K`, `45.6K`, `1.2M`, `1.5B`). */
+    fun formatCompactTokens(tokens: Long): String {
+        val clamped = tokens.coerceAtLeast(0L)
+        if (clamped < 1_000L) {
+            return clamped.toString()
+        }
+        if (clamped >= 999_500_000L) {
+            return formatScaled(clamped.toDouble() / 1_000_000_000.0, "B")
+        }
+        if (clamped >= 999_500L) {
+            return formatScaled(clamped.toDouble() / 1_000_000.0, "M")
+        }
+        return formatScaled(clamped.toDouble() / 1_000.0, "K")
+    }
+
+    /** Formats USD spend compactly (e.g., `$0.00`, `<$0.01`, `$0.42`, `$12.35`, `$1250`). */
+    fun formatUsd(usd: Double): String {
+        if (!usd.isFinite() || usd <= 0.0) {
+            return "$0.00"
+        }
+        if (usd < 0.01) {
+            return "<$0.01"
+        }
+        if (usd >= 1_000.0) {
+            return String.format(Locale.US, "$%.0f", usd)
+        }
+        return String.format(Locale.US, "$%.2f", usd)
+    }
+
+    /** Formats a `0..1` ratio as a whole percentage (e.g., `0%`, `68%`, `100%`). */
+    fun formatPercent(rate: Double): String {
+        if (!rate.isFinite()) {
+            return "0%"
+        }
+        val clamped = rate.coerceIn(0.0, 1.0)
+        return "${(clamped * 100.0).roundToInt()}%"
+    }
+
+    /** Compact Small (2x2) footer stats line: `Today $0.42 · 1.2M tok`. */
+    fun formatSmallStatsLine(stats: WidgetStats): String =
+        "Today ${formatUsd(stats.totalCostUsd)} · ${formatCompactTokens(stats.totalTokens)} tok"
+
+    /** Compact Medium (4x2) stats strip: `Today $0.42 · 1.2M tok · 68% cache`. */
+    fun formatMediumStatsLine(stats: WidgetStats): String =
+        "Today ${formatUsd(stats.totalCostUsd)} · ${formatCompactTokens(stats.totalTokens)} tok · ${formatPercent(stats.cacheHitRate)} cache"
+
+    private fun formatScaled(value: Double, suffix: String): String {
+        if (value >= 100.0) {
+            return String.format(Locale.US, "%.0f%s", value, suffix)
+        }
+        val formatted = String.format(Locale.US, "%.1f", value)
+        val trimmed = if (formatted.endsWith(".0")) formatted.dropLast(2) else formatted
+        return "$trimmed$suffix"
     }
 }
 

@@ -2,13 +2,13 @@
 
 Native **monitor-only** home screen widget source scaffolds for iOS (WidgetKit / SwiftUI), iOS Live Activities (ActivityKit / Dynamic Island), and Android (Jetpack Glance / Kotlin), paired with the autolinked local Expo bridge module [`apps/mobile/modules/hextrail-widget-bridge`](../modules/hextrail-widget-bridge/README.md).
 
-For the full pinned Phase 3 specification, see [docs/agent-monitor-phase3-contract.md](../../../docs/agent-monitor-phase3-contract.md).
+For the full pinned Phase 3 specification, see [docs/agent-monitor-phase3-contract.md](../../../docs/agent-monitor-phase3-contract.md), and for the read-only stats contract, see [docs/agent-monitor-stats-contract.md](../../../docs/agent-monitor-stats-contract.md).
 
 ## Monitor-Only Guardrails
 
-- **Read-only surface:** Home screen widgets display host online state, status counts, and redacted thread summaries (`title`, `repo` basename, `branch`, `status`). Live Activities are even stricter and display **only** sanitized `hostName`, `hostOnline` / freshness state, and aggregate status counts. No prompt sending, tool approvals/rejections, or thread interrupts exist on the phone, widget, or Live Activity.
-- **Lock-screen safe:** Zero code snippets, filesystem paths, or raw shell commands appear in `/api/summary`, on widget views, or in `HextrailLiveActivityAttributes`. Live Activities additionally omit thread titles, repo/branch names, raw prompts, and auth tokens.
-- **Scoped auth & fail closed:** Uses only the `status:read` `widgetToken` issued during pairing (`Authorization: Bearer <widgetToken>`). Missing token or HTTP `401`/`403` clears cached summary items and renders `PAIR REQUIRED` (and ends any active Live Activity on revoke/sign-out).
+- **Read-only surface:** Home screen widgets display host online state, status counts, optional aggregate today usage totals (`stats`), and redacted thread summaries (`title`, `repo` basename, `branch`, `status`). Live Activities are even stricter and display **only** sanitized `hostName`, `hostOnline` / freshness state, and aggregate status counts. No prompt sending, tool approvals/rejections, or thread interrupts exist on the phone, widget, or Live Activity.
+- **Lock-screen safe:** Zero raw prompts, code snippets, filesystem paths, or raw shell commands appear in `/api/summary`, on widget views, or in `HextrailLiveActivityAttributes`. The optional `stats` object carries numeric aggregates only (no provider/model/tool breakdowns). Live Activities additionally omit thread titles, repo/branch names, raw prompts, and auth tokens.
+- **Scoped auth & fail closed:** Uses only the `status:read` `widgetToken` issued during pairing (`Authorization: Bearer <widgetToken>`). Missing token or HTTP `401`/`403` clears cached summary items (including cached `stats`) and renders `PAIR REQUIRED` (and ends any active Live Activity on revoke/sign-out).
 
 ## Directory Layout
 
@@ -51,9 +51,14 @@ apps/mobile/
 
 ### `GET /api/summary`
 - **Auth:** `Authorization: Bearer <widgetToken>` (`status:read`, bearer-only, no `Origin` header).
-- **Caching:** `ETag` + `If-None-Match` -> `304 Not Modified` (updates `lastFetchedAtMs` without re-sending JSON).
-- **Size:** Daemon enforces `< 1536` bytes (`MAX_SUMMARY_BYTES`); clients enforce a `2048`-byte defensive cap.
+- **Caching:** `ETag` + `If-None-Match` -> `304 Not Modified` (updates `lastFetchedAtMs` without re-sending JSON). The ETag hash includes `host`, `counts`, `items`, and `stats` so token/cost updates invalidate cached widgets.
+- **Size:** Daemon enforces `< 1536` bytes (`MAX_SUMMARY_BYTES`, trimming `items` from the end first while keeping compact `stats`); clients enforce a `2048`-byte defensive cap.
 - **Sort order:** `waiting_approval` > `running` > `error` > `idle` > `interrupted` > `archived`, tie-break `updatedAt` desc.
+- **Optional `stats` (`StatsTotals`, rolling 24h "today" aggregates):**
+  - Additive and optional for backward compatibility (when omitted or `null`, widgets fall back cleanly to the status-only layout).
+  - Numeric aggregate fields only: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `totalTokens`, `cacheHitRate` (`0..1`), `turns`, `reportedCostUsd`, `estimatedCostUsd`, `totalCostUsd`, `toolCalls`, `approvalRequests`, `errors`.
+  - **Privacy semantics:** Aggregates only — never includes raw prompts, code snippets, file paths, raw commands, or per-provider/model/tool breakdowns.
+  - **Widget display:** Small (`2x2`) renders a compact stats footer (`Today $0.42 · 1.2M tok`) above the freshness timestamp; Medium (`4x2`) renders a stats strip (`Today $0.42 · 1.2M tok · 68% cache`) above up to 3 thread rows. Both mute on `Stale` (`2–15 min`) and hide on `HOST ASLEEP` and fail-closed `PAIR REQUIRED`.
 
 ### Priority Hero (Small 2x2) & Freshness Rules
 

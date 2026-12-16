@@ -449,7 +449,8 @@ class SummaryRepository(
                 ),
             )
         }
-        return SummaryResponse(ts = ts, host = host, counts = counts, items = items)
+        val stats = WidgetStats.fromJson(root.optJSONObject("stats"))
+        return SummaryResponse(ts = ts, host = host, counts = counts, items = items, stats = stats)
     }
 
     companion object {
