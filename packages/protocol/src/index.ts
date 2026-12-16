@@ -45,6 +45,14 @@ export type {
   WsServerFrame,
   SummaryItem,
   SummaryResponse,
+  StatsTokenFields,
+  StatsTotals,
+  StatsProviderRow,
+  StatsModelRow,
+  StatsDailyRow,
+  StatsToolRow,
+  StatsStatusCounts,
+  StatsResponse,
 } from './types.js';
 
 export { ProtocolParseError, isProtocolParseError } from './errors.js';
@@ -82,6 +90,14 @@ export {
   summaryCountsSchema,
   summaryItemSchema,
   summaryResponseSchema,
+  statsTokenFieldsSchema,
+  statsTotalsSchema,
+  statsProviderRowSchema,
+  statsModelRowSchema,
+  statsDailyRowSchema,
+  statsToolRowSchema,
+  statsStatusCountsSchema,
+  statsResponseSchema,
 } from './schemas.js';
 
 export {
@@ -114,6 +130,14 @@ export {
   isWsServerFrame,
   isSummaryItem,
   isSummaryResponse,
+  isStatsTokenFields,
+  isStatsTotals,
+  isStatsProviderRow,
+  isStatsModelRow,
+  isStatsDailyRow,
+  isStatsToolRow,
+  isStatsStatusCounts,
+  isStatsResponse,
 } from './guards.js';
 
 export {
@@ -123,6 +147,8 @@ export {
   parseWsServerFrameJson,
   parseSummaryResponse,
   parseSummaryResponseJson,
+  parseStatsResponse,
+  parseStatsResponseJson,
   parseThreadRow,
   parseEventRow,
   parseApprovalRow,
@@ -134,6 +160,7 @@ export {
   safeParseWsClientFrame,
   safeParseWsServerFrame,
   safeParseSummaryResponse,
+  safeParseStatsResponse,
   serializeWsFrame,
 } from './parse.js';
 export type { ParseResult } from './parse.js';

@@ -238,4 +238,67 @@ export interface SummaryResponse {
   host: { name: string; online: boolean };
   counts: { waitingApproval: number; running: number; error: number; idle: number };
   items: SummaryItem[];
+  /** Optional additive today stats (aggregates only, lock-screen safe). */
+  stats?: StatsTotals;
+}
+
+/* ---------- Read-only stats monitoring ---------- */
+
+export interface StatsTokenFields {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  cacheHitRate: number;
+  turns: number;
+  reportedCostUsd: number;
+  estimatedCostUsd: number;
+  totalCostUsd: number;
+}
+
+export interface StatsTotals extends StatsTokenFields {
+  toolCalls: number;
+  approvalRequests: number;
+  errors: number;
+}
+
+export interface StatsProviderRow extends StatsTokenFields {
+  provider: Provider;
+}
+
+export interface StatsModelRow extends StatsTokenFields {
+  provider: Provider;
+  model: string;
+}
+
+export interface StatsDailyRow extends StatsTokenFields {
+  /** UTC calendar day, YYYY-MM-DD. */
+  day: string;
+}
+
+export interface StatsToolRow {
+  tool: string;
+  calls: number;
+  errors: number;
+}
+
+export interface StatsStatusCounts {
+  waitingApproval: number;
+  running: number;
+  error: number;
+  idle: number;
+}
+
+export interface StatsResponse {
+  ts: number;
+  windowDays: number;
+  windowStart: number;
+  totals: StatsTotals;
+  statusCounts: StatsStatusCounts;
+  byProvider: StatsProviderRow[];
+  byModel: StatsModelRow[];
+  byTool: StatsToolRow[];
+  daily: StatsDailyRow[];
+  unpricedModels: string[];
 }

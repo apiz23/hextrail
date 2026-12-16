@@ -24,6 +24,14 @@ import {
   type ResolveApprovalFrame,
   type SendPromptFrame,
   type ServerEventFrame,
+  type StatsDailyRow,
+  type StatsModelRow,
+  type StatsProviderRow,
+  type StatsResponse,
+  type StatsStatusCounts,
+  type StatsTokenFields,
+  type StatsToolRow,
+  type StatsTotals,
   type SummaryItem,
   type SummaryResponse,
   type ThreadRow,
@@ -235,9 +243,73 @@ export const summaryItemSchema = z.object({
   updatedAt: nonNegativeInt,
 }) satisfies z.ZodType<SummaryItem>;
 
+/* ---------- Read-only stats monitoring schemas ---------- */
+
+const nonNegativeNumber = z.number().nonnegative();
+const nonNegativeUsd = z.number().nonnegative();
+
+export const statsTokenFieldsSchema = z.object({
+  inputTokens: nonNegativeInt,
+  outputTokens: nonNegativeInt,
+  cacheReadTokens: nonNegativeInt,
+  cacheWriteTokens: nonNegativeInt,
+  totalTokens: nonNegativeInt,
+  cacheHitRate: z.number().min(0).max(1),
+  turns: nonNegativeInt,
+  reportedCostUsd: nonNegativeUsd,
+  estimatedCostUsd: nonNegativeUsd,
+  totalCostUsd: nonNegativeUsd,
+}) satisfies z.ZodType<StatsTokenFields>;
+
+export const statsTotalsSchema = statsTokenFieldsSchema.extend({
+  toolCalls: nonNegativeInt,
+  approvalRequests: nonNegativeInt,
+  errors: nonNegativeInt,
+}) satisfies z.ZodType<StatsTotals>;
+
+export const statsProviderRowSchema = statsTokenFieldsSchema.extend({
+  provider: providerSchema,
+}) satisfies z.ZodType<StatsProviderRow>;
+
+export const statsModelRowSchema = statsTokenFieldsSchema.extend({
+  provider: providerSchema,
+  model: nonEmptyString,
+}) satisfies z.ZodType<StatsModelRow>;
+
+export const statsDailyRowSchema = statsTokenFieldsSchema.extend({
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+}) satisfies z.ZodType<StatsDailyRow>;
+
+export const statsToolRowSchema = z.object({
+  tool: nonEmptyString,
+  calls: nonNegativeInt,
+  errors: nonNegativeInt,
+}) satisfies z.ZodType<StatsToolRow>;
+
+export const statsStatusCountsSchema = z.object({
+  waitingApproval: nonNegativeInt,
+  running: nonNegativeInt,
+  error: nonNegativeInt,
+  idle: nonNegativeInt,
+}) satisfies z.ZodType<StatsStatusCounts>;
+
+export const statsResponseSchema = z.object({
+  ts: nonNegativeInt,
+  windowDays: z.number().int().min(1).max(30),
+  windowStart: nonNegativeInt,
+  totals: statsTotalsSchema,
+  statusCounts: statsStatusCountsSchema,
+  byProvider: z.array(statsProviderRowSchema),
+  byModel: z.array(statsModelRowSchema),
+  byTool: z.array(statsToolRowSchema),
+  daily: z.array(statsDailyRowSchema),
+  unpricedModels: z.array(nonEmptyString),
+}) satisfies z.ZodType<StatsResponse>;
+
 export const summaryResponseSchema = z.object({
   ts: nonNegativeInt,
   host: summaryHostSchema,
   counts: summaryCountsSchema,
   items: z.array(summaryItemSchema),
+  stats: statsTotalsSchema.optional(),
 }) satisfies z.ZodType<SummaryResponse>;

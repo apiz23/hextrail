@@ -8,6 +8,7 @@ import {
   pairExchangeResponseSchema,
   pairPollRequestSchema,
   pairPollResponseSchema,
+  statsResponseSchema,
   summaryResponseSchema,
   threadRowSchema,
   wsClientFrameSchema,
@@ -21,6 +22,7 @@ import type {
   PairExchangeResponse,
   PairPollRequest,
   PairPollResponse,
+  StatsResponse,
   SummaryResponse,
   ThreadRow,
   WsClientFrame,
@@ -105,6 +107,14 @@ export function parseSummaryResponseJson(raw: string): SummaryResponse {
   return parseSummaryResponse(decodeJson('SummaryResponse', raw));
 }
 
+export function parseStatsResponse(input: unknown): StatsResponse {
+  return parseWithSchema(statsResponseSchema, 'StatsResponse', input);
+}
+
+export function parseStatsResponseJson(raw: string): StatsResponse {
+  return parseStatsResponse(decodeJson('StatsResponse', raw));
+}
+
 export function parseThreadRow(input: unknown): ThreadRow {
   return parseWithSchema(threadRowSchema, 'ThreadRow', input);
 }
@@ -149,6 +159,10 @@ export function safeParseWsServerFrame(input: unknown): ParseResult<WsServerFram
 
 export function safeParseSummaryResponse(input: unknown): ParseResult<SummaryResponse> {
   return safeParseWithSchema(summaryResponseSchema, 'SummaryResponse', input);
+}
+
+export function safeParseStatsResponse(input: unknown): ParseResult<StatsResponse> {
+  return safeParseWithSchema(statsResponseSchema, 'StatsResponse', input);
 }
 
 /* ---------- Serialization ---------- */

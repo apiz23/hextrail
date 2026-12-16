@@ -22,6 +22,14 @@ import {
   riskLevelSchema,
   sendPromptFrameSchema,
   serverEventFrameSchema,
+  statsDailyRowSchema,
+  statsModelRowSchema,
+  statsProviderRowSchema,
+  statsResponseSchema,
+  statsStatusCountsSchema,
+  statsTokenFieldsSchema,
+  statsToolRowSchema,
+  statsTotalsSchema,
   summaryItemSchema,
   summaryResponseSchema,
   threadRowSchema,
@@ -53,6 +61,14 @@ import type {
   RiskLevel,
   SendPromptFrame,
   ServerEventFrame,
+  StatsDailyRow,
+  StatsModelRow,
+  StatsProviderRow,
+  StatsResponse,
+  StatsStatusCounts,
+  StatsTokenFields,
+  StatsToolRow,
+  StatsTotals,
   SummaryItem,
   SummaryResponse,
   ThreadRow,
@@ -175,4 +191,36 @@ export function isSummaryItem(value: unknown): value is SummaryItem {
 
 export function isSummaryResponse(value: unknown): value is SummaryResponse {
   return summaryResponseSchema.safeParse(value).success;
+}
+
+export function isStatsTokenFields(value: unknown): value is StatsTokenFields {
+  return statsTokenFieldsSchema.safeParse(value).success;
+}
+
+export function isStatsTotals(value: unknown): value is StatsTotals {
+  return statsTotalsSchema.safeParse(value).success;
+}
+
+export function isStatsProviderRow(value: unknown): value is StatsProviderRow {
+  return statsProviderRowSchema.safeParse(value).success;
+}
+
+export function isStatsModelRow(value: unknown): value is StatsModelRow {
+  return statsModelRowSchema.safeParse(value).success;
+}
+
+export function isStatsDailyRow(value: unknown): value is StatsDailyRow {
+  return statsDailyRowSchema.safeParse(value).success;
+}
+
+export function isStatsToolRow(value: unknown): value is StatsToolRow {
+  return statsToolRowSchema.safeParse(value).success;
+}
+
+export function isStatsStatusCounts(value: unknown): value is StatsStatusCounts {
+  return statsStatusCountsSchema.safeParse(value).success;
+}
+
+export function isStatsResponse(value: unknown): value is StatsResponse {
+  return statsResponseSchema.safeParse(value).success;
 }
