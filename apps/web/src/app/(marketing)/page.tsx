@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
+  BarChart3,
   BookOpen,
   Bot,
   Check,
@@ -34,6 +35,7 @@ const REPO_URL = "https://github.com/apiz23/hextrail";
 const CONTRIBUTING_URL = `${REPO_URL}/blob/main/CONTRIBUTING.md`;
 const GOOD_FIRST_ISSUES_URL = `${REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22`;
 const MONITOR_DESIGN_URL = `${REPO_URL}/blob/main/docs/agent-monitor-design.md`;
+const STATS_CONTRACT_URL = `${REPO_URL}/blob/main/docs/agent-monitor-stats-contract.md`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(
@@ -41,11 +43,11 @@ export const metadata: Metadata = {
   ),
   title: "See every agent step, token, and cost",
   description:
-    "100% local-first flight recorder and read-only mobile monitor on SQLite. Trace Claude Code, Codex, Antigravity, Gemini CLI, OpenCode skills, SDK, and OTLP runs; keep host-side policy in agentd; monitor live status and diffs from a paired phone over Tailscale or LAN.",
+    "100% local-first flight recorder and read-only mobile monitor on SQLite. Trace Claude Code, Codex, Antigravity, Gemini CLI, OpenCode skills, SDK, and OTLP runs; keep host-side policy in agentd; monitor live status, diffs, and local token/cache/USD stats from a paired phone over Tailscale or LAN.",
   openGraph: {
     title: "See every agent step, token, and cost",
     description:
-      "Local-first AI agent observability on SQLite plus agentd: a host-side policy gate, read-only phone monitor, and Phase 3 home-screen widget preview. Zero accounts, zero outbound telemetry.",
+      "Local-first AI agent observability on SQLite plus agentd: host-side policy gate, read-only stats + status/diff phone monitor, and Phase 3 home-screen widget stats preview. Zero accounts, zero outbound telemetry.",
     type: "website",
     siteName: "Hextrail",
     url: "/",
@@ -62,7 +64,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "See every agent step, token, and cost",
     description:
-      "Local-first AI agent observability on SQLite plus agentd: a host-side policy gate, read-only phone monitor, and Phase 3 home-screen widget preview.",
+      "Local-first AI agent observability on SQLite plus agentd: a host-side policy gate, Stats-first read-only phone monitor, and Phase 3 home-screen widget stats preview.",
     images: ["/screenshots/landing.png"],
   },
 };
@@ -89,6 +91,13 @@ const SKILLS_DRIFT = [
   { skill: "sqlite-perf", claude: "synced", codex: "synced", antigravity: "synced", tokens: "690" },
 ] as const;
 
+const STATS_HIGHLIGHTS = [
+  { label: "Est. spend", value: "$0.42", detail: "today · reported + estimated" },
+  { label: "Tokens", value: "1.8M", detail: "620K in · 140K out" },
+  { label: "Cache hit", value: "68%", detail: "980K cache read" },
+  { label: "Turns", value: "14", detail: "46 tools · 0 errors" },
+] as const;
+
 const STEPS = [
   {
     title: "Boot it locally",
@@ -99,8 +108,8 @@ const STEPS = [
     body: "Startup sync imports Claude Code, Codex, Antigravity, and Gemini CLI logs. SKILL.md files are scanned across Claude Code, Codex, Antigravity, Shared Agents, Cursor, and OpenCode, and agentd keeps live threads in ~/.hextrail/agentd.db.",
   },
   {
-    title: "Read the recorder, monitor from your phone",
-    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then check live thread status and diffs read-only from the paired phone. Prompts, approvals, and interrupts stay on the host or in your coding client.",
+    title: "Read the recorder, monitor stats from your phone",
+    body: "Inspect span waterfalls, token spend, cache hits, runaway loops, failures, and skill drift — then check today's spend, tokens, cache, tools, and errors plus live thread status and diffs read-only from the paired phone. Prompts, approvals, and interrupts stay on the host or in your coding client.",
   },
 ] as const;
 
@@ -151,8 +160,8 @@ const AGENT_SOURCES: readonly AgentSource[] = [
   {
     name: "Agent monitor (agentd)",
     detail:
-      "Host-side allow/ask/deny policy gate with a read-only phone monitor for live status and diffs.",
-    tag: "Daemon · Phase 2",
+      "Host-side allow/ask/deny policy gate, local read-only token/cost/error stats, and a Stats-first phone monitor for status and diffs.",
+    tag: "Daemon · Stats · read-only",
     logos: [],
   },
 ];
@@ -166,17 +175,17 @@ const MONITOR_FEATURES = [
   {
     icon: Lock,
     title: "Pair once, revoke instantly",
-    body: "A 60-second single-use QR payload plus a 4-digit SAS confirmation pairs one phone. TLS 1.3 SPKI pinning and DPoP-signed requests replace any cloud relay.",
+    body: "A 60-second single-use QR payload plus a 4-digit SAS confirmation pairs one phone. TLS 1.3 SPKI pinning and P-256 DPoP-signed requests replace any cloud relay.",
   },
   {
     icon: Smartphone,
-    title: "Read-only phone monitor",
-    body: "The Expo/React Native app streams live thread status and unified diffs over WSS as a viewer. No prompt input, approve/reject, interrupts, or remote command execution from the phone.",
+    title: "Stats-first, read-only phone monitor",
+    body: "After pairing, the unlocked phone lands on a Stats home: Today / 7d / 30d token, cache, USD, turn, tool, and error cards, provider/model bars, and a daily mini chart. GET /api/stats requires full-scope bearer + DPoP. Threads and diffs stay view-only — no prompts, approve/reject, interrupts, or remote commands.",
   },
   {
     icon: Bot,
-    title: "Home-screen widgets preview",
-    body: "Small 2×2 and medium 4×2 layouts show running and host-side needs-approval counts from agentd's read-only status:read summary endpoint. Native widgets are Phase 3, next up.",
+    title: "Widgets with today's stats (preview)",
+    body: "Small 2×2 and medium 4×2 layouts show running and needs-approval counts plus compact today aggregates like Today $0.42 · 1.8M tok · 68% cache from agentd's read-only status:read /api/summary. Lock-screen safe, aggregates only. Widget code + tests are done; native Xcode/Gradle build is next.",
   },
 ] as const;
 
@@ -237,7 +246,7 @@ const PROMISES = [
   {
     icon: Smartphone,
     title: "Read-only phone monitor, no cloud relay",
-    body: "agentd binds loopback by default, pins TLS SPKI from the QR payload, and signs device requests with a P-256 key. The paired phone only views status and diffs; code, credentials, policy, and approvals stay on your host.",
+    body: "agentd binds loopback by default, pins TLS SPKI from the QR payload, and signs device requests with a P-256 key. The paired phone views local Stats (tokens, cache, USD, tools, errors) plus status and diffs; GET /api/stats is aggregates only with full-scope bearer + DPoP, and widget summaries stay status:read and compact. Code, credentials, policy, and approvals stay on your host.",
   },
 ] as const;
 
@@ -247,7 +256,7 @@ const SOLO_FEATURES = [
   "Pure node:sqlite at ~/.hextrail/hextrail.db",
   "Automatic Claude Code, Codex & Antigravity sync",
   "Skills Hub with SKILL.md drift diff",
-  "Local agentd daemon + read-only phone monitor (Phase 2)",
+  "Local agentd daemon + Stats-first read-only phone monitor",
 ] as const;
 
 const SELF_HOSTED_FEATURES = [
@@ -256,7 +265,7 @@ const SELF_HOSTED_FEATURES = [
   "POST /api/v1/traces & OTLP/HTTP JSON",
   "SHA-256 hashed project API keys",
   "Fixed-window SQLite rate limiting",
-  "Read-only phone monitor over Tailscale or LAN (no cloud relay)",
+  "Read-only stats + phone monitor over Tailscale or LAN (no cloud relay)",
 ] as const;
 
 const FAQS = [
@@ -286,7 +295,11 @@ const FAQS = [
   },
   {
     q: "Is there a mobile app or home-screen widget?",
-    a: "Yes to the read-only monitor MVP: the Expo/React Native companion pairs with the local agentd daemon using QR + a 4-digit SAS and streams live thread status and diffs over WSS as a viewer. It cannot send prompts, approve or reject tool calls, or interrupt runs — those stay on the host or in your coding client, like T3 Code. Native home-screen widgets are still a Phase 3 preview, next up; the read-only status:read summary endpoint they will use already ships in agentd.",
+    a: "Yes, both are monitor-only. The Expo/React Native companion pairs with the local agentd daemon using QR + a 4-digit SAS and lands on a Stats-first home: Today / 7d / 30d cards for estimated USD spend, tokens, cache hit rate, and turns, plus token breakdown, provider bars, model rows, a daily mini chart, and top tools. Threads and diffs remain read-only views. It cannot send prompts, approve or reject tool calls, or interrupt runs — those stay on the host or in your coding client, like T3 Code. Widget and Live Activities code + tests are implemented, with widget layouts showing today's compact stats aggregates from the read-only status:read /api/summary endpoint; native Xcode/Gradle builds are still pending.",
+  },
+  {
+    q: "What do the phone stats include — and exclude?",
+    a: "GET /api/stats?days=1..30 is available only to the unlocked paired device using its full-scope bearer token plus P-256 DPoP signing; widget tokens get 403. It aggregates token counts (input, output, cache read/write), cache hit rate, turns, tool calls, approval requests, errors, reported/estimated USD spend, and provider/model/daily breakdowns locally from agentd's SQLite WAL with no outbound calls. It returns strictly aggregate numbers — no prompts, code, file paths, raw commands, tool arguments, or secrets. Widgets receive only today's compact stats totals through /api/summary, which stays under 1.5 KB and lock-screen safe.",
   },
   {
     q: "Does the agent monitor need a cloud relay or accounts?",
@@ -324,8 +337,9 @@ export default function LandingPage() {
               <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
                 agentd
               </code>{" "}
-              daemon, and monitor live status and diffs from a paired phone over
-              Tailscale or LAN — with zero accounts and zero outbound telemetry.
+              daemon, and monitor local token/cache/USD stats plus live status
+              and diffs from a paired phone over Tailscale or LAN — with zero
+              accounts and zero outbound telemetry.
             </p>
 
             <div className="mx-auto mt-9 max-w-2xl rounded-xl border border-border bg-card p-2 text-left shadow-md">
@@ -402,7 +416,7 @@ export default function LandingPage() {
                 Agent monitor
               </dt>
               <dd className="mt-1 text-sm text-muted-foreground">
-                Local agentd daemon + read-only phone monitor.
+                Local agentd daemon + read-only stats &amp; status phone monitor.
               </dd>
             </div>
             <div className="bg-background px-4 py-3 text-left">
@@ -462,13 +476,13 @@ export default function LandingPage() {
                 Product tour
               </p>
               <h2 className="mt-2 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-                One local flight recorder. Four views.
+                One local flight recorder. Five views.
               </h2>
             </div>
             <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
               Real screenshots of the local dashboard, trace waterfall, and
-              Skills Hub, plus the read-only agent monitor phone and Phase 3
-              widget preview. Demo data shown.
+              Skills Hub, plus the read-only agent monitor Stats-first phone,
+              thread list, and Phase 3 widget stats preview. Demo data shown.
             </p>
           </div>
 
@@ -510,7 +524,7 @@ export default function LandingPage() {
                   aria-hidden="true"
                   className="size-1.5 rounded-full bg-success"
                 />
-                Agent monitor · Phase 2 monitor MVP
+                Agent monitor · read-only stats + phone monitor
               </Badge>
               <h2 className="mt-5 max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
                 The policy gate stays on your host. The monitor fits in your
@@ -522,13 +536,15 @@ export default function LandingPage() {
                 </code>{" "}
                 is a local-first daemon that supervises coding agent threads in
                 SQLite WAL, pauses risky tool calls behind a host-side allow /
-                ask / deny policy, and streams live status and diffs to one
-                paired phone. The phone is monitor-only — read-only live status
-                and diffs, with no prompt input, no approve/reject, no
+                ask / deny policy, aggregates local read-only stats, and streams
+                live status and diffs to one paired phone. The phone is
+                monitor-only — a Stats-first home (Today / 7d / 30d tokens,
+                cache, USD spend, turns, tools, errors) plus read-only status,
+                diffs, and settings, with no prompt input, no approve/reject, no
                 interrupts, and no remote command execution. Code, git repos,
                 provider credentials, approvals, and policy never leave the
-                host. No creator backend, no accounts, no cloud code relay;
-                remote approvals stay in your coding client, like T3 Code.
+                host. No creator backend, no accounts, no cloud relay; remote
+                approvals stay in your coding client, like T3 Code.
               </p>
 
               <ul className="mt-6 space-y-3 border-t border-border pt-5 text-base text-muted-foreground">
@@ -569,8 +585,25 @@ export default function LandingPage() {
                     className="mt-0.5 size-4 shrink-0 text-success"
                   />
                   <span>
-                    Phone surface is view-only: live thread status, diffs, and
-                    settings — never prompts, approvals, or interrupts.
+                    Local read-only stats:{" "}
+                    <code className="rounded-[6px] bg-muted px-1 font-mono text-[0.85em] text-foreground">
+                      GET /api/stats?days=1..30
+                    </code>{" "}
+                    (unlocked phone only, full-scope bearer + DPoP) aggregates
+                    tokens, cache hit rate, USD spend, turns, tool calls, and
+                    errors by provider, model, and day from SQLite WAL —
+                    aggregates only, no prompts, code, paths, or raw commands.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-success"
+                  />
+                  <span>
+                    Phone surface is view-only: Stats home, live thread status,
+                    diffs, and settings — never prompts, approvals, or
+                    interrupts.
                   </span>
                 </li>
               </ul>
@@ -621,7 +654,102 @@ node apps/daemon/dist/cli.js pair \\
             </div>
           </div>
 
-          <div className="mt-10 overflow-hidden rounded-xl border border-border bg-card shadow-md">
+          <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="rounded-xl border border-border bg-card p-5 shadow-md sm:p-6 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                  <BarChart3 aria-hidden="true" className="size-3.5 text-primary" />
+                  Stats monitoring · local read-only aggregates
+                </p>
+                <Badge
+                  variant="outline"
+                  className="bg-background font-mono text-[11px] text-muted-foreground"
+                >
+                  GET /api/stats?days=1..30
+                </Badge>
+              </div>
+              <h3 className="mt-3 max-w-xl text-balance text-xl font-semibold tracking-[-0.02em] text-foreground sm:text-2xl">
+                Today&apos;s spend, cache, and tool activity — computed on your
+                host.
+              </h3>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+                <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                  agentd
+                </code>{" "}
+                aggregates usage and activity straight from its SQLite WAL into
+                provider, model, and daily rows with deterministic sorting,
+                reported vs. estimated USD cost, and an unpriced-model list. No
+                new usage table, no outbound calls, and no raw prompts, code,
+                paths, or commands in the response.
+              </p>
+
+              <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {STATS_HIGHLIGHTS.map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-lg border border-border bg-background px-3.5 py-3"
+                  >
+                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+                      {item.label}
+                    </dt>
+                    <dd className="mt-1 font-mono text-xl font-medium tabular-nums text-foreground">
+                      {item.value}
+                    </dd>
+                    <dd className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                      {item.detail}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+
+              <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-4 font-mono text-[11px] text-muted-foreground">
+                <span className="rounded-full border border-border bg-background px-2.5 py-1">
+                  full-scope bearer + DPoP
+                </span>
+                <span className="rounded-full border border-border bg-background px-2.5 py-1">
+                  widget token → 403
+                </span>
+                <span className="rounded-full border border-border bg-background px-2.5 py-1">
+                  Cache-Control: no-store
+                </span>
+                <span className="rounded-full border border-border bg-background px-2.5 py-1">
+                  aggregates only · no remote control
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-md lg:col-span-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-2 text-foreground">
+                  <Smartphone
+                    aria-hidden="true"
+                    className="size-3.5 text-primary"
+                  />
+                  mobile · Stats home (read-only)
+                </span>
+                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px]">
+                  Today / 7d / 30d
+                </span>
+              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/screenshots/mobile-stats.png"
+                alt="Read-only mobile Stats home preview: ocgt-mbp host with Tailscale pill, Today / 7d / 30d toggle, estimated spend $0.42, 1.8M tokens, 68% cache, 14 turns, token breakdown, provider bars, model rows, daily mini chart, top tools, and Stats/Threads/Settings navigation — no prompt input, approve/reject, or interrupt controls."
+                width={1440}
+                height={900}
+                loading="lazy"
+                decoding="async"
+                className="block h-auto w-full bg-background"
+              />
+              <div className="border-t border-border px-4 py-3 text-sm leading-relaxed text-muted-foreground">
+                After pairing, the phone opens on Stats with Today / 7d / 30d
+                cards, token breakdown, provider bars, model rows, daily mini
+                chart, and top tools. Threads and diffs stay read-only views.
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-6 overflow-hidden rounded-xl border border-border bg-card shadow-md">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground sm:px-5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span aria-hidden="true" className="flex shrink-0 items-center gap-1.5">
@@ -634,17 +762,17 @@ node apps/daemon/dist/cli.js pair \\
                   className="ml-1 size-3.5 shrink-0 text-primary"
                 />
                 <span className="truncate text-foreground">
-                  agent monitor · read-only phone monitor + Phase 3 widget preview
+                  agent monitor · read-only phone threads + widget stats preview
                 </span>
               </div>
               <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px]">
-                Phase 2 monitor MVP · widgets preview
+                Monitor-only · widget preview
               </span>
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/screenshots/agent-widget.png"
-              alt="Agent monitor preview: read-only phone thread list with a Tailscale/LAN pill and view-only badges, home-screen widget layouts showing 1 needs approval and 2 running as read-only status counts, and a view-only thread detail with live status stream and diff badge — no approve/reject controls, prompt input, or interrupt button."
+              alt="Agent monitor preview: read-only phone thread list with a Tailscale/LAN pill, READ-ONLY banner, and no remote controls; home-screen widget layouts showing 2 running and 1 needs approval plus today's stats strip ($0.42 spend, 1.8M tokens, 68% cache) from status:read summary; and local-only stats details — no approve/reject controls, prompt input, or interrupt button."
               width={1440}
               height={900}
               loading="lazy"
@@ -674,7 +802,8 @@ node apps/daemon/dist/cli.js pair \\
 
           <p className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
             <span>
-              Phase 1 and Phase 2 are implemented across{" "}
+              Phase 1, Phase 2, and the read-only stats monitoring extension are
+              implemented across{" "}
               <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 apps/daemon
               </code>
@@ -694,9 +823,16 @@ node apps/daemon/dist/cli.js pair \\
               <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 apps/mobile
               </code>
-              . Phase 2 ships the read-only phone monitor (pairing, live
-              status/diff viewer, and widget token); native home-screen widgets
-              are Phase 3, next up.
+              : Stats-first read-only phone home plus{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                GET /api/stats
+              </code>{" "}
+              and today-stats widget aggregates in{" "}
+              <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                /api/summary
+              </code>
+              . Widget and Live Activities code + tests are in place; native
+              Xcode/Gradle builds remain pending.
             </span>
             <a
               href={MONITOR_DESIGN_URL}
@@ -705,6 +841,15 @@ node apps/daemon/dist/cli.js pair \\
               className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Read the design spec
+              <ArrowRight aria-hidden="true" className="size-3.5" />
+            </a>
+            <a
+              href={STATS_CONTRACT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Stats contract
               <ArrowRight aria-hidden="true" className="size-3.5" />
             </a>
           </p>
@@ -871,8 +1016,10 @@ node apps/daemon/dist/cli.js pair \\
                 it. Prompts, file contents, and tool arguments never reach the
                 observability database, and credential patterns are stripped
                 before write. agentd adds its own local policy gate, redaction
-                on outbound events, and a read-only status:read token for
-                lock-screen summaries.
+                on outbound events, local read-only stats aggregation (tokens,
+                cache, cost, tools, errors — aggregates only), and a read-only
+                status:read token for lock-screen summaries and today&apos;s
+                compact widget stats.
               </p>
 
               <ul className="mt-6 space-y-4">
@@ -1145,8 +1292,9 @@ node apps/daemon/dist/cli.js pair \\
                     className="mt-0.5 size-4 shrink-0 text-success"
                   />
                   <span>
-                    Local host-side policy gate, TLS + DPoP pairing, and a
-                    read-only phone monitor with widget summary.
+                    Local host-side policy gate, TLS + DPoP pairing, read-only
+                    stats + phone monitor, and widget summary with today&apos;s
+                    stats.
                   </span>
                 </li>
               </ul>

@@ -1,6 +1,6 @@
 # Contributing to Hextrail
 
-Thanks for helping make Hextrail better. Hextrail is a 100% local-first AI agent flight recorder with a read-only phone monitor, MIT-licensed and developed in the open. Contributions of every size are welcome: bug reports, docs fixes, test fixtures, provider adapters, web UI polish, read-only mobile monitor work, and daemon/policy/crypto hardening.
+Thanks for helping make Hextrail better. Hextrail is a 100% local-first AI agent flight recorder with a read-only phone monitor (Stats-first mobile home + live status/diffs) and local stats monitoring, MIT-licensed and developed in the open. Contributions of every size are welcome: bug reports, docs fixes, test fixtures, provider adapters, web UI polish, read-only mobile monitor/stats work, and daemon/policy/crypto hardening.
 
 No cloud accounts, paid services, or external databases are needed to develop or test Hextrail. Everything runs on Node 22+'s built-in `node:sqlite`.
 
@@ -45,6 +45,8 @@ node apps/daemon/dist/cli.js start --tls
 node apps/daemon/dist/cli.js pair --url https://100.88.12.4:8443 --lan https://mbp.local:8443
 ```
 
+After pairing, the unlocked phone's Stats home reads `GET /api/stats?days=1..30` with the full-scope device bearer token + P-256 DPoP header; `GET /api/summary` (widget `status:read` token, bearer-only) returns compact status counts plus optional today-only `stats` totals. Both are computed locally from `agentd`'s SQLite WAL and contain aggregates only — no prompts, code, file paths, raw commands, or secrets. See [`docs/agent-monitor-stats-contract.md`](docs/agent-monitor-stats-contract.md).
+
 Use temp paths (`HEXTRAIL_DB_PATH=...`, `--db /tmp/agentd-test.db`, `--dir /tmp/hextrail-tls`) when testing locally so you never overwrite your real `~/.hextrail` data or TLS keys.
 
 ## Repository structure
@@ -52,20 +54,20 @@ Use temp paths (`HEXTRAIL_DB_PATH=...`, `--db /tmp/agentd-test.db`, `--dir /tmp/
 | Path | What lives there |
 | --- | --- |
 | `apps/web` | Next.js App Router landing page (`src/app/(marketing)`), dashboard (`src/app/(dashboard)`), local SQLite layer (`src/lib/db`), ingestion APIs, Skills Hub, UI components |
-| `apps/daemon` | `@hextrail/daemon` / `agentd`: HTTP+WSS server, SQLite WAL event store, supervisor, provider-native/shell/demo adapters, policy gate, TLS + pairing endpoints, DPoP verification, opt-in push wake notifier, CLI |
-| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor MVP screens, Phase 3 widget bridge/plugin/layouts, Phase 4 Live Activities scaffold + pure-TS tests |
+| `apps/daemon` | `@hextrail/daemon` / `agentd`: HTTP+WSS server, SQLite WAL event store, supervisor, provider-native/shell/demo adapters, policy gate, TLS + pairing endpoints, DPoP verification, local read-only stats aggregation (`GET /api/stats`) + summary stats, opt-in push wake notifier, CLI |
+| `apps/mobile` | `@hextrail/mobile`: Expo/React Native read-only monitor screens (Stats-first home with Today/7d/30d, read-only Threads/diffs, pairing, Settings), Phase 3 widget bridge/plugin/layouts with today-stats previews, Phase 4 Live Activities scaffold + pure-TS tests |
 | `apps/push-worker` | `@hextrail/push-worker`: optional stateless Cloudflare Worker (`POST /v1/wake`, content-free `{"wake":true}` / opaque `aead`, zero logs/storage/CORS) |
-| `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, summary and pairing DTOs |
+| `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, summary and read-only stats DTOs/parsers, pairing DTOs |
 | `packages/policy` | Rule engine, `realpath` workspace containment, `actionHash`, `redactSecrets`, fuzz tests |
 | `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
 | `packages/sdk` | `@hextrail/sdk` zero-dependency ingestion client + shared wire schema |
 | `packages/cli` | `hextrail` CLI bundling the standalone server + `stats`, `skills`, `sync` |
-| `docs/` | Agent monitor design spec, Phase 1–4 contracts, architecture diagram, release runbook, screenshot gallery |
+| `docs/` | Agent monitor design spec, Phase 1–4 contracts, read-only stats monitoring contract, architecture diagram, release runbook, screenshot gallery |
 | `scripts/` | Release verification (`release-check.mjs`) and zero-egress privacy audit (`privacy-check.mjs` + `privacy-check.test.mjs`) |
 | `apps/web/public/screenshots/` + `docs/screenshots/` | Landing page / README screenshots (keep both copies in sync) |
 | `.github/workflows/` | CI: typecheck, lint, tests (Linux/macOS/Windows), SDK/server contract, web build, SDK package check, production audit, privacy & zero-egress audit; OIDC-signed release workflows |
 
-Shared interfaces are pinned in [`docs/agent-monitor-phase1-contract.md`](docs/agent-monitor-phase1-contract.md), [`docs/agent-monitor-phase2-contract.md`](docs/agent-monitor-phase2-contract.md), [`docs/agent-monitor-phase3-contract.md`](docs/agent-monitor-phase3-contract.md), and [`docs/agent-monitor-phase4-contract.md`](docs/agent-monitor-phase4-contract.md), with architecture in [`docs/agent-monitor-design.md`](docs/agent-monitor-design.md). Do not rename or reshape exported contract symbols without updating the relevant contract doc and downstream packages in the same PR.
+Shared interfaces are pinned in [`docs/agent-monitor-phase1-contract.md`](docs/agent-monitor-phase1-contract.md), [`docs/agent-monitor-phase2-contract.md`](docs/agent-monitor-phase2-contract.md), [`docs/agent-monitor-phase3-contract.md`](docs/agent-monitor-phase3-contract.md), [`docs/agent-monitor-phase4-contract.md`](docs/agent-monitor-phase4-contract.md), and [`docs/agent-monitor-stats-contract.md`](docs/agent-monitor-stats-contract.md), with architecture in [`docs/agent-monitor-design.md`](docs/agent-monitor-design.md). Do not rename or reshape exported contract symbols without updating the relevant contract doc and downstream packages in the same PR.
 
 ## Commands
 
@@ -89,6 +91,7 @@ pnpm --filter @hextrail/web typecheck
 pnpm --filter @hextrail/web lint
 pnpm --filter @hextrail/web test
 pnpm --filter @hextrail/daemon test
+pnpm --filter @hextrail/mobile typecheck
 pnpm --filter @hextrail/mobile test
 pnpm --filter @hextrail/push-worker test
 pnpm --filter @hextrail/protocol test
@@ -114,7 +117,7 @@ pnpm --filter hextrail test
 - **Follow existing patterns and naming.** Small, focused modules; comments explain *why*, not *what*. For UI changes, reuse the existing Tailwind tokens and `components/ui` primitives; avoid one-off colors and generic dashboard slop.
 - **Conventional commits.** Use `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:` with a concise summary, e.g. `feat(daemon): add pairing poll endpoint`.
 - **No secrets or personal data in commits, tests, issues, or screenshots.** Use generated keys/tokens, demo data, and temp directories. Never commit `.env`, real session logs, database files, TLS private keys, or personal screenshots.
-- **Keep docs truthful.** If you ship a feature, update the README/design docs. If something is a preview or planned (e.g. native home-screen widgets are Phase 3 with scaffolds + config plugin/bridge landed but native prebuild/build pending), label it that way in UI copy.
+- **Keep docs truthful.** If you ship a feature, update the README/design docs. If something is a preview or planned (e.g. native home-screen widgets and Live Activities have source + tests and widget layouts include today's stats preview, but native `expo prebuild` + Xcode/Gradle target builds and device verification are still pending), label it that way in UI copy. Read-only stats monitoring (`GET /api/stats`, `/api/summary` today stats, mobile Stats-first home) is implemented in daemon + mobile + widget code/tests; the native widget/Live Activities build remains pending.
 
 ## Local-first, privacy & security rules
 
@@ -126,7 +129,7 @@ Hextrail's trust model is part of its product. Contributions must preserve it:
 - **Fail closed.** Auth failures, unknown or missing `Host`, any `Origin` header, unknown pairing tokens, replayed DPoP nonces, expired host-side policy approvals, and unreachable hosts must deny by default.
 - **Loopback by default.** `agentd` binds `127.0.0.1` unless the operator explicitly passes `--unsafe-bind` and configures allowed hosts. Never weaken Host/Origin validation or TLS/SPKI checks.
 - **Redact before writing or broadcasting.** Apply secret redaction to trace metadata, span attributes, errors, `agentd` WS events, and summary payloads. Redaction is pattern-based, not full PII detection — still avoid storing prompts, file contents, and tool arguments.
-- **Least privilege for the phone.** The phone is a read-only monitor, not a remote control. Policy edits, workspace roots, tool approvals, interrupts, and new pairings stay host-side (or in the coding client); the phone streams live status/diffs only. Widget tokens stay `status:read` only and summary payloads stay small and free of code, paths, and raw commands.
+- **Least privilege for the phone.** The phone is a read-only monitor, not a remote control. Policy edits, workspace roots, tool approvals, interrupts, and new pairings stay host-side (or in the coding client); the phone only views a Stats-first home, live status, and diffs. `GET /api/stats?days=1..30` requires the unlocked paired full-scope device bearer token plus DPoP (widget tokens fail closed with `403`) and returns only aggregate usage/activity numbers — never prompts, code, file paths, raw commands, or secrets. Widget tokens stay `status:read` only and `/api/summary` stays `< 1536` bytes with only compact today-stats aggregates plus existing summary fields; it must never add code, paths, or raw commands, and ETag/trim behavior must keep `stats` hashed and bounded.
 - **Security issues:** do not open a public issue with exploit details. Follow the repository's security reporting guidance or contact the maintainers privately first.
 
 ## How to pick an issue
@@ -140,9 +143,9 @@ Hextrail's trust model is part of its product. Contributions must preserve it:
 
 - **Web UI & landing page (`apps/web`):** onboarding and empty states, dashboard charts/accessibility, responsive polish, Skills Hub UX, landing page copy/showcase. Reuse the neutral token system and existing components; verify keyboard/focus behavior and check mobile widths.
 - **Daemon, policy & crypto (`apps/daemon`, `packages/protocol`, `packages/policy`, `packages/crypto`):** provider-native adapter improvements (Claude Code stream-json, Codex app-server JSON-RPC, and OpenCode ACP are implemented with fake-CLI tests; real-CLI integration and edge cases are a good next step), shell/demo adapters, policy rules and path-escape tests, redaction patterns, pairing/TLS/DpoP edge cases, and packaging.
-- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, read-only thread status stream/diff rendering, Phase 3 widget layouts + `HextrailWidgetBridge` module + `withHextrailWidgets` config plugin, Phase 4 Live Activities scaffold (lock-screen-safe aggregate counts only, `NSSupportsLiveActivities`, `t3app://threads` / `t3app://pair`), settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic, widget bridge wrapper, and Live Activity state mappers are unit-tested with Vitest and need no native build; native widget and ActivityKit target builds need `expo prebuild` + Xcode/Gradle.
+- **Read-only mobile monitor (`apps/mobile`):** Expo/React Native UI states, pairing/probe UX, Stats-first home (`Today`/`7d`/`30d` cards, token breakdown, provider bars, model rows, daily mini chart, top tools, error/empty/loading states), read-only thread status stream/diff rendering, Phase 3 widget layouts + today-stats strip/cards + `HextrailWidgetBridge` module + `withHextrailWidgets` config plugin, Phase 4 Live Activities scaffold (lock-screen-safe aggregate counts only, `NSSupportsLiveActivities`, `t3app://threads` / `t3app://pair`), settings diagnostics. Keep the phone monitor-only (no prompt input, approve/reject, interrupt, or remote-control actions); policy and approvals stay host-side. Pure-TS client logic (`src/lib/stats.ts`), widget bridge wrapper, widget stat parsing/formatting, and Live Activity state mappers are unit-tested with Vitest and need no native build; native widget and ActivityKit target builds need `expo prebuild` + Xcode/Gradle.
 - **Optional push wake worker (`apps/push-worker`):** stateless Cloudflare Worker (`POST /v1/wake`), strict payload validation, content-free upstream forwarding, and opt-in `agentd` wake notifier tests.
-- **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size, and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`. Keep the agent monitor preview read-only (Phase 3 widgets labelled as preview; no approve/reject bar, prompt input, or interrupt button).
+- **Docs & screenshots (`README.md`, `CONTRIBUTING.md`, `docs/`, `docs/screenshots/`, `apps/web/public/screenshots/`):** fix inaccuracies, document new commands/flows, add architecture notes. When updating screenshots: capture from the local app with demo data, avoid personal paths/names, keep dimensions consistent (1440×900), optimize file size (< 700 KB), and copy the same files into both `apps/web/public/screenshots/` and `docs/screenshots/`. Keep the agent monitor previews read-only and label native widgets/Live Activities as previews pending native builds; include today's stats aggregates in widget mocks and the mobile Stats home (`mobile-stats.png`) with no approve/reject bar, prompt input, interrupt button, or remote command controls.
 - **Tests, privacy & release tooling (`scripts/`, `.github/workflows/`):** zero-egress privacy audit (`privacy-check.mjs`), signed release attestations, contract tests, cross-platform edge cases, and release checks.
 
 ## Pull request checklist

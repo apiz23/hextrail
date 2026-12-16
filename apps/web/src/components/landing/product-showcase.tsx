@@ -3,6 +3,7 @@
 import { Tabs as TabsPrimitive } from "radix-ui";
 import {
   Activity,
+  BarChart3,
   GitCompareArrows,
   Route,
   Smartphone,
@@ -66,12 +67,24 @@ const SCREENS: readonly ShowcaseScreen[] = [
     label: "Agent monitor",
     icon: Smartphone,
     url: "agentd · TLS 1.3 + DPoP · read-only",
-    badge: "Phase 2 monitor MVP · widgets preview",
+    badge: "Read-only phone · widget stats preview",
     image: "/screenshots/agent-widget.png",
-    alt: "Hextrail agent monitor preview: read-only phone thread list with a Tailscale/LAN connection pill and view-only badges, medium and small home-screen widget previews showing 1 needs approval and 2 running as read-only status counts, and a view-only thread detail with live stream and diff badge — no approve/reject controls, prompt input, or interrupt button.",
+    alt: "Hextrail agent monitor preview: read-only phone thread list with a Tailscale/LAN connection pill, READ-ONLY banner, and no remote controls; home-screen widget previews showing 2 running and 1 needs approval plus today's stats ($0.42 spend, 1.8M tokens, 68% cache) from the read-only status:read summary; and local-only transport details — no approve/reject controls, prompt input, or interrupt button.",
     title: "Local daemon on the host. Read-only monitor in your pocket.",
     description:
-      "agentd supervises coding agent threads behind a host-side allow/ask/deny policy gate and streams live status and diffs to one paired phone over Tailscale or opt-in LAN. The phone monitor is read-only — no prompts, approvals, interrupts, or remote command execution. Native home-screen widgets are shown as a Phase 3 preview backed by agentd's read-only summary endpoint.",
+      "agentd supervises coding agent threads behind a host-side allow/ask/deny policy gate, aggregates local read-only stats, and streams live status and diffs to one paired phone over Tailscale or opt-in LAN. The phone monitor is read-only — no prompts, approvals, interrupts, or remote command execution. Widget layouts show today's compact stats aggregates from agentd's status:read /api/summary; code + tests are done, while native widget/Live Activities builds remain pending.",
+  },
+  {
+    id: "mobile-stats",
+    label: "Mobile stats",
+    icon: BarChart3,
+    url: "mobile · Stats home · GET /api/stats?days=1",
+    badge: "Today / 7d / 30d · read-only",
+    image: "/screenshots/mobile-stats.png",
+    alt: "Hextrail mobile Stats home preview: ocgt-mbp host with Tailscale pill, read-only monitor label, Today/7d/30d window toggle, estimated spend $0.42, 1.8M tokens, 68% cache, 14 turns, token breakdown, provider bars, model rows, daily token mini chart, top tools, and Stats/Threads/Settings navigation — no remote command controls.",
+    title: "Token spend, cache, and tools on your phone.",
+    description:
+      "After pairing, the unlocked phone opens on Stats: Today / 7d / 30d cards for estimated USD spend, tokens, cache hit rate, turns, and live status counts, plus a token breakdown, provider bars, model rows, daily mini chart, top tools, and unpriced-model note. GET /api/stats requires the full-scope device bearer + P-256 DPoP and aggregates locally from agentd's SQLite WAL — aggregates only, never prompts, code, paths, or commands.",
   },
 ];
 
