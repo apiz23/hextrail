@@ -206,7 +206,7 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.headerRow}>
             <View>
-              <Text style={styles.eyebrow}>HEXTRAIL AGENT MONITOR</Text>
+              <Text style={styles.eyebrow}>HEXTRAIL READ-ONLY MONITOR</Text>
               <Text style={styles.title}>Pair Host Daemon</Text>
             </View>
             {onCancel ? (
@@ -218,7 +218,8 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
 
           <Text style={styles.subtitle}>
             Run <Text style={styles.inlineCode}>agentd pair</Text> on your host machine, then scan
-            the QR code or paste the <Text style={styles.inlineCode}>t3pair://v1</Text> URI.
+            the QR code or paste the <Text style={styles.inlineCode}>t3pair://v1</Text> URI to pair
+            this view-only monitor (no remote control).
           </Text>
 
           {notice ? (

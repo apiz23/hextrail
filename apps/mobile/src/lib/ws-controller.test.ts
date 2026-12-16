@@ -110,7 +110,7 @@ describe('ws-controller & diff', () => {
     ]);
   });
 
-  it('handles hello, replay_batch, live events, approvals, acks, pings, and command serialization', () => {
+  it('handles hello, replay_batch, live events, pending approvals, acks, and pings (read-only)', () => {
     const sockets: FakeSocket[] = [];
     const kp = generateDeviceKeyPair();
     const controller = new WsController({
@@ -194,22 +194,15 @@ describe('ws-controller & diff', () => {
     sock.triggerMessage(replayEvents[2]!);
     expect(controller.getState().eventsByThread.thr_hot).toHaveLength(2);
 
-    // Send commands and validate serialization against @hextrail/protocol
-    const resolveCmd = controller.resolveApproval({
-      approvalId: 'apr_1',
-      decision: 'approve',
-      actionHash: 'hash_abc',
-      reqId: 'req_apr_1',
-    });
-    expect(parseWsClientFrameJson(sock.sent[1]!)).toEqual(resolveCmd);
+    // Monitor-only controller exposes no remote mutation methods and sends only hello
+    const controllerRecord = controller as unknown as Record<string, unknown>;
+    expect(controllerRecord.sendPrompt).toBeUndefined();
+    expect(controllerRecord.resolveApproval).toBeUndefined();
+    expect(controllerRecord.interruptThread).toBeUndefined();
+    expect(controllerRecord.sendFrame).toBeUndefined();
+    expect(sock.sent).toHaveLength(1);
 
-    const promptCmd = controller.sendPrompt('thr_hot', 'Continue', 'req_prompt_1');
-    expect(parseWsClientFrameJson(sock.sent[2]!)).toEqual(promptCmd);
-
-    const interruptCmd = controller.interruptThread('thr_hot', 'req_int_1');
-    expect(parseWsClientFrameJson(sock.sent[3]!)).toEqual(interruptCmd);
-
-    // Receive ack, ping, and approval_resolved
+    // Receive ack, ping, and host-originated approval_resolved
     sock.triggerMessage({ type: 'ack', reqId: 'req_apr_1', ok: true });
     sock.triggerMessage({ type: 'ping', ts: 1730000105000 });
     sock.triggerMessage({
@@ -228,6 +221,7 @@ describe('ws-controller & diff', () => {
     expect(state.pendingApprovalsByThread.thr_hot).toHaveLength(0);
     expect(state.threads[0]!.status).toBe('running');
     expect(state.counts).toEqual({ waitingApproval: 0, running: 1, error: 0, idle: 1 });
+    expect(sock.sent).toHaveLength(1);
   });
 
   it('reconnects with backoff, transitions to Host Asleep, and halts on close 1008 revoke', () => {

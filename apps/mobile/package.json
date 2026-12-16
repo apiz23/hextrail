@@ -1,7 +1,7 @@
 {
   "name": "@hextrail/mobile",
   "version": "0.1.0",
-  "description": "Hextrail local agent monitor — Expo/React Native companion MVP.",
+  "description": "Hextrail read-only local agent monitor — Expo/React Native companion.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -18,7 +18,6 @@
     "@noble/curves": "^2.5.0",
     "expo": "~58.1.3",
     "expo-camera": "~58.0.15",
-    "expo-local-authentication": "~58.0.3",
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.1",

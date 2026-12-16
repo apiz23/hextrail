@@ -65,6 +65,15 @@ export function SettingsScreen({
 
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.card}>
+          <Text style={styles.cardLabel}>MONITOR MODE</Text>
+          <DiagRow label="Access Scope" value="Read-only monitor (view-only, no remote control)" />
+          <Text style={styles.footnote}>
+            Observes live thread events, unified diffs, and pending host approval counts.
+            Approvals, prompts, and interrupts remain controlled on the host or in T3 Code.
+          </Text>
+        </View>
+
+        <View style={styles.card}>
           <Text style={styles.cardLabel}>CONNECTION DIAGNOSTICS</Text>
           <DiagRow label="Host Name" value={wsState.hostName ?? credentials?.hostName ?? '—'} />
           <DiagRow

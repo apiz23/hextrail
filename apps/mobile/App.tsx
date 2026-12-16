@@ -4,7 +4,6 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   safeParseSummaryResponse,
-  type ApprovalDecision,
   type ThreadRow,
 } from '@hextrail/protocol';
 import { createDpopHeader } from './src/lib/dpop.js';
@@ -12,7 +11,6 @@ import { probeDaemonEndpoints, type ProbeResult } from './src/lib/probe.js';
 import { CredentialStore, type PairedCredentials } from './src/lib/storage.js';
 import {
   WsController,
-  type PendingApproval,
   type WsControllerState,
 } from './src/lib/ws-controller.js';
 import { PairingScreen } from './src/screens/PairingScreen.js';
@@ -218,25 +216,6 @@ export default function App() {
     setRoute({ name: 'Pairing' });
   }, []);
 
-  const handleSendPrompt = useCallback((threadId: string, text: string) => {
-    wsRef.current!.sendPrompt(threadId, text);
-  }, []);
-
-  const handleResolveApproval = useCallback(
-    (approval: PendingApproval, decision: ApprovalDecision) => {
-      wsRef.current!.resolveApproval({
-        approvalId: approval.approvalId,
-        decision,
-        actionHash: approval.actionHash,
-      });
-    },
-    [],
-  );
-
-  const handleInterrupt = useCallback((threadId: string) => {
-    wsRef.current!.interruptThread(threadId);
-  }, []);
-
   if (booting) {
     return (
       <SafeAreaProvider>
@@ -274,9 +253,6 @@ export default function App() {
           pendingApprovals={wsState.pendingApprovalsByThread[route.threadId] ?? []}
           connected={wsState.connectionStatus === 'connected'}
           onBack={() => setRoute({ name: 'Threads' })}
-          onSendPrompt={(text) => handleSendPrompt(route.threadId, text)}
-          onResolveApproval={handleResolveApproval}
-          onInterrupt={() => handleInterrupt(route.threadId)}
         />
       ) : (
         <SettingsScreen

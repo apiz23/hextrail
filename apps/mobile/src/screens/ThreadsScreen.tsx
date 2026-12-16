@@ -114,8 +114,7 @@ export function ThreadsScreen({
         {item.pendingApprovalCount > 0 ? (
           <View style={styles.approvalStrip}>
             <Text style={styles.approvalStripText}>
-              {item.pendingApprovalCount} pending{' '}
-              {item.pendingApprovalCount === 1 ? 'approval' : 'approvals'} — tap to review
+              Waiting for host approval ({item.pendingApprovalCount} pending) — tap to inspect
             </Text>
           </View>
         ) : null}
@@ -130,9 +129,12 @@ export function ThreadsScreen({
           <Text style={styles.hostName} numberOfLines={1}>
             {state.hostName ?? 'Host Daemon'}
           </Text>
-          <View style={[styles.pill, { backgroundColor: pillColors.bg }]}>
-            <View style={[styles.pillDot, { backgroundColor: pillColors.dot }]} />
-            <Text style={[styles.pillText, { color: pillColors.fg }]}>{pill}</Text>
+          <View style={styles.pillRow}>
+            <View style={[styles.pill, { backgroundColor: pillColors.bg }]}>
+              <View style={[styles.pillDot, { backgroundColor: pillColors.dot }]} />
+              <Text style={[styles.pillText, { color: pillColors.fg }]}>{pill}</Text>
+            </View>
+            <Text style={styles.monitorTag}>Read-only monitor</Text>
           </View>
         </View>
 
@@ -233,6 +235,16 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 20,
     fontWeight: '700',
+  },
+  pillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  monitorTag: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
   },
   pill: {
     alignSelf: 'flex-start',

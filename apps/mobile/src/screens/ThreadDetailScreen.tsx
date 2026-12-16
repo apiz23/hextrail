@@ -1,18 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { ApprovalDecision, ServerEventFrame } from '@hextrail/protocol';
-import { confirmApprovalDecision } from '../lib/biometrics.js';
+import type { ServerEventFrame } from '@hextrail/protocol';
 import { extractDiffsFromEvents, type DiffFile, type DiffLine } from '../lib/diff.js';
 import type { DerivedThread, PendingApproval } from '../lib/ws-controller.js';
 import { COLORS, MONO_FONT } from '../theme.js';
@@ -23,12 +19,6 @@ export interface ThreadDetailScreenProps {
   pendingApprovals: PendingApproval[];
   connected: boolean;
   onBack: () => void;
-  onSendPrompt: (text: string) => void;
-  onResolveApproval: (
-    approval: PendingApproval,
-    decision: ApprovalDecision,
-  ) => Promise<void> | void;
-  onInterrupt: () => void;
 }
 
 type DetailTab = 'stream' | 'diff';
@@ -99,62 +89,11 @@ export function ThreadDetailScreen({
   pendingApprovals,
   connected,
   onBack,
-  onSendPrompt,
-  onResolveApproval,
-  onInterrupt,
 }: ThreadDetailScreenProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('stream');
-  const [promptText, setPromptText] = useState('');
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   const diffs: DiffFile[] = useMemo(() => extractDiffsFromEvents(events), [events]);
   const activeApproval = pendingApprovals[0] ?? null;
-
-  const handleSend = useCallback(() => {
-    const trimmed = promptText.trim();
-    if (!trimmed) return;
-    setActionError(null);
-    try {
-      onSendPrompt(trimmed);
-      setPromptText('');
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to send prompt');
-    }
-  }, [onSendPrompt, promptText]);
-
-  const handleDecision = useCallback(
-    async (approval: PendingApproval, decision: ApprovalDecision) => {
-      setActionError(null);
-      setResolvingId(approval.approvalId);
-      try {
-        const confirmation = await confirmApprovalDecision({
-          riskLevel: approval.riskLevel,
-          tool: approval.tool,
-          decision,
-        });
-        if (!confirmation.allowed) {
-          setActionError(confirmation.reason ?? 'Biometric confirmation required');
-          return;
-        }
-        await onResolveApproval(approval, decision);
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Failed to resolve approval');
-      } finally {
-        setResolvingId(null);
-      }
-    },
-    [onResolveApproval],
-  );
-
-  const handleInterrupt = useCallback(() => {
-    setActionError(null);
-    try {
-      onInterrupt();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to interrupt thread');
-    }
-  }, [onInterrupt]);
 
   const renderEvent = ({ item }: { item: ServerEventFrame }) => {
     const accent = eventKindColor(item.kind);
@@ -173,139 +112,56 @@ export function ThreadDetailScreen({
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.topBar}>
-          <Pressable onPress={onBack} style={styles.backButton}>
-            <Text style={styles.backButtonText}>‹ Threads</Text>
-          </Pressable>
-          <View style={styles.titleBlock}>
-            <Text style={styles.title} numberOfLines={1}>
-              {thread?.title ?? 'Thread'}
-            </Text>
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {thread ? `${thread.status} · ${thread.provider}` : 'disconnected'}
-            </Text>
-          </View>
+      <View style={styles.topBar}>
+        <Pressable onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backButtonText}>‹ Threads</Text>
+        </Pressable>
+        <View style={styles.titleBlock}>
+          <Text style={styles.title} numberOfLines={1}>
+            {thread?.title ?? 'Thread'}
+          </Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {thread ? `${thread.status} · ${thread.provider}` : 'disconnected'} · view-only
+          </Text>
         </View>
-
-        <View style={styles.segmentContainer}>
-          <Pressable
-            onPress={() => setActiveTab('stream')}
-            style={[styles.segmentButton, activeTab === 'stream' && styles.segmentActive]}
-          >
-            <Text
-              style={[styles.segmentText, activeTab === 'stream' && styles.segmentTextActive]}
-            >
-              Stream ({events.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setActiveTab('diff')}
-            style={[styles.segmentButton, activeTab === 'diff' && styles.segmentActive]}
-          >
-            <Text style={[styles.segmentText, activeTab === 'diff' && styles.segmentTextActive]}>
-              Diff ({diffs.length} {diffs.length === 1 ? 'file' : 'files'})
-            </Text>
-          </Pressable>
+        <View style={styles.readOnlyBadge}>
+          <Text style={styles.readOnlyBadgeText}>READ-ONLY</Text>
         </View>
+      </View>
 
-        {actionError ? (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorBannerText}>{actionError}</Text>
-          </View>
-        ) : null}
+      <View style={styles.segmentContainer}>
+        <Pressable
+          onPress={() => setActiveTab('stream')}
+          style={[styles.segmentButton, activeTab === 'stream' && styles.segmentActive]}
+        >
+          <Text
+            style={[styles.segmentText, activeTab === 'stream' && styles.segmentTextActive]}
+          >
+            Stream ({events.length})
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('diff')}
+          style={[styles.segmentButton, activeTab === 'diff' && styles.segmentActive]}
+        >
+          <Text style={[styles.segmentText, activeTab === 'diff' && styles.segmentTextActive]}>
+            Diff ({diffs.length} {diffs.length === 1 ? 'file' : 'files'})
+          </Text>
+        </Pressable>
+      </View>
 
-        {activeTab === 'stream' ? (
-          <FlatList
-            data={events}
-            keyExtractor={(item) => `${item.threadId}:${item.seq}:${item.globalId}`}
-            renderItem={renderEvent}
-            contentContainerStyle={styles.streamContent}
-            ListEmptyComponent={
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>No events received for this thread yet.</Text>
+      {activeApproval ? (
+        <View style={styles.pendingApprovalBanner}>
+          <View style={styles.approvalHeaderRow}>
+            <Text style={styles.approvalTitle} numberOfLines={1}>
+              Waiting for host approval · {activeApproval.tool}
+            </Text>
+            <View style={styles.approvalBadges}>
+              <View style={styles.pendingCountBadge}>
+                <Text style={styles.pendingCountText}>
+                  {pendingApprovals.length} pending
+                </Text>
               </View>
-            }
-          />
-        ) : (
-          <ScrollView contentContainerStyle={styles.diffScroll}>
-            {diffs.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>No unified diffs recorded in this thread.</Text>
-              </View>
-            ) : (
-              diffs.map((file) => (
-                <View key={file.path} style={styles.diffFileCard}>
-                  <View style={styles.diffFileHeader}>
-                    <Text style={styles.diffFilePath} numberOfLines={1}>
-                      {file.path}
-                    </Text>
-                    <Text style={styles.diffFileStats}>
-                      <Text style={styles.diffAddStat}>+{file.additions}</Text>{' '}
-                      <Text style={styles.diffDelStat}>-{file.deletions}</Text>
-                    </Text>
-                  </View>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View>
-                      {file.lines.map((line, idx) => {
-                        const colors = diffLineStyle(line.kind);
-                        return (
-                          <View
-                            key={`${file.path}:${idx}`}
-                            style={[styles.diffLineRow, { backgroundColor: colors.bg }]}
-                          >
-                            <Text style={styles.diffLineNum}>
-                              {line.oldLineNumber ?? ''}
-                            </Text>
-                            <Text style={styles.diffLineNum}>
-                              {line.newLineNumber ?? ''}
-                            </Text>
-                            <Text style={[styles.diffLineText, { color: colors.fg }]}>
-                              {line.text}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </ScrollView>
-                </View>
-              ))
-            )}
-          </ScrollView>
-        )}
-
-        <View style={styles.promptBar}>
-          <TextInput
-            style={styles.promptInput}
-            value={promptText}
-            onChangeText={setPromptText}
-            placeholder={connected ? 'Send prompt to agent…' : 'Offline — reconnect to send'}
-            placeholderTextColor={COLORS.textMuted}
-            editable={connected}
-            onSubmitEditing={handleSend}
-            returnKeyType="send"
-          />
-          <Pressable
-            onPress={handleSend}
-            disabled={!connected || promptText.trim().length === 0}
-            style={[
-              styles.sendButton,
-              (!connected || promptText.trim().length === 0) && styles.disabledButton,
-            ]}
-          >
-            <Text style={styles.sendButtonText}>Send</Text>
-          </Pressable>
-        </View>
-
-        {activeApproval ? (
-          <View style={styles.stickyApprovalBar}>
-            <View style={styles.approvalHeaderRow}>
-              <Text style={styles.approvalTitle} numberOfLines={1}>
-                Approve `{activeApproval.tool}`?
-              </Text>
               <View
                 style={[
                   styles.riskBadge,
@@ -317,55 +173,97 @@ export function ThreadDetailScreen({
                 ]}
               >
                 <Text style={styles.riskBadgeText}>
-                  {activeApproval.riskLevel.toUpperCase()} RISK
+                  {activeApproval.riskLevel.toUpperCase()}
                 </Text>
               </View>
             </View>
+          </View>
 
-            <Text style={styles.approvalCode} numberOfLines={4} selectable>
-              {formatApprovalInput(activeApproval.input)}
+          <Text style={styles.approvalCode} numberOfLines={4} selectable>
+            {formatApprovalInput(activeApproval.input)}
+          </Text>
+
+          {activeApproval.reason ? (
+            <Text style={styles.approvalReason} numberOfLines={2}>
+              {activeApproval.reason}
             </Text>
+          ) : null}
 
-            {activeApproval.reason ? (
-              <Text style={styles.approvalReason} numberOfLines={2}>
-                {activeApproval.reason}
-              </Text>
-            ) : null}
+          <Text style={styles.approvalNotice}>
+            View-only monitor — resolve this approval on your host or in T3 Code.
+            {pendingApprovals.length > 1
+              ? ` (+${pendingApprovals.length - 1} more pending)`
+              : ''}
+          </Text>
+        </View>
+      ) : null}
 
-            <View style={styles.approvalActions}>
-              <Pressable
-                onPress={() => void handleDecision(activeApproval, 'reject')}
-                disabled={resolvingId !== null}
-                style={[styles.rejectButton, resolvingId !== null && styles.disabledButton]}
-              >
-                <Text style={styles.rejectButtonText}>Reject</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void handleDecision(activeApproval, 'approve')}
-                disabled={resolvingId !== null || !connected}
-                style={[
-                  styles.approveButton,
-                  (resolvingId !== null || !connected) && styles.disabledButton,
-                ]}
-              >
-                <Text style={styles.approveButtonText}>
-                  {activeApproval.riskLevel === 'high' ? 'Approve (Biometric)' : 'Approve'}
-                </Text>
-              </Pressable>
+      {activeTab === 'stream' ? (
+        <FlatList
+          data={events}
+          keyExtractor={(item) => `${item.threadId}:${item.seq}:${item.globalId}`}
+          renderItem={renderEvent}
+          contentContainerStyle={styles.streamContent}
+          ListEmptyComponent={
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No events received for this thread yet.</Text>
             </View>
-          </View>
-        ) : thread?.status === 'running' ? (
-          <View style={styles.stickyInterruptBar}>
-            <Pressable
-              onPress={handleInterrupt}
-              disabled={!connected}
-              style={[styles.interruptButton, !connected && styles.disabledButton]}
-            >
-              <Text style={styles.interruptButtonText}>Interrupt Running Thread</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </KeyboardAvoidingView>
+          }
+        />
+      ) : (
+        <ScrollView contentContainerStyle={styles.diffScroll}>
+          {diffs.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>No unified diffs recorded in this thread.</Text>
+            </View>
+          ) : (
+            diffs.map((file) => (
+              <View key={file.path} style={styles.diffFileCard}>
+                <View style={styles.diffFileHeader}>
+                  <Text style={styles.diffFilePath} numberOfLines={1}>
+                    {file.path}
+                  </Text>
+                  <Text style={styles.diffFileStats}>
+                    <Text style={styles.diffAddStat}>+{file.additions}</Text>{' '}
+                    <Text style={styles.diffDelStat}>-{file.deletions}</Text>
+                  </Text>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View>
+                    {file.lines.map((line, idx) => {
+                      const colors = diffLineStyle(line.kind);
+                      return (
+                        <View
+                          key={`${file.path}:${idx}`}
+                          style={[styles.diffLineRow, { backgroundColor: colors.bg }]}
+                        >
+                          <Text style={styles.diffLineNum}>
+                            {line.oldLineNumber ?? ''}
+                          </Text>
+                          <Text style={styles.diffLineNum}>
+                            {line.newLineNumber ?? ''}
+                          </Text>
+                          <Text style={[styles.diffLineText, { color: colors.fg }]}>
+                            {line.text}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
+            ))
+          )}
+        </ScrollView>
+      )}
+
+      <View style={styles.readOnlyFooter}>
+        <Text style={styles.readOnlyFooterText}>
+          {connected
+            ? 'Read-only monitor · No remote control from mobile'
+            : 'Offline — waiting to reconnect to host stream'}
+        </Text>
+      </View>
     </SafeAreaView>
   );
 }
@@ -374,9 +272,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.bg,
-  },
-  flex: {
-    flex: 1,
   },
   topBar: {
     flexDirection: 'row',
@@ -411,6 +306,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: MONO_FONT,
   },
+  readOnlyBadge: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  readOnlyBadgeText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
   segmentContainer: {
     flexDirection: 'row',
     margin: 12,
@@ -438,18 +347,80 @@ const styles = StyleSheet.create({
   segmentTextActive: {
     color: COLORS.textPrimary,
   },
-  errorBanner: {
+  pendingApprovalBanner: {
     marginHorizontal: 12,
-    marginBottom: 8,
+    marginBottom: 10,
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.warning,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    gap: 8,
+  },
+  approvalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  approvalTitle: {
+    flex: 1,
+    color: COLORS.warning,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  approvalBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pendingCountBadge: {
+    backgroundColor: COLORS.warningDim,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  pendingCountText: {
+    color: COLORS.warning,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  riskBadge: {
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  riskHigh: {
     backgroundColor: COLORS.dangerDim,
-    borderColor: COLORS.danger,
+  },
+  riskMedium: {
+    backgroundColor: COLORS.warningDim,
+  },
+  riskLow: {
+    backgroundColor: COLORS.successDim,
+  },
+  riskBadgeText: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  approvalCode: {
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 8,
     padding: 10,
-  },
-  errorBannerText: {
-    color: COLORS.danger,
+    color: COLORS.textPrimary,
+    fontFamily: MONO_FONT,
     fontSize: 12,
+  },
+  approvalReason: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+  },
+  approvalNotice: {
+    color: COLORS.textMuted,
+    fontSize: 11,
     fontWeight: '600',
   },
   streamContent: {
@@ -554,142 +525,17 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 13,
   },
-  promptBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  readOnlyFooter: {
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
     backgroundColor: COLORS.surface,
-    gap: 8,
-  },
-  promptInput: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 10,
-    color: COLORS.textPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-  },
-  sendButton: {
-    backgroundColor: COLORS.accent,
-    borderRadius: 10,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-  },
-  sendButtonText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  disabledButton: {
-    opacity: 0.45,
-  },
-  stickyApprovalBar: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderTopWidth: 2,
-    borderTopColor: COLORS.warning,
-    padding: 14,
-    gap: 8,
-  },
-  approvalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
   },
-  approvalTitle: {
-    flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
-  },
-  riskBadge: {
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  riskHigh: {
-    backgroundColor: COLORS.dangerDim,
-  },
-  riskMedium: {
-    backgroundColor: COLORS.warningDim,
-  },
-  riskLow: {
-    backgroundColor: COLORS.successDim,
-  },
-  riskBadgeText: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  approvalCode: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 10,
-    color: COLORS.textPrimary,
-    fontFamily: MONO_FONT,
+  readOnlyFooterText: {
+    color: COLORS.textMuted,
     fontSize: 12,
-  },
-  approvalReason: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-  },
-  approvalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 2,
-  },
-  rejectButton: {
-    flex: 1,
-    backgroundColor: COLORS.dangerDim,
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  rejectButtonText: {
-    color: COLORS.danger,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  approveButton: {
-    flex: 1.5,
-    backgroundColor: COLORS.success,
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  approveButtonText: {
-    color: '#062016',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  stickyInterruptBar: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    padding: 12,
-  },
-  interruptButton: {
-    backgroundColor: COLORS.dangerDim,
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  interruptButtonText: {
-    color: COLORS.danger,
-    fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
 });

@@ -1,8 +1,10 @@
 /**
- * Pure-TS WebSocket client controller and derived thread/approval state machine.
+ * Pure-TS read-only WebSocket client controller and derived thread/approval state machine.
  *
  * Zero React Native imports so all state derivation, replay handling, sorting,
- * backoff, command serialization, and approval tracking are unit-tested in Vitest.
+ * backoff, and pending-approval tracking are unit-tested in Vitest.
+ * Monitor-only: only sends the initial `hello` cursor handshake and never emits
+ * remote mutation commands (`send_prompt`, `resolve_approval`, `interrupt_thread`).
  */
 
 import {
@@ -11,17 +13,12 @@ import {
   safeParseWsServerFrame,
   serializeWsFrame,
   type AckFrame,
-  type ApprovalDecision,
   type HelloFrame,
-  type InterruptThreadFrame,
-  type ResolveApprovalFrame,
   type RiskLevel,
-  type SendPromptFrame,
   type ServerEventFrame,
   type SummaryResponse,
   type ThreadRow,
   type ThreadStatus,
-  type WsClientFrame,
   type WsServerFrame,
 } from '@hextrail/protocol';
 import { extractDiffsFromEvents, type DiffFile } from './diff.js';
@@ -220,15 +217,8 @@ export function buildWsConnectDescriptor(params: WsConnectAuthParams): WsConnect
 }
 
 /* ------------------------------------------------------------------ */
-/* Command builders                                                    */
+/* Client handshake builder (read-only monitor)                        */
 /* ------------------------------------------------------------------ */
-
-let reqCounter = 0;
-
-export function nextRequestId(prefix = 'req'): string {
-  reqCounter += 1;
-  return `${prefix}_${Date.now().toString(36)}_${reqCounter}`;
-}
 
 export function buildHelloFrame(
   cursors: Record<string, number>,
@@ -242,45 +232,6 @@ export function buildHelloFrame(
     frame.globalCursor = globalCursor;
   }
   return frame;
-}
-
-export function buildSendPromptFrame(input: {
-  threadId: string;
-  text: string;
-  reqId?: string;
-}): SendPromptFrame {
-  return {
-    type: 'send_prompt',
-    reqId: input.reqId ?? nextRequestId('prompt'),
-    threadId: input.threadId,
-    text: input.text,
-  };
-}
-
-export function buildResolveApprovalFrame(input: {
-  approvalId: string;
-  decision: ApprovalDecision;
-  actionHash: string;
-  reqId?: string;
-}): ResolveApprovalFrame {
-  return {
-    type: 'resolve_approval',
-    reqId: input.reqId ?? nextRequestId('approval'),
-    approvalId: input.approvalId,
-    decision: input.decision,
-    actionHash: input.actionHash,
-  };
-}
-
-export function buildInterruptThreadFrame(input: {
-  threadId: string;
-  reqId?: string;
-}): InterruptThreadFrame {
-  return {
-    type: 'interrupt_thread',
-    reqId: input.reqId ?? nextRequestId('interrupt'),
-    threadId: input.threadId,
-  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -804,46 +755,6 @@ export class WsController {
     }
     this.setState(applyServerFrame(this.state, parsed.data, this.now()));
     return true;
-  }
-
-  sendFrame(frame: WsClientFrame): boolean {
-    if (!this.socket || this.socket.readyState !== WS_OPEN) {
-      return false;
-    }
-    this.socket.send(serializeWsFrame(frame));
-    return true;
-  }
-
-  sendPrompt(threadId: string, text: string, reqId?: string): SendPromptFrame {
-    const frame = buildSendPromptFrame({ threadId, text, reqId });
-    const sent = this.sendFrame(frame);
-    if (!sent) {
-      throw new Error('WebSocket is not connected');
-    }
-    return frame;
-  }
-
-  resolveApproval(input: {
-    approvalId: string;
-    decision: ApprovalDecision;
-    actionHash: string;
-    reqId?: string;
-  }): ResolveApprovalFrame {
-    const frame = buildResolveApprovalFrame(input);
-    const sent = this.sendFrame(frame);
-    if (!sent) {
-      throw new Error('WebSocket is not connected');
-    }
-    return frame;
-  }
-
-  interruptThread(threadId: string, reqId?: string): InterruptThreadFrame {
-    const frame = buildInterruptThreadFrame({ threadId, reqId });
-    const sent = this.sendFrame(frame);
-    if (!sent) {
-      throw new Error('WebSocket is not connected');
-    }
-    return frame;
   }
 
   getDiffsForThread(threadId: string): DiffFile[] {
