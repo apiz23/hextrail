@@ -57,6 +57,7 @@ export class CodexAdapter extends ProcessAgentAdapter {
   private readonly seenDeltaItemIds = new Set<string>();
   private readonly gatedItemIds = new Set<string>();
   private readonly promptQueue: string[] = [];
+  private readonly completedTurnIds = new Set<string>();
 
   private threadId: string | null = null;
   private currentTurnId: string | null = null;
@@ -255,7 +256,7 @@ export class CodexAdapter extends ProcessAgentAdapter {
         if (this.exited) return;
         const turn = isRecord(result) && isRecord(result.turn) ? result.turn : null;
         const turnId = turn && typeof turn.id === 'string' ? turn.id : null;
-        if (turnId) {
+        if (turnId && !this.completedTurnIds.has(turnId)) {
           this.currentTurnId = turnId;
           this.emit({
             kind: 'status_change',
@@ -493,6 +494,13 @@ export class CodexAdapter extends ProcessAgentAdapter {
           });
         }
 
+        if (turnId) {
+          this.completedTurnIds.add(turnId);
+          if (this.completedTurnIds.size > 256) {
+            const oldest = this.completedTurnIds.values().next().value;
+            if (oldest !== undefined) this.completedTurnIds.delete(oldest);
+          }
+        }
         this.currentTurnId = null;
         this.turnInFlight = false;
         this.latestTokenUsage = undefined;
