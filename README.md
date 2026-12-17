@@ -116,7 +116,7 @@ pnpm --filter @hextrail/mobile test
 pnpm --filter @hextrail/mobile start
 ```
 
-Home-screen widgets (iOS WidgetKit / Android Glance) stay `status:read` bearer-only against `GET /api/summary`, whose optional additive `stats` field carries only today's aggregate totals so small/medium widgets can show `Today $0.42 · 1.8M tok · 68% cache` alongside running / needs-approval counts. Widget and Live Activities source plus pure-TS tests are implemented; native `expo prebuild` + Xcode/Gradle targets and device verification are still pending.
+Home-screen widgets (iOS WidgetKit / Android Glance) stay `status:read` bearer-only against `GET /api/summary`, whose optional additive `stats` field carries only today's aggregate totals so small/medium widgets can show `Today $0.42 · 1.8M tok · 68% cache` alongside running / needs-approval counts. Pairing approval issues the native widget token on a keyless widget-scoped companion consumer linked to the paired phone (`parent_device_id`); the keyed phone device keeps strict DPoP, and revoking the phone cascades to its widget companion. Widget and Live Activities source plus pure-TS tests are implemented; native `expo prebuild` + Xcode/Gradle targets and device verification are still pending.
 
 ## Menu bar widget (macOS)
 

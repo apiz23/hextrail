@@ -264,6 +264,17 @@ describe('QR Pairing store and HTTPS e2e flow', () => {
     expect(pollApproved.body.hostName).toBe('pair-host');
     expect(pollApproved.body.bearerToken).toBeTruthy();
     expect(pollApproved.body.widgetToken).toBeTruthy();
+    expect(
+      store.listDevices().filter((d) => d.status === 'active').map((d) => d.name).sort(),
+    ).toEqual(['iPhone 16 Pro', 'iPhone 16 Pro (widget)']);
+
+    // Widget companion is keyless and widget-scoped: /api/summary works bearer-only.
+    const widgetSummary = await httpsJson({
+      url: `${baseUrl}/api/summary`,
+      cert,
+      headers: { Authorization: `Bearer ${pollApproved.body.widgetToken}` },
+    });
+    expect(widgetSummary.status).toBe(200);
 
     // Second read must NOT return tokens again
     const pollAgain = await httpsJson({

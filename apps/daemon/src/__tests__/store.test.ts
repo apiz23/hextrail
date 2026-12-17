@@ -279,4 +279,23 @@ describe('DaemonStore', () => {
 
     store.close();
   });
+
+  it('cascades revocation from a paired device to its widget companion', () => {
+    const store = new DaemonStore(':memory:');
+    const phone = store.addDevice({ name: 'Phone', publicKeyJwk: '{}' });
+    const widget = store.addDevice({
+      name: 'Phone (widget)',
+      widgetOnly: true,
+      parentDeviceId: phone.device.id,
+    });
+    expect(store.authenticateToken(phone.token)?.scope).toBe('full');
+    expect(store.authenticateToken(widget.token)?.scope).toBe('widget');
+
+    store.revokeDevice(phone.device.id);
+    expect(store.authenticateToken(phone.token)).toBeNull();
+    expect(store.authenticateToken(widget.token)).toBeNull();
+    expect(store.isDeviceActive(phone.device.id)).toBe(false);
+    expect(store.isDeviceActive(widget.device.id)).toBe(false);
+    store.close();
+  });
 });

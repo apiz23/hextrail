@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS devices (
   last_seen_at      INTEGER,
   last_ip           TEXT,
   paired_at         INTEGER NOT NULL,
-  revoked_at        INTEGER
+  revoked_at        INTEGER,
+  parent_device_id  TEXT REFERENCES devices(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS pairing_tokens (
@@ -173,6 +174,12 @@ export class DaemonStore {
   private migrate(): void {
     this.transaction(() => {
       this.db.exec(SCHEMA_SQL);
+      const deviceColumns = this.db.prepare('PRAGMA table_info(devices)').all() as Array<{
+        name: string;
+      }>;
+      if (!deviceColumns.some((col) => col.name === 'parent_device_id')) {
+        this.db.exec('ALTER TABLE devices ADD COLUMN parent_device_id TEXT');
+      }
       const row = this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
       if ((row?.user_version ?? 0) < 1) {
         this.db.exec('PRAGMA user_version = 1;');
@@ -560,6 +567,7 @@ export class DaemonStore {
     widgetOnly?: boolean;
     publicKeyJwk?: string;
     pairedAt?: number;
+    parentDeviceId?: string;
   }): AddDeviceResult {
     const now = input.pairedAt ?? Date.now();
     const id = generateId('dev');
@@ -589,8 +597,8 @@ export class DaemonStore {
       .prepare(
         `INSERT INTO devices (
           id, name, token_hash, widget_token_hash, public_key_jwk,
-          status, last_seen_at, last_ip, paired_at, revoked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          status, last_seen_at, last_ip, paired_at, revoked_at, parent_device_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         device.id,
@@ -603,6 +611,7 @@ export class DaemonStore {
         device.last_ip,
         device.paired_at,
         device.revoked_at,
+        input.parentDeviceId ?? null,
       );
 
     const widgetToken = input.widgetOnly ? primarySecret : secondarySecret;
@@ -648,8 +657,10 @@ export class DaemonStore {
       if (existing.status === 'revoked') return existing;
       const now = revokedAt ?? Date.now();
       this.db
-        .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE id = ?")
-        .run(now, id);
+        .prepare(
+          "UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active' AND (id = ? OR parent_device_id = ?)",
+        )
+        .run(now, id, id);
       return this.db.prepare('SELECT * FROM devices WHERE id = ?').get(id) as unknown as DeviceRow;
     });
   }
@@ -660,8 +671,10 @@ export class DaemonStore {
       const rows = (
         exceptId
           ? this.db
-              .prepare("SELECT id FROM devices WHERE status = 'active' AND id != ?")
-              .all(exceptId)
+              .prepare(
+                "SELECT id FROM devices WHERE status = 'active' AND id != ? AND (parent_device_id IS NULL OR parent_device_id != ?)",
+              )
+              .all(exceptId, exceptId)
           : this.db.prepare("SELECT id FROM devices WHERE status = 'active'").all()
       ) as Array<{ id: string }>;
 
@@ -669,8 +682,10 @@ export class DaemonStore {
 
       if (exceptId) {
         this.db
-          .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active' AND id != ?")
-          .run(now, exceptId);
+          .prepare(
+            "UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active' AND id != ? AND (parent_device_id IS NULL OR parent_device_id != ?)",
+          )
+          .run(now, exceptId, exceptId);
       } else {
         this.db
           .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE status = 'active'")

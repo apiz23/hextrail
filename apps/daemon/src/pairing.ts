@@ -306,21 +306,29 @@ export class PairingManager {
       };
     }
 
-    const { revokedIds, added } = this.store.transaction(() => {
+    const { revokedIds, added, widgetCompanion } = this.store.transaction(() => {
       const revokedIds = this.store.revokeAllActiveDevices(undefined, now);
       const added = this.store.addDevice({
         name: req.deviceName,
         publicKeyJwk: JSON.stringify(req.devicePubKey),
         pairedAt: now,
       });
-      return { revokedIds, added };
+      // Native home-screen widgets are bearer-only. Give them a keyless,
+      // widget-scoped companion row so the keyed phone device keeps strict DPoP.
+      const widgetCompanion = this.store.addDevice({
+        name: `${req.deviceName.slice(0, 57)} (widget)`,
+        widgetOnly: true,
+        pairedAt: now,
+        parentDeviceId: added.device.id,
+      });
+      return { revokedIds, added, widgetCompanion };
     });
 
     req.status = 'approved';
     req.approvedTokens = {
       deviceId: added.device.id,
       bearerToken: added.token,
-      widgetToken: added.widgetToken,
+      widgetToken: widgetCompanion.token,
       hostName: input.hostName,
     };
 

@@ -135,6 +135,11 @@ Shape of pairing endpoints (JSON; all errors `{error: ERROR_CODES.*, message}`):
 - Instant revoke: existing device endpoints re-check `isDeviceActive` on each WS frame
   and heartbeat sweep, closing revoked sockets with 1008. Also close sockets on
   approval-triggered revoke.
+- Native widget token split: because WidgetKit/Glance clients are bearer-only,
+  approval also creates a keyless `widgetOnly` companion device linked via
+  `devices.parent_device_id` and returns that companion's widget-scoped token; the
+  phone's full bearer stays on the Ed25519-keyed device and requires DPoP. Revoking
+  the phone cascades to the companion, and re-pairing revokes both.
 
 ### 4. Device-key DPoP enforcement (`src/dpop.ts`)
 
