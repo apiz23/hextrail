@@ -7,7 +7,7 @@ import {
   type WidgetBridgeNative,
 } from './widget-bridge.js';
 
-const VALID_FP = `sha256:${'a1b2c3d4'.repeat(8)}`;
+const VALID_FP = `sha256:${'a'.repeat(42)}A`;
 const SECRET_TOKEN = 'wtok_super_secret_9876543210';
 
 function makeCredentials(overrides: Partial<PairedCredentials> = {}): PairedCredentials {

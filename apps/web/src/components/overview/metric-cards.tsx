@@ -53,7 +53,7 @@ export function MetricCards({
       label: "Total traces",
       value: stats.totalTraces.toLocaleString("en-US"),
       hint: `${totalSpans.toLocaleString("en-US")} spans across ${stats.activeProjects} active project${stats.activeProjects === 1 ? "" : "s"}`,
-      badge: totalSpans > 0 ? `${totalSpans.toLocaleString("en-US")} spans` : null,
+      badge: null as string | null,
       icon: ListTree,
       tone: "text-foreground",
     },
@@ -72,7 +72,7 @@ export function MetricCards({
         p95LatencyMs > 0
           ? `P95 latency ${formatDuration(p95LatencyMs)}`
           : "Mean trace duration in range",
-      badge: p95LatencyMs > 0 ? `P95 ${formatDuration(p95LatencyMs)}` : null,
+      badge: null as string | null,
       icon: Clock,
       tone: "text-foreground",
     },
@@ -80,11 +80,7 @@ export function MetricCards({
       label: "Tokens & cache",
       value: formatTokenCount(combinedTokens),
       hint: tokenHint,
-      badge: hasCache
-        ? `${formatPercent(cacheHitRate)} cache hit`
-        : combinedTokens > 0
-          ? `${formatTokenCount(totalInputTokens)} in`
-          : null,
+      badge: hasCache ? `${formatPercent(cacheHitRate)} cache` : null,
       icon: Cpu,
       tone: "text-foreground",
     },
@@ -97,25 +93,20 @@ export function MetricCards({
           : hasCache
             ? `Prompt cache hit rate ${formatPercent(cacheHitRate)}`
             : "Estimated across tracked models",
-      badge:
-        todayCostUsd > 0
-          ? `Today ${formatUsd(todayCostUsd)}`
-          : combinedTokens > 0
-            ? `${formatTokenCount(combinedTokens)} tok`
-            : null,
+      badge: null as string | null,
       icon: Coins,
       tone: "text-foreground",
     },
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
       {cards.map((card) => {
         const Icon = card.icon;
         return (
           <Card key={card.label} className="rounded-lg">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
+              <CardTitle className="font-sans text-sm font-medium text-muted-foreground">
                 {card.label}
               </CardTitle>
               <Icon aria-hidden="true" className="size-4 text-muted-foreground" />

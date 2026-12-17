@@ -93,17 +93,17 @@ export interface CreateStatsRequestHeadersInput {
 }
 
 /**
- * Builds `Authorization: Bearer` + ECDSA P-256 `DPoP` headers for `GET /api/stats?days=N`.
+ * Builds `Authorization: Bearer` + Ed25519 `DPoP` headers for `GET /api/stats?days=N`.
  */
 export function createStatsRequestHeaders(
   input: CreateStatsRequestHeadersInput,
 ): { Authorization: string; DPoP: string; Accept: string } {
-  const path = buildStatsPath(input.days);
+  // Validate days (buildStatsPath throws outside 1..30); DPoP htu is pathname-only.
+  buildStatsPath(input.days);
   const dpop = createDpopHeader({
-    deviceId: input.credentials.deviceId,
     method: 'GET',
-    path,
-    body: '',
+    path: '/api/stats',
+    accessToken: input.credentials.bearerToken,
     privateKey: input.credentials.privateKeyJwk,
     timestampMs: input.timestampMs,
     nonce: input.nonce,

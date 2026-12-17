@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   lintSkillFrontmatter,
   parseSkillFrontmatter,
   readSkillContent,
+  resolveDefaultWorkspaceDir,
 } from "./discover";
 
 let tempRoot: string | null = null;
@@ -213,6 +214,137 @@ describe("discoverLocalSkills", () => {
     const res = discoverLocalSkills({ home, cwd });
     expect(res.skills.map((s) => s.id)).toEqual(["real-skill"]);
     expect(res.providers.find((p) => p.id === "claude")?.skillCount).toBe(0);
+  });
+
+  it("discovers ~/.gemini/config/skills first for Antigravity and supports symlinked T3 roots inside home", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skills-agy-config-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    const geminiConfigSkills = join(home, ".gemini", "config", "skills");
+    mkdirSync(join(geminiConfigSkills, "agy-skill"), { recursive: true });
+    writeFileSync(
+      join(geminiConfigSkills, "agy-skill", "SKILL.md"),
+      "---\nname: agy-skill\ndescription: Global Antigravity config skill\n---\n",
+    );
+
+    const t3ConfigDir = join(
+      home,
+      ".t3",
+      "userdata",
+      "providers",
+      "antigravity",
+      "hash123",
+      "config",
+    );
+    mkdirSync(t3ConfigDir, { recursive: true });
+    symlinkSync(
+      geminiConfigSkills,
+      join(t3ConfigDir, "skills"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const res = discoverLocalSkills({ home, cwd });
+    const antigravity = res.providers.find((p) => p.id === "antigravity");
+    expect(antigravity?.detected).toBe(true);
+    expect(antigravity?.skillCount).toBe(1);
+    expect(antigravity?.roots[0]).toBe(geminiConfigSkills);
+
+    const skill = res.skills.find((s) => s.id === "agy-skill");
+    expect(skill?.providers.antigravity.installed).toBe(true);
+    expect(skill?.providers.antigravity.isSymlink).toBe(false);
+    expect(skill?.providers.antigravity.sourcePath).toBe(
+      join(geminiConfigSkills, "agy-skill", "SKILL.md"),
+    );
+  });
+
+  it("discovers in-home symlinked skills with isSymlink=true and prevents symlink cycles", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skills-inhome-symlink-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    const sharedSkill = join(home, ".agents", "skills", "foo");
+    mkdirSync(sharedSkill, { recursive: true });
+    writeFileSync(
+      join(sharedSkill, "SKILL.md"),
+      "---\nname: foo\ndescription: Shared skill\n---\n",
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    mkdirSync(claudeSkills, { recursive: true });
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync("../../.agents/skills/foo", join(claudeSkills, "foo"), linkType);
+
+    // Self-referential cycle inside ~/.codex/skills should terminate cleanly.
+    const codexSkills = join(home, ".codex", "skills");
+    mkdirSync(join(codexSkills, "sub"), { recursive: true });
+    symlinkSync(codexSkills, join(codexSkills, "sub", "loop"), linkType);
+
+    const res = discoverLocalSkills({ home, cwd });
+    const foo = res.skills.find((s) => s.id === "foo");
+    expect(foo?.providers.agents.installed).toBe(true);
+    expect(foo?.providers.agents.isSymlink).toBe(false);
+    expect(foo?.providers.claude.installed).toBe(true);
+    expect(foo?.providers.claude.isSymlink).toBe(true);
+  });
+
+  it("skips .trash, .hx-stage-*, and .hx-backup-* directories during discovery", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skills-skip-hidden-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    const claudeSkills = join(home, ".claude", "skills");
+    mkdirSync(join(claudeSkills, "active-skill"), { recursive: true });
+    mkdirSync(join(claudeSkills, ".trash", "deleted-skill"), { recursive: true });
+    mkdirSync(join(claudeSkills, ".hx-stage-123", "staged-skill"), {
+      recursive: true,
+    });
+    mkdirSync(join(claudeSkills, ".hx-backup-123", "backup-skill"), {
+      recursive: true,
+    });
+
+    writeFileSync(
+      join(claudeSkills, "active-skill", "SKILL.md"),
+      "---\nname: active-skill\ndescription: Active\n---\n",
+    );
+    writeFileSync(
+      join(claudeSkills, ".trash", "deleted-skill", "SKILL.md"),
+      "---\nname: deleted-skill\ndescription: Deleted\n---\n",
+    );
+    writeFileSync(
+      join(claudeSkills, ".hx-stage-123", "staged-skill", "SKILL.md"),
+      "---\nname: staged-skill\ndescription: Staged\n---\n",
+    );
+    writeFileSync(
+      join(claudeSkills, ".hx-backup-123", "backup-skill", "SKILL.md"),
+      "---\nname: backup-skill\ndescription: Backup\n---\n",
+    );
+
+    const res = discoverLocalSkills({ home, cwd });
+    expect(res.skills.map((s) => s.id)).toEqual(["active-skill"]);
+  });
+
+  it("walks up to the nearest .git root in resolveDefaultWorkspaceDir when env is unset", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skills-git-root-"));
+    const repoRoot = join(tempRoot, "repo");
+    const nestedDir = join(repoRoot, "apps", "web");
+    mkdirSync(join(repoRoot, ".git"), { recursive: true });
+    mkdirSync(nestedDir, { recursive: true });
+
+    const prevEnv = process.env.HEXTRAIL_WORKSPACE_DIR;
+    const prevCwd = process.cwd();
+    delete process.env.HEXTRAIL_WORKSPACE_DIR;
+    try {
+      process.chdir(nestedDir);
+      expect(resolveDefaultWorkspaceDir()).toBe(realpathSync(repoRoot));
+    } finally {
+      process.chdir(prevCwd);
+      if (prevEnv === undefined) {
+        delete process.env.HEXTRAIL_WORKSPACE_DIR;
+      } else {
+        process.env.HEXTRAIL_WORKSPACE_DIR = prevEnv;
+      }
+    }
   });
 
   it("uses HEXTRAIL_WORKSPACE_DIR as default workspace cwd when options.cwd is omitted", () => {

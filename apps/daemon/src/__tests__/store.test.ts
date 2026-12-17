@@ -161,7 +161,7 @@ describe('DaemonStore', () => {
     store.close();
   });
 
-  it('migrates Phase 1 user_version 0 DB to user_version 2 without data loss', () => {
+  it('migrates a legacy user_version 0 DB without data loss', () => {
     const dbPath = makeTempDb();
     const raw = new DatabaseSync(dbPath);
     raw.exec(`
@@ -235,127 +235,47 @@ describe('DaemonStore', () => {
     raw.close();
 
     const store = new DaemonStore(dbPath);
-    expect(store.getSchemaVersion()).toBe(2);
     expect(store.getThread('thr_v1')?.title).toBe('Legacy Thread');
     expect(store.authenticateToken('legacy-tok')?.device.id).toBe('dev_v1');
-    expect(store.listPendingPairingSessions()).toEqual([]);
     store.close();
   });
 
-  it('consumes pairing tokens atomically, manages sessions, revokes all prior devices, and delivers tokens once', () => {
+  it('consumes pairing tokens atomically and revokes prior active devices', () => {
     const store = new DaemonStore(':memory:');
     const now = 1_700_000_000_000;
 
-    // Seed two active devices (full + widget) to verify single-device revocation
     const prevFull = store.addDevice({ name: 'Old Phone' });
     const prevWidget = store.addDevice({ name: 'Old Widget', widgetOnly: true });
 
-    const { pairToken } = store.createPairingToken({ ttlMs: 60_000, now });
-    const kp1 = generateDeviceKeyPair();
+    const tokenHash = sha256Hex('one-time-pair-token');
+    store.createPairingToken({ tokenHash, sasCode: '4821', expiresAt: now + 60_000 });
 
     // Expired attempt fails
-    const expiredAttempt = store.consumePairingTokenAndCreateSession({
-      pairToken,
-      deviceName: 'New iPhone',
-      devicePubKey: kp1.publicKey,
-      now: now + 60_000,
+    expect(store.consumePairingToken(tokenHash, now + 60_000)).toBeNull();
+
+    // Valid consume succeeds exactly once
+    const first = store.consumePairingToken(tokenHash, now + 1_000);
+    expect(first).toEqual({ sasCode: '4821', expiresAt: now + 60_000 });
+    expect(store.consumePairingToken(tokenHash, now + 1_001)).toBeNull();
+
+    // Revoke all previous active devices, then add the newly paired keyed device
+    const revoked = store.revokeAllActiveDevices();
+    expect(revoked.sort()).toEqual([prevFull.device.id, prevWidget.device.id].sort());
+
+    const kp = generateDeviceKeyPair();
+    const added = store.addDevice({
+      name: 'New iPhone',
+      publicKeyJwk: JSON.stringify(kp.publicJwk),
     });
-    expect(expiredAttempt).toEqual({ ok: false, reason: 'invalid_or_expired' });
-
-    // Valid consume succeeds once
-    const first = store.consumePairingTokenAndCreateSession({
-      pairToken,
-      deviceName: 'New iPhone',
-      devicePubKey: kp1.publicKey,
-      sessionTtlMs: 300_000,
-      now: now + 1000,
-    });
-    expect(first.ok).toBe(true);
-    if (!first.ok) throw new Error('unreachable');
-
-    // Second consume of same token fails atomically
-    const replay = store.consumePairingTokenAndCreateSession({
-      pairToken,
-      deviceName: 'Attacker',
-      devicePubKey: kp1.publicKey,
-      now: now + 1001,
-    });
-    expect(replay).toEqual({ ok: false, reason: 'invalid_or_expired' });
-
-    // Pending before approval
-    expect(store.listPendingPairingSessions(now + 2000)).toHaveLength(1);
-    expect(store.finalizePairingPoll(first.session.id, first.pollToken, now + 2000)).toEqual({
-      ok: true,
-      status: 'pending',
-    });
-
-    // Wrong pollToken -> unauthorized
-    expect(store.finalizePairingPoll(first.session.id, 'wrong-secret', now + 2000)).toEqual({
-      ok: false,
-      code: 'unauthorized',
-    });
-
-    // Approve -> first poll returns paired with both tokens and revokes ALL previous active devices
-    const approved = store.approvePairingSession(first.session.id, now + 3000);
-    expect(approved.ok).toBe(true);
-    expect(store.listPendingPairingSessions(now + 3000)).toHaveLength(0);
-
-    const finalized = store.finalizePairingPoll(first.session.id, first.pollToken, now + 4000);
-    expect(finalized.ok).toBe(true);
-    if (!finalized.ok || finalized.status !== 'paired') throw new Error('expected paired');
-    expect(finalized.revokedDeviceIds.sort()).toEqual([prevFull.device.id, prevWidget.device.id].sort());
-    expect(finalized.bearerToken).toBeTruthy();
-    expect(finalized.widgetToken).toBeTruthy();
-    expect(finalized.bearerToken).not.toBe(finalized.widgetToken);
-
-    // Previous devices are revoked; new device has both full and widget tokens + real pubkey
     expect(store.authenticateToken(prevFull.token)).toBeNull();
     expect(store.authenticateToken(prevWidget.token)).toBeNull();
-    const authFull = store.authenticateToken(finalized.bearerToken);
+    const authFull = store.authenticateToken(added.token);
     expect(authFull?.scope).toBe('full');
-    expect(authFull?.device.id).toBe(finalized.deviceId);
-    expect(JSON.parse(authFull!.device.public_key_jwk)).toEqual(kp1.publicKey);
-    const authWidget = store.authenticateToken(finalized.widgetToken);
+    expect(authFull?.device.id).toBe(added.device.id);
+    expect(JSON.parse(authFull!.device.public_key_jwk)).toEqual(kp.publicJwk);
+    const authWidget = store.authenticateToken(added.widgetToken);
     expect(authWidget?.scope).toBe('widget');
-    expect(authWidget?.device.id).toBe(finalized.deviceId);
-
-    // Subsequent polls return expired without re-delivering tokens
-    expect(store.finalizePairingPoll(first.session.id, first.pollToken, now + 5000)).toEqual({
-      ok: true,
-      status: 'expired',
-    });
-
-    // Rejection & expiration paths
-    const tok2 = store.createPairingToken({ ttlMs: 60_000, now });
-    const ex2 = store.consumePairingTokenAndCreateSession({
-      pairToken: tok2.pairToken,
-      deviceName: 'Rejected Phone',
-      devicePubKey: kp1.publicKey,
-      sessionTtlMs: 10_000,
-      now,
-    });
-    if (!ex2.ok) throw new Error('expected ok');
-    expect(store.rejectPairingSession(ex2.session.id, now + 100).ok).toBe(true);
-    expect(store.approvePairingSession(ex2.session.id, now + 200).ok).toBe(false);
-    expect(store.finalizePairingPoll(ex2.session.id, ex2.pollToken, now + 300)).toEqual({
-      ok: true,
-      status: 'rejected',
-    });
-
-    const tok3 = store.createPairingToken({ ttlMs: 60_000, now });
-    const ex3 = store.consumePairingTokenAndCreateSession({
-      pairToken: tok3.pairToken,
-      deviceName: 'Expired Phone',
-      devicePubKey: kp1.publicKey,
-      sessionTtlMs: 5_000,
-      now,
-    });
-    if (!ex3.ok) throw new Error('expected ok');
-    expect(store.finalizePairingPoll(ex3.session.id, ex3.pollToken, now + 5_000)).toEqual({
-      ok: true,
-      status: 'expired',
-    });
-    expect(store.getPairingSession(ex3.session.id)?.status).toBe('expired');
+    expect(authWidget?.device.id).toBe(added.device.id);
 
     store.close();
   });

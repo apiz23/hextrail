@@ -204,10 +204,9 @@ export function buildWsConnectDescriptor(params: WsConnectAuthParams): WsConnect
   };
   if (params.privateKey) {
     headers.DPoP = createDpopHeader({
-      deviceId: params.deviceId,
       method: 'GET',
       path: '/ws',
-      body: '',
+      accessToken: params.bearerToken,
       privateKey: params.privateKey,
       timestampMs: params.timestampMs,
       nonce: params.nonce,

@@ -46,7 +46,7 @@ class HextrailWidgetBridgeModule : Module() {
 
       val validSpkiFp = spkiFp.trim()
       if (!SPKI_FP_REGEX.matches(validSpkiFp)) {
-        throw WidgetBridgeException("Invalid spkiFp: expected sha256:<64 lowercase hex characters>.")
+        throw WidgetBridgeException("Invalid spkiFp: expected canonical sha256:<base64url> SPKI fingerprint.")
       }
 
       val validToken = widgetToken.trim()
@@ -205,7 +205,7 @@ class HextrailWidgetBridgeModule : Module() {
 
     private const val WIDGET_RECEIVER_CLASS = "dev.hextrail.mobile.widget.HextrailWidgetReceiver"
 
-    private val SPKI_FP_REGEX = Regex("^sha256:[0-9a-f]{64}$")
+    private val SPKI_FP_REGEX = Regex("^sha256:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 
     private val EXPLICIT_METADATA_KEYS = listOf(
       KEY_TS_URL,

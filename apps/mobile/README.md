@@ -13,15 +13,15 @@ This app is strictly a **view-only monitor** with **no remote control**:
 
 1. Run `agentd pair` on your host machine.
 2. In the mobile app, scan the QR code via `expo-camera` or paste the `t3pair://v1` URI manually.
-3. The app probes Tailscale and LAN endpoints against the expected TLS SPKI fingerprint (`sha256:...`), generates an ECDSA P-256 device keypair (`DPoP`), and displays a 4-digit SAS confirmation code.
-4. Confirm the pairing on the host (`agentd pair approve <pairingId>`). Credentials (`bearerToken`, `widgetToken`, and P-256 private key) are stored locally via `expo-secure-store`.
+3. The app probes Tailscale and LAN endpoints against the expected TLS SPKI fingerprint (`sha256:...`), generates an Ed25519 device keypair (`dpop+jwt` DPoP), and displays a 4-digit SAS confirmation code.
+4. Confirm the pairing on the host (`agentd pair` interactively, or approve with the printed 4-digit SAS). Credentials (`bearerToken`, `widgetToken`, and Ed25519 private key) are stored locally via `expo-secure-store`.
 
 ## Screens
 
 Top-level monitor views (`Stats`, `Threads`, `Settings`) share a persistent bottom navigation bar (`BottomNav`) with a live waiting-approval badge on `Threads`. `Pairing` and `ThreadDetail` render full-screen without the bottom tab bar.
 
 - **Pairing (`PairingScreen`)**: QR code scanner, manual `t3pair://v1` URI fallback, endpoint probing, and 4-digit SAS confirmation.
-- **Stats (`StatsScreen`, default home after boot/pairing)**: Read-only usage monitor querying `GET /api/stats?days=1|7|30` (`Today`, `7d`, `30d`) with Bearer + ECDSA P-256 DPoP. Displays estimated/reported spend, total tokens, cache hit rate, turns, token/activity breakdown (input/output/cache read/cache write, tool calls, approvals, errors), provider share bars, daily token mini-chart (`7d`/`30d`), top models (with unpriced model badges/note), top tools, and an embedded live thread/approval strip linking to `Threads`.
+- **Stats (`StatsScreen`, default home after boot/pairing)**: Read-only usage monitor querying `GET /api/stats?days=1|7|30` (`Today`, `7d`, `30d`) with Bearer + Ed25519 DPoP. Displays estimated/reported spend, total tokens, cache hit rate, turns, token/activity breakdown (input/output/cache read/cache write, tool calls, approvals, errors), provider share bars, daily token mini-chart (`7d`/`30d`), top models (with unpriced model badges/note), top tools, and an embedded live thread/approval strip linking to `Threads`.
 - **Threads (`ThreadsScreen`)**: Live read-only thread list with status counts (`Approval`, `Running`, `Error`, `Idle`), connection pill, pull-to-refresh, and pending host approval counts.
 - **Thread Detail (`ThreadDetailScreen`)**: Read-only `Stream` | `Diff (N files)` segmented viewer, parsed unified diff cards, and a view-only `Waiting for host approval` indicator when approvals are pending on the host.
 - **Settings (`SettingsScreen`)**: Read-only monitor scope info, connection & TLS SPKI pinning diagnostics, manual WebSocket reconnect, re-pair flow, and local device revoke/key wipe.

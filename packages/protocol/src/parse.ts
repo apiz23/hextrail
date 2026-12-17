@@ -1,29 +1,39 @@
 import type { z } from 'zod';
 import { ProtocolParseError, type ProtocolValidationIssue } from './errors.js';
 import {
+  adminPairConfirmRequestSchema,
+  adminPairConfirmResponseSchema,
+  adminPairPendingResponseSchema,
+  adminPairStartRequestSchema,
+  adminPairStartResponseSchema,
   approvalRowSchema,
   deviceRowSchema,
   eventRowSchema,
+  pairExchangePendingSchema,
   pairExchangeRequestSchema,
-  pairExchangeResponseSchema,
-  pairPollRequestSchema,
   pairPollResponseSchema,
   statsResponseSchema,
   summaryResponseSchema,
+  t3PairPayloadSchema,
   threadRowSchema,
   wsClientFrameSchema,
   wsServerFrameSchema,
 } from './schemas.js';
 import type {
+  AdminPairConfirmRequest,
+  AdminPairConfirmResponse,
+  AdminPairPendingResponse,
+  AdminPairStartRequest,
+  AdminPairStartResponse,
   ApprovalRow,
   DeviceRow,
   EventRow,
+  PairExchangePending,
   PairExchangeRequest,
-  PairExchangeResponse,
-  PairPollRequest,
   PairPollResponse,
   StatsResponse,
   SummaryResponse,
+  T3PairPayload,
   ThreadRow,
   WsClientFrame,
   WsServerFrame,
@@ -131,22 +141,6 @@ export function parseDeviceRow(input: unknown): DeviceRow {
   return parseWithSchema(deviceRowSchema, 'DeviceRow', input);
 }
 
-export function parsePairExchangeRequest(input: unknown): PairExchangeRequest {
-  return parseWithSchema(pairExchangeRequestSchema, 'PairExchangeRequest', input);
-}
-
-export function parsePairExchangeResponse(input: unknown): PairExchangeResponse {
-  return parseWithSchema(pairExchangeResponseSchema, 'PairExchangeResponse', input);
-}
-
-export function parsePairPollRequest(input: unknown): PairPollRequest {
-  return parseWithSchema(pairPollRequestSchema, 'PairPollRequest', input);
-}
-
-export function parsePairPollResponse(input: unknown): PairPollResponse {
-  return parseWithSchema(pairPollResponseSchema, 'PairPollResponse', input);
-}
-
 /* ---------- Non-throwing parsers ---------- */
 
 export function safeParseWsClientFrame(input: unknown): ParseResult<WsClientFrame> {
@@ -163,6 +157,100 @@ export function safeParseSummaryResponse(input: unknown): ParseResult<SummaryRes
 
 export function safeParseStatsResponse(input: unknown): ParseResult<StatsResponse> {
   return safeParseWithSchema(statsResponseSchema, 'StatsResponse', input);
+}
+
+/* ---------- Phase 2: Pairing parsers ---------- */
+
+export function parseT3PairPayload(input: unknown): T3PairPayload {
+  return parseWithSchema(t3PairPayloadSchema, 'T3PairPayload', input);
+}
+
+export function safeParseT3PairPayload(input: unknown): ParseResult<T3PairPayload> {
+  return safeParseWithSchema(t3PairPayloadSchema, 'T3PairPayload', input);
+}
+
+export function parsePairExchangeRequest(input: unknown): PairExchangeRequest {
+  return parseWithSchema(pairExchangeRequestSchema, 'PairExchangeRequest', input);
+}
+
+export function parsePairExchangeRequestJson(raw: string): PairExchangeRequest {
+  return parsePairExchangeRequest(decodeJson('PairExchangeRequest', raw));
+}
+
+export function safeParsePairExchangeRequest(input: unknown): ParseResult<PairExchangeRequest> {
+  return safeParseWithSchema(pairExchangeRequestSchema, 'PairExchangeRequest', input);
+}
+
+export function parsePairExchangePending(input: unknown): PairExchangePending {
+  return parseWithSchema(pairExchangePendingSchema, 'PairExchangePending', input);
+}
+
+export function safeParsePairExchangePending(input: unknown): ParseResult<PairExchangePending> {
+  return safeParseWithSchema(pairExchangePendingSchema, 'PairExchangePending', input);
+}
+
+export function parsePairPollResponse(input: unknown): PairPollResponse {
+  return parseWithSchema(pairPollResponseSchema, 'PairPollResponse', input);
+}
+
+export function parsePairPollResponseJson(raw: string): PairPollResponse {
+  return parsePairPollResponse(decodeJson('PairPollResponse', raw));
+}
+
+export function safeParsePairPollResponse(input: unknown): ParseResult<PairPollResponse> {
+  return safeParseWithSchema(pairPollResponseSchema, 'PairPollResponse', input);
+}
+
+export function parseAdminPairStartRequest(input: unknown): AdminPairStartRequest {
+  return parseWithSchema(adminPairStartRequestSchema, 'AdminPairStartRequest', input);
+}
+
+export function safeParseAdminPairStartRequest(input: unknown): ParseResult<AdminPairStartRequest> {
+  return safeParseWithSchema(adminPairStartRequestSchema, 'AdminPairStartRequest', input);
+}
+
+export function parseAdminPairStartResponse(input: unknown): AdminPairStartResponse {
+  return parseWithSchema(adminPairStartResponseSchema, 'AdminPairStartResponse', input);
+}
+
+export function safeParseAdminPairStartResponse(
+  input: unknown,
+): ParseResult<AdminPairStartResponse> {
+  return safeParseWithSchema(adminPairStartResponseSchema, 'AdminPairStartResponse', input);
+}
+
+export function parseAdminPairPendingResponse(input: unknown): AdminPairPendingResponse {
+  return parseWithSchema(adminPairPendingResponseSchema, 'AdminPairPendingResponse', input);
+}
+
+export function safeParseAdminPairPendingResponse(
+  input: unknown,
+): ParseResult<AdminPairPendingResponse> {
+  return safeParseWithSchema(adminPairPendingResponseSchema, 'AdminPairPendingResponse', input);
+}
+
+export function parseAdminPairConfirmRequest(input: unknown): AdminPairConfirmRequest {
+  return parseWithSchema(adminPairConfirmRequestSchema, 'AdminPairConfirmRequest', input);
+}
+
+export function parseAdminPairConfirmRequestJson(raw: string): AdminPairConfirmRequest {
+  return parseAdminPairConfirmRequest(decodeJson('AdminPairConfirmRequest', raw));
+}
+
+export function safeParseAdminPairConfirmRequest(
+  input: unknown,
+): ParseResult<AdminPairConfirmRequest> {
+  return safeParseWithSchema(adminPairConfirmRequestSchema, 'AdminPairConfirmRequest', input);
+}
+
+export function parseAdminPairConfirmResponse(input: unknown): AdminPairConfirmResponse {
+  return parseWithSchema(adminPairConfirmResponseSchema, 'AdminPairConfirmResponse', input);
+}
+
+export function safeParseAdminPairConfirmResponse(
+  input: unknown,
+): ParseResult<AdminPairConfirmResponse> {
+  return safeParseWithSchema(adminPairConfirmResponseSchema, 'AdminPairConfirmResponse', input);
 }
 
 /* ---------- Serialization ---------- */

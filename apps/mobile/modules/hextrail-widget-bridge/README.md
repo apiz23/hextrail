@@ -7,7 +7,7 @@ Local Expo Modules API bridge (`HextrailWidgetBridge`) synchronizing paired Hext
 Resolved in JS via `requireNativeModule('HextrailWidgetBridge')` from `'expo'`:
 
 - `syncWidgetConfig(tsUrl: string, lanUrl: string | null, hostName: string, spkiFp: string, widgetToken: string): Promise<void>`
-  - Validates `https://` URLs (`tsUrl`, and `lanUrl` if non-null), non-empty `hostName`, `spkiFp` (`^sha256:[0-9a-f]{64}$`), and non-empty `widgetToken` (fails closed on invalid input; never logs `widgetToken`).
+  - Validates `https://` URLs (`tsUrl`, and `lanUrl` if non-null), non-empty `hostName`, `spkiFp` (canonical `sha256:<base64url>`), and non-empty `widgetToken` (fails closed on invalid input; never logs `widgetToken`).
   - Writes non-secret metadata (`hextrail.widget.tsUrl`, `hextrail.widget.lanUrl`, `hextrail.widget.hostName`, `hextrail.widget.spkiFp`, `hextrail.widget.authFailed = false`) and clears cached summary keys (`hextrail.widget.lastSummaryJson`, `hextrail.widget.etag`, `hextrail.widget.lastFetchedAtMs`).
   - Writes `widgetToken` only to secure native storage (iOS shared Keychain or Android Keystore AES-256-GCM encrypted preferences).
 - `clearWidgetConfig(): Promise<void>`

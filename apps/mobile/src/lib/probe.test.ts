@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { probeDaemonEndpoints, ProbeError, type ProbeFetchFn } from './probe.js';
 
-const EXPECTED_FP = `sha256:${'0123456789abcdef'.repeat(4)}`;
-const WRONG_FP = `sha256:${'fedcba9876543210'.repeat(4)}`;
+const EXPECTED_FP = `sha256:${'a'.repeat(42)}A`;
+const WRONG_FP = `sha256:${'b'.repeat(42)}E`;
 
 describe('dual-probe', () => {
   it('prefers verified SPKI endpoint over faster unverified endpoint', async () => {

@@ -99,21 +99,12 @@ Data persists in `/data/hextrail.db` (`HEXTRAIL_DB_PATH=/data/hextrail.db`) with
 pnpm build:agent
 pnpm --filter @hextrail/daemon build
 
-# Generate local TLS material (cert.pem, key.pem) and print the SPKI fingerprint
-node apps/daemon/dist/cli.js tls init
+# Start HTTPS + WSS on 127.0.0.1:8443 (TLS 1.3 on by default; loopback only unless --unsafe-bind)
+node apps/daemon/dist/cli.js start
 
-# Start HTTPS + WSS on 127.0.0.1:8443 (loopback only unless --unsafe-bind)
-node apps/daemon/dist/cli.js start --tls
+# In another terminal: print a 60-second t3pair:// QR payload and prompt for the 4-digit SAS confirmation
+node apps/daemon/dist/cli.js pair --url https://127.0.0.1:8443
 
-# In another terminal: print a 60-second QR pairing payload
-# Replace the URLs with your Tailscale IP and opt-in LAN mDNS hostname
-node apps/daemon/dist/cli.js pair \
-  --url https://100.88.12.4:8443 \
-  --lan https://mbp.local:8443
-
-# Host-side confirmation for the phone pairing request
-node apps/daemon/dist/cli.js pair pending
-node apps/daemon/dist/cli.js pair approve <pairingId>
 node apps/daemon/dist/cli.js devices list
 node apps/daemon/dist/cli.js devices revoke <deviceId>
 ```
@@ -127,12 +118,29 @@ pnpm --filter @hextrail/mobile start
 
 Home-screen widgets (iOS WidgetKit / Android Glance) stay `status:read` bearer-only against `GET /api/summary`, whose optional additive `stats` field carries only today's aggregate totals so small/medium widgets can show `Today $0.42 · 1.8M tok · 68% cache` alongside running / needs-approval counts. Widget and Live Activities source plus pure-TS tests are implemented; native `expo prebuild` + Xcode/Gradle targets and device verification are still pending.
 
+## Menu bar widget (macOS)
+
+A [SwiftBar](https://github.com/swiftbar/SwiftBar) plugin (also works in xbar) shows today's spend and tokens in the menu bar, e.g. `◆ $1.42 · 1.5M`, and expands into budget, token, burn-rate and sync details. It reads `GET /api/widget` from a running Hextrail server and needs only Node.js (no extra packages).
+
+```bash
+brew install --cask swiftbar
+PLUGINS="$HOME/Library/Application Support/SwiftBar/Plugins"   # or the folder you picked in SwiftBar
+mkdir -p "$PLUGINS"
+chmod +x scripts/widgets/swiftbar/hextrail.10s.sh scripts/widgets/swiftbar/hextrail-menu.mjs
+ln -sf "$PWD/scripts/widgets/swiftbar/hextrail.10s.sh" "$PLUGINS/hextrail.10s.sh"
+```
+
+- Refreshes every 10 seconds (the `10s` in the filename).
+- `HEXTRAIL_BASE_URL` (default `http://127.0.0.1:3000`) points the widget at your server; use `http://127.0.0.1:3737` for `npx hextrail`. `HEXTRAIL_WINDOW` (default `24h`) sets the usage window. Set them in SwiftBar's plugin environment or your shell profile.
+- Assumes the default localhost, no-password mode; with `HEXTRAIL_PASSWORD` set the widget shows a login error instead of data.
+- Turns red at 90% of the daily budget or above a 10% error rate, and shows `◆ offline` when the server is not running.
+
 ## What you get
 
 - **Provider & Token Monitor** — Automatically imports and tracks sessions, token usage (input, output, cache read/write), and estimated USD spend across **Claude Code**, **Codex**, **Antigravity**, and **Gemini CLI**, plus **OpenTelemetry OTLP/HTTP JSON** (`POST /api/v1/otlp/v1/traces`) and **`@hextrail/sdk`** (`POST /api/v1/traces`).
 - **Skills Hub** — Scans local `SKILL.md` directories across Claude Code, Codex, Antigravity, Shared Agents (`~/.agents`), Cursor, OpenCode, and the current workspace. Detects content drift and missing placements, shows diffs, supports bulk non-destructive sync (`POST /api/skills/sync`), and tracks skill usage across traces.
 - **Trace Waterfall + Diff** — Inspect multi-span execution waterfalls, latency, span attributes, error payloads, side-by-side trace diffs, and JSON exports.
-- **Agent Monitor (`agentd`)** — Local-only host daemon over HTTP/WSS with SQLite WAL event storage, process-group supervision, provider-native adapters (`ClaudeCodeAdapter` stream-json, `CodexAdapter` app-server JSON-RPC, `OpenCodeAdapter` ACP) plus `ShellAdapter` + `DemoAdapter`, and a host-side `allow / ask / deny` policy engine with `realpath` workspace containment, single-use action-hash approvals, and secret redaction. Its read-only monitoring surface adds bearer-authenticated `/api/summary` (ETag/304, read-only widget scope, optional today-stats aggregates), local **stats monitoring** at `GET /api/stats?days=1..30` (full-scope bearer + DPoP, tokens/cache/USD/turns/tools/errors, provider/model/daily breakdowns, `Cache-Control: no-store` JSON, aggregates only), TLS 1.3 + SPKI pinning, 60-second QR + 4-digit SAS pairing, P-256 DPoP-style request signing, single-device revocation, and an Expo/React Native read-only monitor with a Stats-first home plus thread list, live status stream, diff view, and settings — no phone prompts, approvals, interrupts, or remote control.
+- **Agent Monitor (`agentd`)** — Local-only host daemon over HTTP/WSS with SQLite WAL event storage, process-group supervision, provider-native adapters (`ClaudeCodeAdapter` stream-json, `CodexAdapter` app-server JSON-RPC, `OpenCodeAdapter` ACP) plus `ShellAdapter` + `DemoAdapter`, and a host-side `allow / ask / deny` policy engine with `realpath` workspace containment, single-use action-hash approvals, and secret redaction. Its read-only monitoring surface adds bearer-authenticated `/api/summary` (ETag/304, read-only widget scope, optional today-stats aggregates), local **stats monitoring** at `GET /api/stats?days=1..30` (full-scope bearer + DPoP, tokens/cache/USD/turns/tools/errors, provider/model/daily breakdowns, `Cache-Control: no-store` JSON, aggregates only), TLS 1.3 + SPKI pinning, 60-second QR + 4-digit SAS pairing, Ed25519 DPoP-style compact JWS request signing, strict Host/Origin hardening, single-device revocation, and an Expo/React Native read-only monitor with a Stats-first home plus thread list, live status stream, diff view, and settings — no phone prompts, approvals, interrupts, or remote control.
 - **100% Local Privacy** — All traces, spans, projects, API keys, and sync watermarks live in a single local SQLite file (`~/.hextrail/hextrail.db` or `./.hextrail/hextrail.db`) in WAL mode. `agentd` keeps its own local database at `~/.hextrail/agentd.db` (override with `--db`) and computes stats aggregation in-process from that SQLite WAL with no new persisted usage table and zero outbound calls. Zero outbound telemetry leaves your machine.
 
 ## Agent monitor architecture & status
@@ -147,7 +155,7 @@ Design and contracts:
 Roadmap status (aligned with the design spec):
 
 - **Phase 1 — Daemon core (complete):** `@hextrail/protocol`, `@hextrail/policy`, and `agentd` loopback server; SQLite WAL store; supervisor; `ShellAdapter` + `DemoAdapter`; approval gate with expiry + fail-closed decisions; `/api/summary` with read-only widget token and ETag/304.
-- **Phase 2 — Monitor MVP (complete):** `@hextrail/crypto` (pairing payload, SPKI fingerprint, self-signed TLS material via Node only, P-256 DPoP signing/verification); `agentd` TLS server, strict Host allowlist, Origin rejection, QR exchange/poll flow, CLI `tls` + `pair` commands, DPoP nonce replay protection, instant revoke; read-only Expo/RN live viewer (pairing, thread list, live status stream, diff view, settings) + pure-TS client logic with tests; read-only `status:read` widget token and `GET /api/summary` (ETag/304).
+- **Phase 2 — Monitor MVP (complete):** `@hextrail/crypto` (pairing QR payload, SPKI fingerprint, Ed25519 device keys, `dpop+jwt` compact JWS signing/verification, replay cache); `agentd` TLS 1.3 server, strict Host allowlist, Origin rejection, QR pairing manager + admin confirm flow, CLI `pair` command, DPoP replay protection, instant revoke; read-only Expo/RN live viewer (pairing, thread list, live status stream, diff view, settings) + pure-TS client logic with tests; read-only `status:read` widget token and `GET /api/summary` (ETag/304).
 - **Phase 3 — Home-screen widgets (wiring + stats layouts done; native build next):** `apps/mobile/widgets` ships WidgetKit (iOS) and Glance (Android) small/medium layouts with freshness/stale/asleep states and today's stats aggregates from `GET /api/summary` (`stats: StatsTotals` — compact today spend/tokens/cache; lock-screen safe numeric aggregates only), plus the local `HextrailWidgetBridge` Expo module and `withHextrailWidgets` config plugin to sync widget config/token (App Group + Keychain / SharedPreferences + Keystore), register the Android receiver/resources/Gradle deps, and copy widget sources during prebuild. Remaining: native `expo prebuild` + Xcode Widget Extension target + Gradle/Glance build + device verification and store distribution. The `status:read` widget token and `GET /api/summary` (with optional today `stats`) already ship in `agentd`; the current landing/README screenshots show a Phase 3 layout preview.
 - **Phase 4 — Optional push, Live Activities, signed releases & privacy gate (implemented; native iOS build next):** `apps/push-worker` ships the optional stateless Cloudflare Worker (`POST /v1/wake`, strict content-free `{"wake":true}` + optional opaque `aead`, zero logs/storage/CORS) alongside an opt-in `agentd` wake notifier (`HEXTRAIL_PUSH_WORKER_URL` / `HEXTRAIL_PUSH_WORKER_TOKEN`); `apps/mobile` adds lock-screen-safe, read-only iOS Live Activities scaffolds (`NSSupportsLiveActivities`, aggregate counts only, `t3app://threads` / `t3app://pair`); release workflows add GitHub artifact build provenance attestations (`actions/attest-build-provenance@v2`) alongside npm OIDC Trusted Publishing (`--provenance`); and CI runs a static zero-egress audit (`scripts/privacy-check.mjs`). Remaining: native ActivityKit / Live Activity Xcode build (`expo prebuild`) and app-store distribution.
 - **Read-only stats monitoring extension (daemon + mobile + widget code/tests done; native widget/Live Activities build pending):** `packages/protocol` exports `StatsResponse` schemas (`StatsTotals`, provider/model/daily/tool rows, guards/parsers). `agentd` serves `GET /api/stats?days=1..30` (default 1; full-scope device bearer + DPoP; widget token and unauthenticated calls are rejected; `Cache-Control: no-store`; deterministic sorting, unpriced-model list, secret redaction defense-in-depth) aggregated in-process from SQLite WAL events using the documented built-in pricing catalog; `GET /api/summary` includes optional today-only `stats` totals and keeps its `<1536`-byte cap and ETag-aware caching. `apps/mobile` is Stats-first after pairing: Today / 7d / 30d toggle, hero spend/tokens/cache/turns cards, token breakdown, provider bars, model rows, daily mini chart, top tools, live status counts, and Stats / Threads / Settings navigation with read-only Threads/diffs. Pure-TS stats formatting/client logic and widget summary decoding have tests. Remaining: native `expo prebuild` + Xcode widget/Live Activities and Android Gradle builds + device verification. No remote control anywhere.
@@ -161,7 +169,7 @@ Adapter status: `agentd` ships `ClaudeCodeAdapter` (`claude --print --input-form
 - **Direct transport only:** Tailscale WireGuard (recommended) or opt-in LAN, with TLS 1.3 and out-of-band SPKI hash pinning from the QR payload. No creator backend, accounts, or cloud code relay.
 - **Single-device pairing:** 60-second single-use pairing token, 4-digit SAS confirmation on the host, rate-limited exchange attempts, and atomic revocation of the previous device (connected sockets close with `1008`).
 - **Read-only phone monitor:** the paired phone is view-only (Stats-first home, live thread status, diffs, settings), with no prompt input, approve/reject, interrupts, or remote command execution. Tool approvals, policy edits, workspace roots, and new pairings stay on the host (or in the coding client). `GET /api/stats?days=1..30` is restricted to the unlocked paired full-scope device bearer + DPoP signing and returns strictly aggregate usage/activity numbers — no prompts, code, file paths, raw commands, tool arguments, or secrets (redaction applied as defense-in-depth); widget tokens receive `403`. The widget token is read-only (`status:read`): `/api/summary` is capped `< 1536` bytes, keeps ETag hashing over `stats` too, and carries only today's compact aggregate stats plus existing status counts/summaries — never code, paths, or raw commands.
-- **Device-key signing:** paired devices sign their read-only requests (including `/api/stats` and `/api/threads`) and WebSocket upgrades with P-256 DPoP headers; nonce replay and stale timestamps are rejected.
+- **Device-key signing:** paired devices sign their read-only requests (including `/api/stats` and `/api/threads`) and WebSocket upgrades with Ed25519 `dpop+jwt` DPoP proofs bound to method/path/bearer token; `jti` replay and stale timestamps are rejected.
 - **Privacy & provider ToS boundaries:** Hextrail runs 100% locally by default with zero telemetry (enforced in CI by `pnpm privacy:check`). The optional push wake worker is self-hostable, stateless, and strictly content-free (`{"wake":true}` or opaque AEAD). Hextrail never shares or pools credentials, scrapes provider UIs, or automates unofficial APIs — local adapters invoke official CLIs under your own account and normal provider quota/ToS.
 
 ## Optional self-hosted password lock
@@ -226,7 +234,7 @@ await hextrail.ingestTrace(payload);
 | `apps/push-worker` | `@hextrail/push-worker`: optional, self-hostable stateless Cloudflare Worker (`POST /v1/wake`) for content-free `{"wake":true}` push wakes (zero logs, zero storage, zero CORS) |
 | `packages/protocol` | Shared Zod schemas, TypeScript types, WS frame unions, error codes, summary DTOs, and read-only stats DTOs/parsers |
 | `packages/policy` | `allow / ask / deny` rule engine, `realpath` containment, action hashing, secret redaction, fuzz tests |
-| `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, P-256 DPoP signing/verification, self-signed TLS material |
+| `packages/crypto` | Pairing tokens/SAS/QR payload, SPKI fingerprinting, Ed25519 device keys and `dpop+jwt` request signing/verification |
 | `packages/cli` | `hextrail` CLI (`npx hextrail`) bundling the standalone Next.js server, `stats`, `skills`, and `sync` commands |
 | `packages/sdk` | `@hextrail/sdk` zero-dependency TypeScript ingestion client & shared wire schema |
 | `docs/` | Agent monitor design + phase 1–4 contracts, read-only stats monitoring contract, screenshot gallery, release notes, architecture diagram |

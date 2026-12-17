@@ -23,7 +23,7 @@ describe('storage', () => {
       hostName: 'ocgt-mbp',
       tsUrl: 'https://100.88.12.4:8443',
       lanUrl: 'https://mbp.local:8443',
-      spkiFp: `sha256:${'f'.repeat(64)}`,
+      spkiFp: `sha256:${'f'.repeat(42)}A`,
       privateKeyJwk: kp.privateKeyJwk,
       pairedAt: 1730000000000,
     };

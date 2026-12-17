@@ -1,15 +1,13 @@
-import { X509Certificate } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { request as httpsRequest } from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { generateDeviceKeyPair, parsePairingQrUrl } from '@hextrail/crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  computeSpkiFingerprint,
-  generateDeviceKeyPair,
-  parsePairingPayload,
-} from '@hextrail/crypto';
 import { runCli } from '../cli.js';
+import { DaemonServer } from '../server.js';
 import { DaemonStore } from '../store.js';
+import { Supervisor } from '../supervisor.js';
 
 const tempDirs: string[] = [];
 
@@ -65,153 +63,148 @@ describe('agentd CLI', () => {
     expect(errSpy).toHaveBeenCalled();
   });
 
-  it('supports tls init, pair, pair pending/approve/reject, and start --tls', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'agentd-cli-p2-'));
-    tempDirs.push(dir);
-    const tlsDir = path.join(dir, 'tls');
-    const dbPath = path.join(dir, 'agentd.db');
-
+  it('lists pair and TLS options in --help', async () => {
     const logs: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((...args) => {
       logs.push(args.join(' '));
     });
-    const errLogs: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((...args) => {
-      errLogs.push(args.join(' '));
+
+    expect(await runCli(['--help'])).toBe(0);
+    const help = logs.join('\n');
+    expect(help).toContain('agentd pair');
+    expect(help).toContain('--tls');
+    expect(help).toContain('--no-tls');
+    expect(help).toContain('--tls-dir');
+  });
+
+  it('runs agentd pair --yes end-to-end against an in-process TLS daemon', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'agentd-cli-pair-'));
+    tempDirs.push(dir);
+    const tlsDir = path.join(dir, 'tls');
+
+    const store = new DaemonStore(':memory:');
+    const supervisor = new Supervisor({ store, workspaceRoots: [dir] });
+    const server = new DaemonServer({
+      store,
+      supervisor,
+      host: '127.0.0.1',
+      port: 0,
+      tls: { dir: tlsDir },
     });
 
-    // 1. agentd tls init
-    expect(
-      await runCli([
-        'tls',
-        'init',
-        '--dir',
-        tlsDir,
-        '--san-dns',
-        'mbp.local,localhost',
-        '--san-ip',
-        '127.0.0.1,100.88.12.4',
-      ]),
-    ).toBe(0);
+    try {
+      const bound = await server.start();
+      const cert = server.certPem()!;
+      const baseUrl = `https://${bound.host}:${bound.port}`;
 
-    const certPath = path.join(tlsDir, 'cert.pem');
-    const keyPath = path.join(tlsDir, 'key.pem');
-    expect(existsSync(certPath)).toBe(true);
-    expect(existsSync(keyPath)).toBe(true);
-    if (process.platform !== 'win32') {
-      expect(statSync(keyPath).mode & 0o777).toBe(0o600);
-    }
+      let resolveQrUrl!: (qr: string) => void;
+      const qrPromise = new Promise<string>((resolve) => {
+        resolveQrUrl = resolve;
+      });
 
-    const certPem = readFileSync(certPath, 'utf8');
-    const expectedFp = computeSpkiFingerprint(certPem);
-    const x509 = new X509Certificate(certPem);
-    expect(x509.subjectAltName).toContain('DNS:mbp.local');
-    expect(x509.subjectAltName).toContain('IP Address:100.88.12.4');
-    expect(logs.some((l) => l.includes(expectedFp))).toBe(true);
+      const logs: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((...args) => {
+        const line = args.join(' ');
+        logs.push(line);
+        if (line.startsWith('QR URL: ')) {
+          resolveQrUrl(line.slice('QR URL: '.length).trim());
+        }
+      });
 
-    // 2. agentd pair (with --cert and with --fp)
-    logs.length = 0;
-    expect(
-      await runCli([
+      const cliPromise = runCli([
         'pair',
-        '--db',
-        dbPath,
-        '--cert',
-        certPath,
         '--url',
-        'https://100.88.12.4:8443',
-        '--lan',
-        'https://mbp.local:8443',
-        '--ttl',
-        '90',
-      ]),
-    ).toBe(0);
-    const qrLine = logs.find((l) => l.includes('t3pair://v1'))!;
-    expect(qrLine).toBeTruthy();
-    const uri = qrLine.slice(qrLine.indexOf('t3pair://v1'));
-    const parsedQr = parsePairingPayload(uri);
-    expect(parsedQr.tsUrl).toBe('https://100.88.12.4:8443');
-    expect(parsedQr.lanUrl).toBe('https://mbp.local:8443');
-    expect(parsedQr.spkiFp).toBe(expectedFp);
-    expect(parsedQr.pairToken.length).toBeGreaterThan(10);
+        baseUrl,
+        '--tls-dir',
+        tlsDir,
+        '--yes',
+      ]);
 
-    // Invalid --fp fails
-    expect(await runCli(['pair', '--db', dbPath, '--fp', 'sha256:bad'])).toBe(1);
-    // Non-https --url fails
-    expect(
-      await runCli(['pair', '--db', dbPath, '--fp', expectedFp, '--url', 'http://127.0.0.1:8443']),
-    ).toBe(1);
+      const qrUrl = await qrPromise;
+      const parsedQr = parsePairingQrUrl(qrUrl);
+      const keys = generateDeviceKeyPair();
 
-    // 3. agentd pair pending | approve | reject
-    const kp = generateDeviceKeyPair();
-    const store = new DaemonStore(dbPath);
-    const ex1 = store.consumePairingTokenAndCreateSession({
-      pairToken: parsedQr.pairToken,
-      deviceName: 'iPhone 16',
-      devicePubKey: kp.publicKey,
-    });
-    expect(ex1.ok).toBe(true);
-    if (!ex1.ok) throw new Error('expected ok');
-
-    const t2 = store.createPairingToken({ ttlMs: 60_000 });
-    const ex2 = store.consumePairingTokenAndCreateSession({
-      pairToken: t2.pairToken,
-      deviceName: 'Rogue Tablet',
-      devicePubKey: kp.publicKey,
-    });
-    if (!ex2.ok) throw new Error('expected ok');
-    store.close();
-
-    logs.length = 0;
-    expect(await runCli(['pair', 'pending', '--db', dbPath])).toBe(0);
-    expect(logs.some((l) => l.includes(ex1.session.id) && l.includes(ex1.session.sas_code))).toBe(
-      true,
-    );
-    expect(logs.some((l) => l.includes(ex2.session.id) && l.includes('Rogue Tablet'))).toBe(true);
-
-    logs.length = 0;
-    expect(await runCli(['pair', 'approve', ex1.session.id, '--db', dbPath])).toBe(0);
-    expect(logs.some((l) => l.includes('Approved') && l.includes(ex1.session.id))).toBe(true);
-
-    logs.length = 0;
-    expect(await runCli(['pair', 'reject', ex2.session.id, '--db', dbPath])).toBe(0);
-    expect(logs.some((l) => l.includes('Rejected') && l.includes(ex2.session.id))).toBe(true);
-
-    const storeCheck = new DaemonStore(dbPath);
-    expect(storeCheck.getPairingSession(ex1.session.id)?.status).toBe('approved');
-    expect(storeCheck.getPairingSession(ex2.session.id)?.status).toBe('rejected');
-    storeCheck.close();
-
-    // 4. agentd start --tls prints https:// + fingerprint and shuts down cleanly
-    logs.length = 0;
-    const ac = new AbortController();
-    const startPromise = runCli(
-      ['start', '--tls', '--tls-cert', certPath, '--tls-key', keyPath, '--port', '0', '--db', dbPath],
-      ac.signal,
-    );
-    await vi.waitFor(() => {
-      expect(logs.some((l) => l.includes('https://127.0.0.1:') && l.includes(expectedFp))).toBe(
-        true,
+      const exchangeRes = await new Promise<{ status: number; body: { requestId: string; sasCode: string } }>(
+        (resolve, reject) => {
+          const payload = JSON.stringify({
+            pairToken: parsedQr.tok,
+            deviceName: 'CLI Test Phone',
+            devicePubKey: keys.publicJwk,
+          });
+          const req = httpsRequest(
+            `${baseUrl}/api/pair/exchange`,
+            {
+              method: 'POST',
+              ca: cert,
+              rejectUnauthorized: true,
+              servername: 'localhost',
+              headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': String(Buffer.byteLength(payload, 'utf8')),
+              },
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (c: Buffer) => chunks.push(c));
+              res.on('end', () => {
+                resolve({
+                  status: res.statusCode ?? 0,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+                    requestId: string;
+                    sasCode: string;
+                  },
+                });
+              });
+            },
+          );
+          req.on('error', reject);
+          req.write(payload);
+          req.end();
+        },
       );
-    });
-    ac.abort();
-    expect(await startPromise).toBe(0);
+      expect(exchangeRes.status).toBe(202);
 
-    // Missing TLS cert fails cleanly
-    expect(
-      await runCli([
-        'start',
-        '--tls',
-        '--tls-cert',
-        path.join(dir, 'missing.pem'),
-        '--tls-key',
-        keyPath,
-        '--port',
-        '0',
-        '--db',
-        dbPath,
-      ]),
-    ).toBe(1);
-    expect(errLogs.length).toBeGreaterThan(0);
+      const exitCode = await cliPromise;
+      expect(exitCode).toBe(0);
+      expect(logs.some((l) => l.includes(`Pair CLI Test Phone? Code: ${exchangeRes.body.sasCode}`))).toBe(true);
+      expect(logs.some((l) => l.includes('Approved pairing for CLI Test Phone'))).toBe(true);
+
+      const pollRes = await new Promise<{ status: number; body: { status: string; bearerToken: string } }>(
+        (resolve, reject) => {
+          const req = httpsRequest(
+            `${baseUrl}/api/pair/requests/${exchangeRes.body.requestId}`,
+            {
+              method: 'GET',
+              ca: cert,
+              rejectUnauthorized: true,
+              servername: 'localhost',
+              headers: { 'X-Pair-Token': parsedQr.tok },
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (c: Buffer) => chunks.push(c));
+              res.on('end', () => {
+                resolve({
+                  status: res.statusCode ?? 0,
+                  body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+                    status: string;
+                    bearerToken: string;
+                  },
+                });
+              });
+            },
+          );
+          req.on('error', reject);
+          req.end();
+        },
+      );
+      expect(pollRes.status).toBe(200);
+      expect(pollRes.body.status).toBe('approved');
+      expect(pollRes.body.bearerToken).toBeTruthy();
+    } finally {
+      supervisor.stopAll();
+      await server.stop();
+      store.close();
+    }
   });
 });

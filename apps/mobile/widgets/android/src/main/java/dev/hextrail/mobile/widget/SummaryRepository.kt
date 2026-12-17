@@ -462,12 +462,12 @@ class SummaryRepository(
 
 /**
  * Verifies the server leaf certificate's DER SubjectPublicKeyInfo SHA-256 fingerprint
- * (`sha256:<64 lowercase hex>`) against the paired `spkiFp`. Fails closed on mismatch.
+ * (`sha256:<base64url>`) against the paired `spkiFp`. Fails closed on mismatch.
  */
 internal object SpkiPinningSocketFactory {
     fun create(expectedFingerprint: String): SSLSocketFactory {
-        val normalized = expectedFingerprint.trim().lowercase()
-        require(normalized.startsWith("sha256:") && normalized.length == 71) {
+        val normalized = expectedFingerprint.trim()
+        require(normalized.startsWith("sha256:") && normalized.length == 50) {
             "Invalid SPKI fingerprint format"
         }
         val trustManager = object : X509TrustManager {
@@ -482,7 +482,11 @@ internal object SpkiPinningSocketFactory {
                 val spkiDer = leaf.publicKey.encoded
                     ?: throw CertificateException("Missing SPKI bytes on leaf certificate")
                 val digest = MessageDigest.getInstance("SHA-256").digest(spkiDer)
-                val actual = "sha256:" + digest.joinToString("") { "%02x".format(it) }
+                val b64url = Base64.encodeToString(
+                    digest,
+                    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+                )
+                val actual = "sha256:" + b64url
                 if (!MessageDigest.isEqual(actual.toByteArray(Charsets.UTF_8), normalized.toByteArray(Charsets.UTF_8))) {
                     throw CertificateException("SPKI fingerprint mismatch")
                 }

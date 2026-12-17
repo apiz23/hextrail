@@ -106,19 +106,19 @@ function isValidPrivateKeyJwk(value: unknown): value is DevicePrivateKeyJwk {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return (
-    v.kty === 'EC' &&
-    v.crv === 'P-256' &&
+    v.kty === 'OKP' &&
+    v.crv === 'Ed25519' &&
     typeof v.x === 'string' &&
-    v.x.length > 0 &&
-    typeof v.y === 'string' &&
-    v.y.length > 0 &&
+    v.x.length === 43 &&
+    /^[A-Za-z0-9_-]+$/.test(v.x) &&
     typeof v.d === 'string' &&
-    v.d.length > 0
+    v.d.length === 43 &&
+    /^[A-Za-z0-9_-]+$/.test(v.d)
   );
 }
 
 /**
- * High-level store for paired daemon credentials and the device P-256 private key.
+ * High-level store for paired daemon credentials and the device Ed25519 private key.
  * Fails closed (returns `null`) if stored entries are missing or corrupted.
  */
 export class CredentialStore {

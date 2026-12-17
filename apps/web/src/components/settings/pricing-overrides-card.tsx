@@ -254,7 +254,7 @@ export function PricingOverridesCard({
       </CardHeader>
 
       <CardContent className="space-y-5">
-        <form onSubmit={handleAddOverride} className="space-y-3 border bg-muted/20 p-3">
+        <form onSubmit={handleAddOverride} className="space-y-3 rounded-lg border bg-muted/20 p-3">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Add or update override (USD / 1M tokens)
           </p>
@@ -358,7 +358,7 @@ export function PricingOverridesCard({
         {notice ? (
           <p
             role="status"
-            className={`border px-3 py-2 text-xs font-medium ${
+            className={`rounded-lg border px-3 py-2 text-xs font-medium ${
               notice.tone === "error"
                 ? "border-destructive/40 bg-destructive/10 text-destructive"
                 : "border-success/40 bg-success/10 text-success"
@@ -413,12 +413,12 @@ export function PricingOverridesCard({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="size-7 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        className="size-8 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         disabled={saving}
                         aria-label={`Remove custom price for ${key}`}
                         onClick={() => setPendingRemoveKey(key)}
                       >
-                        <Trash2 className="size-3.5" />
+                        <Trash2 aria-hidden="true" className="size-3.5" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -430,11 +430,18 @@ export function PricingOverridesCard({
 
         <Separator />
 
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Built-in catalog rates (USD / 1M tokens)
-            </p>
+        <details className="group space-y-2.5">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <span>
+              Built-in catalog rates ({DEFAULT_MODEL_PRICING.length} models · USD / 1M tokens)
+            </span>
+            <span className="text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
+              <span className="group-open:hidden">Show catalog</span>
+              <span className="hidden group-open:inline">Hide catalog</span>
+            </span>
+          </summary>
+
+          <div className="space-y-2.5 pt-1">
             <div className="relative w-full sm:w-56">
               <Search
                 aria-hidden="true"
@@ -445,70 +452,70 @@ export function PricingOverridesCard({
                 onChange={(e) => setCatalogSearch(e.target.value)}
                 placeholder="Filter built-in models…"
                 aria-label="Filter built-in models"
-                className="h-7 rounded-lg pl-8 text-xs"
+                className="h-8 rounded-lg pl-8 text-xs"
               />
             </div>
-          </div>
 
-          <div className="max-h-72 overflow-auto border">
-            <table className="w-full caption-bottom text-sm">
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="bg-card text-xs">Model</TableHead>
-                  <TableHead className="hidden bg-card text-xs sm:table-cell">
-                    Provider
-                  </TableHead>
-                  <TableHead className="bg-card text-right text-xs">Input</TableHead>
-                  <TableHead className="bg-card text-right text-xs">Output</TableHead>
-                  <TableHead className="hidden bg-card text-right text-xs md:table-cell">
-                    Cache R / W
-                  </TableHead>
-                  <TableHead className="w-20 bg-card text-right text-xs">
-                    Action
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredBuiltins.map((entry) => (
-                  <TableRow key={entry.id ?? entry.pattern}>
-                    <TableCell className="text-xs">
-                      <div className="font-medium text-foreground">
-                        {entry.label}
-                      </div>
-                      <div className="font-mono text-[10px] text-muted-foreground">
-                        {entry.pattern}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
-                      {entry.provider ?? "—"}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {formatRate(entry.inputPer1M)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {formatRate(entry.outputPer1M)}
-                    </TableCell>
-                    <TableCell className="hidden text-right font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
-                      {formatRate(entry.cacheReadPer1M)} /{" "}
-                      {formatRate(entry.cacheWritePer1M)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 rounded-lg px-2 text-[11px]"
-                        onClick={() => prefillFromBuiltin(entry)}
-                      >
-                        Override
-                      </Button>
-                    </TableCell>
+            <div className="max-h-72 overflow-auto rounded-lg border">
+              <table className="w-full caption-bottom text-sm">
+                <TableHeader className="sticky top-0 z-10 bg-card">
+                  <TableRow>
+                    <TableHead className="bg-card text-xs">Model</TableHead>
+                    <TableHead className="hidden bg-card text-xs sm:table-cell">
+                      Provider
+                    </TableHead>
+                    <TableHead className="bg-card text-right text-xs">Input</TableHead>
+                    <TableHead className="bg-card text-right text-xs">Output</TableHead>
+                    <TableHead className="hidden bg-card text-right text-xs md:table-cell">
+                      Cache R / W
+                    </TableHead>
+                    <TableHead className="w-20 bg-card text-right text-xs">
+                      Action
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </table>
+                </TableHeader>
+                <TableBody>
+                  {filteredBuiltins.map((entry) => (
+                    <TableRow key={entry.id ?? entry.pattern}>
+                      <TableCell className="text-xs">
+                        <div className="font-medium text-foreground">
+                          {entry.label}
+                        </div>
+                        <div className="font-mono text-[10px] text-muted-foreground">
+                          {entry.pattern}
+                        </div>
+                      </TableCell>
+                      <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+                        {entry.provider ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatRate(entry.inputPer1M)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatRate(entry.outputPer1M)}
+                      </TableCell>
+                      <TableCell className="hidden text-right font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
+                        {formatRate(entry.cacheReadPer1M)} /{" "}
+                        {formatRate(entry.cacheWritePer1M)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 rounded-lg px-2.5 text-xs"
+                          onClick={() => prefillFromBuiltin(entry)}
+                        >
+                          Override
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </table>
+            </div>
           </div>
-        </div>
+        </details>
       </CardContent>
 
       <AlertDialog

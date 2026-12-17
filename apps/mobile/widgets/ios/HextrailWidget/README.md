@@ -29,7 +29,7 @@ Native Swift / WidgetKit source scaffold for Hextrail's **monitor-only** home sc
    - On revoke or sign-out: `clearWidgetConfig()` deletes the Keychain token and removes all `hextrail.widget.*` keys in `UserDefaults`, then `reloadWidgets()` calls `WidgetCenter.shared.reloadAllTimelines()`.
 5. **Verify deep links & SPKI pinning:**
    - Confirm `t3app://thread/<id>`, `t3app://threads`, and `t3app://pair` route inside the Expo/RN app.
-   - Test `SummaryClient` against a live `agentd start --tls` host using the QR-paired `spkiFp` (`sha256:<64 lowercase hex>`).
+   - Test `SummaryClient` against a live `agentd start --tls` host using the QR-paired `spkiFp` (`sha256:<base64url>`).
 
 ## Refresh & Lock-Screen Rules
 

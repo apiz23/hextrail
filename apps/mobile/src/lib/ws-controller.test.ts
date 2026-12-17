@@ -1,7 +1,7 @@
 import { parseWsClientFrameJson, type ServerEventFrame } from '@hextrail/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { extractDiffsFromEvents, parseUnifiedDiff } from './diff.js';
-import { generateDeviceKeyPair, parseDpopHeader, verifyRequestSignature } from './dpop.js';
+import { generateDeviceKeyPair, parseDpopProof, verifyDpopProof } from './dpop.js';
 import {
   buildWsConnectDescriptor,
   buildWsUrl,
@@ -65,17 +65,22 @@ describe('ws-controller & diff', () => {
 
     expect(descriptor.url).toBe('wss://100.88.12.4:8443/ws');
     expect(descriptor.headers.Authorization).toBe('Bearer secret_bearer');
-    const parsedDpop = parseDpopHeader(descriptor.headers.DPoP!);
+    const parsedDpop = parseDpopProof(descriptor.headers.DPoP!);
     expect(parsedDpop).not.toBeNull();
+    expect(parsedDpop!.payload).toMatchObject({
+      htm: 'GET',
+      htu: '/ws',
+      iat: 1730000055555,
+      jti: 'ws_nonce_1',
+    });
     expect(
-      verifyRequestSignature({
-        method: 'GET',
-        path: '/ws',
-        timestampMs: parsedDpop!.timestampMs,
-        nonce: parsedDpop!.nonce,
-        body: '',
-        signature: parsedDpop!.signature,
-        publicKey: kp.publicKey,
+      verifyDpopProof({
+        proof: descriptor.headers.DPoP!,
+        publicJwk: kp.publicKey,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken: 'secret_bearer',
+        now: 1730000055555,
       }),
     ).toBe(true);
   });
@@ -125,7 +130,7 @@ describe('ws-controller & diff', () => {
     controller.connect({
       baseUrl: 'https://mbp.local:8443',
       transport: 'lan',
-      spkiFp: `sha256:${'a'.repeat(64)}`,
+      spkiFp: `sha256:${'a'.repeat(42)}A`,
       hostName: 'ocgt-mbp',
       deviceId: 'dev_1',
       bearerToken: 'tok_1',
@@ -251,7 +256,7 @@ describe('ws-controller & diff', () => {
       controller.connect({
         baseUrl: 'https://100.88.12.4:8443',
         transport: 'tailscale',
-        spkiFp: `sha256:${'b'.repeat(64)}`,
+        spkiFp: `sha256:${'b'.repeat(42)}E`,
         hostName: 'mac-studio',
         deviceId: 'dev_2',
         bearerToken: 'tok_2',

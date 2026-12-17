@@ -35,7 +35,7 @@ type PairingPhase =
   | {
       stage: 'awaiting_sas';
       sasCode: string;
-      pairingId: string;
+      requestId: string;
       expiresAt: number;
       probe: ProbeResult;
     }
@@ -107,21 +107,21 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
         setPhase({
           stage: 'awaiting_sas',
           sasCode: exchange.sasCode,
-          pairingId: exchange.pairingId,
+          requestId: exchange.requestId,
           expiresAt: exchange.expiresAt,
           probe,
         });
 
         const pollResult = await pollUntilPaired({
           baseUrl: probe.url,
-          pairingId: exchange.pairingId,
-          pollToken: exchange.pollToken,
+          requestId: exchange.requestId,
+          pairToken: payload.pairToken,
           expiresAt: exchange.expiresAt,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
 
-        if (pollResult.status === 'paired') {
+        if (pollResult.status === 'approved') {
           const credentials: PairedCredentials = {
             deviceId: pollResult.deviceId,
             deviceName: safeName,
@@ -247,7 +247,7 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
               <Text style={styles.sasCode}>{phase.sasCode.split('').join(' ')}</Text>
               <Text style={styles.sasHint}>
                 Verify this 4-digit code matches the host terminal, then run{' '}
-                <Text style={styles.inlineCode}>agentd pair approve {phase.pairingId}</Text>.
+                <Text style={styles.inlineCode}>agentd pair approve {phase.requestId}</Text>.
               </Text>
 
               <View style={styles.metaRow}>

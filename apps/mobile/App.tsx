@@ -82,10 +82,17 @@ export default function App() {
     const cleanBase = normalizeBaseUrl(baseUrl);
 
     try {
+      const summaryDpop = createDpopHeader({
+        method: 'GET',
+        path: '/api/summary',
+        accessToken: creds.widgetToken,
+        privateKey: creds.privateKeyJwk,
+      });
       const summaryRes = await fetch(`${cleanBase}/api/summary`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${creds.widgetToken}`,
+          DPoP: summaryDpop,
           Accept: 'application/json',
         },
       });
@@ -102,10 +109,9 @@ export default function App() {
 
     try {
       const dpop = createDpopHeader({
-        deviceId: creds.deviceId,
         method: 'GET',
         path: '/api/threads',
-        body: '',
+        accessToken: creds.bearerToken,
         privateKey: creds.privateKeyJwk,
       });
       const threadsRes = await fetch(`${cleanBase}/api/threads`, {

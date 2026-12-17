@@ -40,7 +40,7 @@ private enum HextrailWidgetBridgeError: LocalizedError {
     case .invalidHostName:
       return "Invalid hostName: must be a non-empty string."
     case .invalidSpkiFingerprint:
-      return "Invalid spkiFp: expected sha256:<64 lowercase hex characters>."
+      return "Invalid spkiFp: expected canonical sha256:<base64url> SPKI fingerprint."
     case .invalidWidgetToken:
       return "Invalid widgetToken: must be a non-empty string."
     case .appGroupUnavailable:
@@ -158,13 +158,16 @@ public final class HextrailWidgetBridgeModule: Module {
   }
 
   private static func isValidSpkiFingerprint(_ value: String) -> Bool {
-    guard value.count == 71, value.hasPrefix("sha256:") else {
-      return false
-    }
-    let hexPart = value.dropFirst("sha256:".count)
-    return hexPart.utf8.allSatisfy { byte in
-      (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")) ||
-        (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "f"))
+    guard value.hasPrefix("sha256:") else { return false }
+    let bytes = Array(value.dropFirst("sha256:".count).utf8)
+    guard bytes.count == 43 else { return false }
+    let canonicalLast: Set<UInt8> = Set("AEIMQUYcgkosw048".utf8)
+    guard canonicalLast.contains(bytes[42]) else { return false }
+    return bytes.allSatisfy { byte in
+      (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) ||
+        (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z")) ||
+        (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")) ||
+        byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
     }
   }
 

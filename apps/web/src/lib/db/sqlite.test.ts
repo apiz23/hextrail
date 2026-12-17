@@ -239,12 +239,21 @@ describe("native SQLite backend", () => {
         dailyBudgetUsd: 12.5,
         retentionDays: 14,
         customPricing: { "my-model": { inputPer1M: 1, outputPer1M: 2 } },
+        providerLimitsUsd: {
+          Claude: 3.5,
+          codex: 0,
+          broken: -2,
+          ["__proto__"]: 10,
+          constructor: 10,
+          prototype: 10,
+        },
       },
       db,
     );
     expect(updated.dailyBudgetUsd).toBe(12.5);
     expect(updated.retentionDays).toBe(14);
     expect(getAllSettings(db).customPricing["my-model"]?.outputPer1M).toBe(2);
+    expect(getAllSettings(db).providerLimitsUsd).toEqual({ claude: 3.5 });
 
     upsertSyncState(
       {

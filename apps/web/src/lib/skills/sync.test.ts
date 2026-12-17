@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   bulkSyncMissingSkills,
+  getTargetSkillsRoot,
   removeSkillFromProvider,
   syncSkillToProvider,
 } from "./sync";
@@ -259,6 +260,173 @@ describe("syncSkillToProvider", () => {
     const rootEntries = readdirSync(join(home, ".claude", "skills"));
     expect(rootEntries).toEqual(["my-skill"]);
   });
+
+  it("uses ~/.gemini/config/skills as the sync target for antigravity", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skill-agy-target-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    expect(getTargetSkillsRoot("antigravity", home)).toBe(
+      join(home, ".gemini", "config", "skills"),
+    );
+
+    const codexSkill = join(home, ".codex", "skills", "caveman");
+    mkdirSync(codexSkill, { recursive: true });
+    writeFileSync(
+      join(codexSkill, "SKILL.md"),
+      "---\nname: caveman\ndescription: Short replies\n---\n# Caveman",
+    );
+
+    const res = syncSkillToProvider(
+      {
+        skillId: "caveman",
+        sourceProvider: "codex",
+        targetProvider: "antigravity",
+      },
+      { home, cwd },
+    );
+    expect(res.ok).toBe(true);
+    const copiedSkillMd = join(
+      home,
+      ".gemini",
+      "config",
+      "skills",
+      "caveman",
+      "SKILL.md",
+    );
+    expect(existsSync(copiedSkillMd)).toBe(true);
+    if (res.ok) {
+      expect(res.targetPath).toBe(
+        realpathSync(join(home, ".gemini", "config", "skills", "caveman")),
+      );
+    }
+  });
+
+  it("copies from an in-home symlinked skill folder and safely replaces live symlink targets on overwrite", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skill-symlink-copy-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    const sharedSkill = join(home, ".agents", "skills", "foo");
+    mkdirSync(sharedSkill, { recursive: true });
+    writeFileSync(
+      join(sharedSkill, "SKILL.md"),
+      "---\nname: foo\ndescription: Shared v1\n---\n# V1",
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    mkdirSync(claudeSkills, { recursive: true });
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync("../../.agents/skills/foo", join(claudeSkills, "foo"), linkType);
+
+    // Copy FROM symlinked claude skill TO codex.
+    const copied = syncSkillToProvider(
+      { skillId: "foo", sourceProvider: "claude", targetProvider: "codex" },
+      { home, cwd },
+    );
+    expect(copied.ok).toBe(true);
+    const codexSkillMd = join(home, ".codex", "skills", "foo", "SKILL.md");
+    expect(readFileSync(codexSkillMd, "utf8")).toContain("# V1");
+    expect(lstatSync(join(home, ".codex", "skills", "foo")).isSymbolicLink()).toBe(
+      false,
+    );
+
+    // Update codex copy, then sync back to claude where target is a live symlink.
+    writeFileSync(
+      codexSkillMd,
+      "---\nname: foo\ndescription: Codex v2\n---\n# V2",
+    );
+
+    const noOverwrite = syncSkillToProvider(
+      {
+        skillId: "foo",
+        sourceProvider: "codex",
+        targetProvider: "claude",
+        overwrite: false,
+      },
+      { home, cwd },
+    );
+    expect(noOverwrite.ok).toBe(false);
+    if (!noOverwrite.ok) expect(noOverwrite.code).toBe("already_exists");
+
+    const withOverwrite = syncSkillToProvider(
+      {
+        skillId: "foo",
+        sourceProvider: "codex",
+        targetProvider: "claude",
+        overwrite: true,
+      },
+      { home, cwd },
+    );
+    expect(withOverwrite.ok).toBe(true);
+
+    // Claude now holds an independent real directory with V2, and ~/.agents/skills/foo still has V1.
+    expect(lstatSync(join(claudeSkills, "foo")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(claudeSkills, "foo", "SKILL.md"), "utf8")).toContain(
+      "# V2",
+    );
+    expect(readFileSync(join(sharedSkill, "SKILL.md"), "utf8")).toContain("# V1");
+  });
+
+  it("refuses overwrite when target symlink points outside home or to a dir without SKILL.md", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skill-symlink-guard-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+    const outsideDir = join(tempRoot, "outside", "foo");
+    const nonSkillDir = join(home, "docs", "bar");
+
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(
+      join(outsideDir, "SKILL.md"),
+      "---\nname: foo\ndescription: Outside\n---\n",
+    );
+    mkdirSync(nonSkillDir, { recursive: true });
+    writeFileSync(join(nonSkillDir, "notes.txt"), "keep me");
+
+    const codexSkills = join(home, ".codex", "skills");
+    mkdirSync(join(codexSkills, "foo"), { recursive: true });
+    mkdirSync(join(codexSkills, "bar"), { recursive: true });
+    writeFileSync(
+      join(codexSkills, "foo", "SKILL.md"),
+      "---\nname: foo\ndescription: Codex foo\n---\n",
+    );
+    writeFileSync(
+      join(codexSkills, "bar", "SKILL.md"),
+      "---\nname: bar\ndescription: Codex bar\n---\n",
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    mkdirSync(claudeSkills, { recursive: true });
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(outsideDir, join(claudeSkills, "foo"), linkType);
+    symlinkSync(nonSkillDir, join(claudeSkills, "bar"), linkType);
+
+    const escaped = syncSkillToProvider(
+      {
+        skillId: "foo",
+        sourceProvider: "codex",
+        targetProvider: "claude",
+        overwrite: true,
+      },
+      { home, cwd },
+    );
+    expect(escaped.ok).toBe(false);
+    if (!escaped.ok) expect(escaped.code).toBe("invalid_target");
+    expect(lstatSync(join(claudeSkills, "foo")).isSymbolicLink()).toBe(true);
+
+    const nonSkill = syncSkillToProvider(
+      {
+        skillId: "bar",
+        sourceProvider: "codex",
+        targetProvider: "claude",
+        overwrite: true,
+      },
+      { home, cwd },
+    );
+    expect(nonSkill.ok).toBe(false);
+    if (!nonSkill.ok) expect(nonSkill.code).toBe("invalid_target");
+    expect(existsSync(join(nonSkillDir, "notes.txt"))).toBe(true);
+  });
 });
 
 describe("bulkSyncMissingSkills", () => {
@@ -321,6 +489,37 @@ describe("removeSkillFromProvider", () => {
     );
     expect(res.ok).toBe(true);
     expect(existsSync(targetDir)).toBe(false);
+  });
+
+  it("unlinks an in-home symlinked skill without deleting the target directory", () => {
+    tempRoot = mkdtempSync(join(tmpdir(), "hx-skill-remove-symlink-"));
+    const home = join(tempRoot, "home");
+    const cwd = join(tempRoot, "repo");
+
+    const sharedSkill = join(home, ".agents", "skills", "foo");
+    mkdirSync(sharedSkill, { recursive: true });
+    writeFileSync(
+      join(sharedSkill, "SKILL.md"),
+      "---\nname: foo\ndescription: Shared\n---\n# Keep",
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    mkdirSync(claudeSkills, { recursive: true });
+    const claudeLink = join(claudeSkills, "foo");
+    symlinkSync(
+      "../../.agents/skills/foo",
+      claudeLink,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const res = removeSkillFromProvider(
+      { skillId: "foo", provider: "claude" },
+      { home, cwd },
+    );
+    expect(res.ok).toBe(true);
+    expect(existsSync(claudeLink)).toBe(false);
+    expect(existsSync(join(sharedSkill, "SKILL.md"))).toBe(true);
+    expect(readFileSync(join(sharedSkill, "SKILL.md"), "utf8")).toContain("# Keep");
   });
 
   it("refuses path traversal, workspace deletion, and skills outside managed target root", () => {

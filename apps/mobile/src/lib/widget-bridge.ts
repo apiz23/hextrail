@@ -11,7 +11,7 @@ import type { PairedCredentials } from './storage.js';
 export const WIDGET_BRIDGE_MODULE_NAME = 'HextrailWidgetBridge';
 export const MAX_WIDGET_HOST_NAME_LENGTH = 64;
 
-const SPKI_FINGERPRINT_REGEX = /^sha256:[0-9a-f]{64}$/;
+const SPKI_FINGERPRINT_REGEX = /^sha256:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const WHITESPACE_REGEX = /\s/;
 
 export interface WidgetBridgeNative {
@@ -137,7 +137,7 @@ export function validateWidgetConfigInput(
   if (typeof input.spkiFp !== 'string' || !SPKI_FINGERPRINT_REGEX.test(input.spkiFp)) {
     return {
       ok: false,
-      reason: 'Invalid spkiFp: must match sha256:<64 lowercase hex>',
+      reason: 'Invalid spkiFp: must match canonical sha256:<base64url>',
     };
   }
 

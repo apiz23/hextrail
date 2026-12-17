@@ -1,581 +1,812 @@
-import {
-  X509Certificate,
-  createHash,
-  createPrivateKey,
-  generateKeyPairSync,
-  sign as nodeSign,
-} from 'node:crypto';
-import tls from 'node:tls';
-import { isDevicePublicKey } from '@hextrail/protocol';
+import { createHash, generateKeyPairSync, type JsonWebKey } from 'node:crypto';
+import { generate as generateSelfSigned } from 'selfsigned';
 import { describe, expect, it } from 'vitest';
 import {
-  buildDpopHeader,
-  canonicalRequestString,
+  buildPairingQrUrl,
   computeSpkiFingerprint,
-  encodePairingPayload,
+  createDpopReplayCache,
   generateDeviceKeyPair,
   generatePairToken,
-  generatePollSecret,
   generateSasCode,
-  generateTlsMaterial,
   hashPairToken,
-  parseDpopHeader,
-  parsePairingPayload,
-  signRequest,
-  verifyRequestSignature,
+  importPublicJwk,
+  normalizePublicJwk,
+  parsePairingQrUrl,
+  signDpopProof,
+  verifyDpopProof,
   verifySpkiFingerprint,
 } from './index.js';
 
-const BASE64URL_32_BYTES_RE = /^[A-Za-z0-9_-]{43}$/;
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const SPKI_FP_RE = /^sha256:[0-9a-f]{64}$/;
-const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+function b64url(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+}
 
-// NIST P-256 curve order n
-const P256_ORDER = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+function makeNonCanonical32ByteB64url(valid43: string): string {
+  // Flip the lowest bit of the 43rd base64url character (which is unused for 32 bytes).
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const last = valid43.slice(-1);
+  const idx = alphabet.indexOf(last);
+  const mutated = alphabet[idx ^ 1]!;
+  return valid43.slice(0, -1) + mutated;
+}
 
-describe('pairing helpers', () => {
-  it('generates 32-byte unpadded base64url pair tokens and poll secrets', () => {
-    const t1 = generatePairToken();
-    const t2 = generatePairToken();
-    expect(t1).toMatch(BASE64URL_32_BYTES_RE);
-    expect(t2).toMatch(BASE64URL_32_BYTES_RE);
-    expect(Buffer.from(t1, 'base64url').length).toBe(32);
-    expect(t1).not.toBe(t2);
+describe('pairing tokens and SAS codes', () => {
+  it('generates 256-bit base64url tokens with matching sha256 hex hashes', () => {
+    const tokens = new Set<string>();
+    const hashes = new Set<string>();
 
-    const p1 = generatePollSecret();
-    const p2 = generatePollSecret();
-    expect(p1).toMatch(BASE64URL_32_BYTES_RE);
-    expect(Buffer.from(p1, 'base64url').length).toBe(32);
-    expect(p1).not.toBe(p2);
+    for (let i = 0; i < 64; i++) {
+      const rec = generatePairToken();
+      expect(rec.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const raw = Buffer.from(rec.token, 'base64url');
+      expect(raw.length).toBe(32);
+      expect(raw.toString('base64url')).toBe(rec.token);
+
+      expect(rec.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(rec.tokenHash).toBe(hashPairToken(rec.token));
+      expect(rec.tokenHash).toBe(createHash('sha256').update(rec.token, 'utf8').digest('hex'));
+
+      tokens.add(rec.token);
+      hashes.add(rec.tokenHash);
+    }
+
+    expect(tokens.size).toBe(64);
+    expect(hashes.size).toBe(64);
   });
 
-  it('hashes pair tokens deterministically with lowercase sha256 hex', () => {
-    expect(hashPairToken('')).toBe(EMPTY_SHA256);
-    const token = generatePairToken();
-    const h1 = hashPairToken(token);
-    const h2 = hashPairToken(token);
-    expect(h1).toMatch(SHA256_HEX_RE);
-    expect(h1).toBe(h2);
-    expect(h1).toBe(createHash('sha256').update(token, 'utf8').digest('hex'));
+  it('rejects non-string inputs to hashPairToken without leaking values', () => {
+    expect(() => hashPairToken(null as unknown as string)).toThrow(TypeError);
+    expect(() => hashPairToken(12345 as unknown as string)).toThrow(TypeError);
   });
 
-  it('generates 4-digit zero-padded SAS codes', () => {
-    const codes = new Set<string>();
-    for (let i = 0; i < 200; i += 1) {
+  it('generates 4-digit SAS codes in 0000..9999 with reasonable spread', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
       const code = generateSasCode();
       expect(code).toMatch(/^\d{4}$/);
-      codes.add(code);
+      const num = Number(code);
+      expect(num).toBeGreaterThanOrEqual(0);
+      expect(num).toBeLessThanOrEqual(9999);
+      seen.add(code);
     }
-    expect(codes.size).toBeGreaterThan(100);
+    expect(seen.size).toBeGreaterThan(150);
   });
 });
 
-describe('QR pairing payload encode & parse', () => {
-  const validFp = `sha256:${'a'.repeat(64)}`;
-  const validToken = generatePairToken();
+describe('SPKI pinning (real self-signed certificates)', () => {
+  it('computes and verifies SPKI fingerprints for PEM and DER Buffer inputs', async () => {
+    const pems1 = await generateSelfSigned([{ name: 'commonName', value: 'agentd-host-1' }], {
+      keySize: 2048,
+      algorithm: 'sha256',
+      extensions: [
+        {
+          name: 'subjectAltName',
+          altNames: [
+            { type: 2, value: 'localhost' },
+            { type: 7, ip: '127.0.0.1' },
+          ],
+        },
+      ],
+    });
+    const pems2 = await generateSelfSigned([{ name: 'commonName', value: 'agentd-host-2' }], {
+      keySize: 2048,
+      algorithm: 'sha256',
+    });
 
-  it('round-trips payload with tsUrl and lanUrl', () => {
-    const payload = {
-      tsUrl: 'https://100.88.12.4:8443',
-      lanUrl: 'https://mbp.local:8443',
-      spkiFp: validFp,
-      pairToken: validToken,
-    };
-    const uri = encodePairingPayload(payload);
-    expect(uri.startsWith('t3pair://v1?')).toBe(true);
-    const parsed = parsePairingPayload(uri);
-    expect(parsed).toEqual(payload);
+    const fp1 = computeSpkiFingerprint(pems1.cert);
+    const fp1Buf = computeSpkiFingerprint(Buffer.from(pems1.cert, 'utf8'));
+    const fp2 = computeSpkiFingerprint(pems2.cert);
+
+    expect(fp1).toMatch(/^sha256:[A-Za-z0-9_-]{43}$/);
+    expect(fp1Buf).toBe(fp1);
+    expect(fp2).not.toBe(fp1);
+
+    // DER-encoded cert body extracted from PEM
+    const derBody = Buffer.from(
+      pems1.cert
+        .replace(/-----BEGIN CERTIFICATE-----/, '')
+        .replace(/-----END CERTIFICATE-----/, '')
+        .replace(/\s+/g, ''),
+      'base64',
+    );
+    expect(computeSpkiFingerprint(derBody)).toBe(fp1);
+
+    // Verification matrix
+    expect(verifySpkiFingerprint(pems1.cert, fp1)).toBe(true);
+    expect(verifySpkiFingerprint(derBody, fp1)).toBe(true);
+    expect(verifySpkiFingerprint(pems1.cert, fp2)).toBe(false);
+    expect(verifySpkiFingerprint(pems2.cert, fp1)).toBe(false);
+    expect(verifySpkiFingerprint(pems1.cert, '')).toBe(false);
+    expect(verifySpkiFingerprint(pems1.cert, 'md5:' + fp1.slice(7))).toBe(false);
+    expect(verifySpkiFingerprint(pems1.cert, fp1 + 'extra')).toBe(false);
+
+    // Non-canonical base64url trailing bits must fail even if decoded bytes match
+    const nonCanonicalFp = 'sha256:' + makeNonCanonical32ByteB64url(fp1.slice('sha256:'.length));
+    expect(nonCanonicalFp).not.toBe(fp1);
+    expect(verifySpkiFingerprint(pems1.cert, nonCanonicalFp)).toBe(false);
   });
 
-  it('round-trips payload without lanUrl', () => {
-    const payload = {
-      tsUrl: 'https://100.88.12.4:8443',
-      spkiFp: validFp,
-      pairToken: validToken,
-    };
-    const uri = encodePairingPayload(payload);
-    expect(uri).not.toContain('lan=');
-    const parsed = parsePairingPayload(uri);
-    expect(parsed).toEqual(payload);
-    expect('lanUrl' in parsed).toBe(false);
-  });
-
-  it('accepts trailing slash on t3pair://v1/', () => {
-    const uri = encodePairingPayload({
-      tsUrl: 'https://100.88.12.4:8443',
-      spkiFp: validFp,
-      pairToken: validToken,
-    }).replace('t3pair://v1?', 't3pair://v1/?');
-    const parsed = parsePairingPayload(uri);
-    expect(parsed.tsUrl).toBe('https://100.88.12.4:8443');
-    expect(parsed.spkiFp).toBe(validFp);
-    expect(parsed.pairToken).toBe(validToken);
-  });
-
-  it('rejects invalid URIs in parsePairingPayload', () => {
-    const base = `ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}&tok=${encodeURIComponent(validToken)}`;
-    const invalidUris = [
-      '',
-      'not a url',
-      `https://v1?${base}`,
-      `http://v1?${base}`,
-      `t3pair://v2?${base}`,
-      `t3pair://v1:8443?${base}`,
-      `t3pair://user@v1?${base}`,
-      `t3pair://v1/extra?${base}`,
-      `t3pair://v1?${base}#fragment`,
-      // missing or non-https ts
-      `t3pair://v1?fp=${encodeURIComponent(validFp)}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('http://100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('javascript:alert(1)')}&fp=${encodeURIComponent(validFp)}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('https://user:pass@100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}&tok=${validToken}`,
-      // invalid lan
-      `t3pair://v1?${base}&lan=`,
-      `t3pair://v1?${base}&lan=${encodeURIComponent('http://mbp.local:8443')}`,
-      `t3pair://v1?${base}&lan=${encodeURIComponent('https://u:p@mbp.local:8443')}`,
-      // bad fp
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=sha256:${'A'.repeat(64)}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=sha256:${'a'.repeat(63)}&tok=${validToken}`,
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=sha512:${'a'.repeat(64)}&tok=${validToken}`,
-      // missing/empty/whitespace tok
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}`,
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}&tok=`,
-      `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}&fp=${encodeURIComponent(validFp)}&tok=%20`,
-      // duplicate parameters
-      `t3pair://v1?${base}&ts=${encodeURIComponent('https://evil.example')}`,
-      `t3pair://v1?${base}&fp=${encodeURIComponent(validFp)}`,
-    ];
-
-    for (const uri of invalidUris) {
-      expect(() => parsePairingPayload(uri), `expected throw for: ${uri}`).toThrow(Error);
+  it('rejects malformed or oversized certificate inputs safely', () => {
+    const fakeSecret = 'SECRET_CERT_MATERIAL_DO_NOT_LEAK_999';
+    expect(() => computeSpkiFingerprint(fakeSecret)).toThrow();
+    try {
+      computeSpkiFingerprint(fakeSecret);
+    } catch (err) {
+      expect((err as Error).message).not.toContain(fakeSecret);
     }
-  });
 
-  it('rejects invalid payloads in encodePairingPayload', () => {
-    expect(() =>
-      encodePairingPayload({
-        tsUrl: 'http://100.88.12.4:8443',
-        spkiFp: validFp,
-        pairToken: validToken,
-      }),
-    ).toThrow(Error);
+    expect(() => computeSpkiFingerprint('')).toThrow();
+    expect(() => computeSpkiFingerprint(Buffer.alloc(0))).toThrow();
+    expect(() => computeSpkiFingerprint('A'.repeat(70_000))).toThrow();
+    expect(() => computeSpkiFingerprint(Buffer.alloc(70_000, 0x41))).toThrow();
 
-    expect(() =>
-      encodePairingPayload({
-        tsUrl: 'https://100.88.12.4:8443',
-        lanUrl: 'http://mbp.local:8443',
-        spkiFp: validFp,
-        pairToken: validToken,
-      }),
-    ).toThrow(Error);
-
-    expect(() =>
-      encodePairingPayload({
-        tsUrl: 'https://100.88.12.4:8443',
-        lanUrl: '',
-        spkiFp: validFp,
-        pairToken: validToken,
-      }),
-    ).toThrow(Error);
-
-    expect(() =>
-      encodePairingPayload({
-        tsUrl: 'https://100.88.12.4:8443',
-        spkiFp: 'sha256:nothex',
-        pairToken: validToken,
-      }),
-    ).toThrow(Error);
-
-    expect(() =>
-      encodePairingPayload({
-        tsUrl: 'https://100.88.12.4:8443',
-        spkiFp: validFp,
-        pairToken: '',
-      }),
-    ).toThrow(Error);
-  });
-});
-
-describe('SPKI fingerprint', () => {
-  it('computes and verifies SPKI fingerprint from PEM cert', () => {
-    const tlsMat = generateTlsMaterial({ commonName: 'spki-test.local' });
-    const fp = computeSpkiFingerprint(tlsMat.certPem);
-    expect(fp).toMatch(SPKI_FP_RE);
-    expect(fp).toBe(tlsMat.spkiFp);
-    expect(verifySpkiFingerprint(tlsMat.certPem, fp)).toBe(true);
-
-    // Flip last hex char
-    const lastChar = fp.at(-1) === '0' ? '1' : '0';
-    const tamperedFp = `${fp.slice(0, -1)}${lastChar}`;
-    expect(verifySpkiFingerprint(tlsMat.certPem, tamperedFp)).toBe(false);
-
-    // Different cert does not match
-    const other = generateTlsMaterial({ commonName: 'other.local' });
-    expect(verifySpkiFingerprint(other.certPem, fp)).toBe(false);
-  });
-
-  it('fails closed on malformed certs or fingerprints', () => {
-    const tlsMat = generateTlsMaterial({ commonName: 'spki-fail.local' });
-    expect(() => computeSpkiFingerprint('not a pem')).toThrow();
-    expect(verifySpkiFingerprint('not a pem', tlsMat.spkiFp)).toBe(false);
-    expect(verifySpkiFingerprint(tlsMat.certPem, '')).toBe(false);
-    expect(verifySpkiFingerprint(tlsMat.certPem, tlsMat.spkiFp.toUpperCase())).toBe(false);
-    expect(verifySpkiFingerprint(tlsMat.certPem, `sha512:${'0'.repeat(64)}`)).toBe(false);
-  });
-});
-
-describe('device keypair JWK + canonical request + DPoP ECDSA P-256', () => {
-  it('generates valid EC P-256 JWK keypairs matching @hextrail/protocol DevicePublicKey', () => {
-    const kp1 = generateDeviceKeyPair();
-    const kp2 = generateDeviceKeyPair();
-
-    expect(isDevicePublicKey(kp1.publicKey)).toBe(true);
-    expect(kp1.publicKey.kty).toBe('EC');
-    expect(kp1.publicKey.crv).toBe('P-256');
-    expect(kp1.publicKey.x).toMatch(BASE64URL_32_BYTES_RE);
-    expect(kp1.publicKey.y).toMatch(BASE64URL_32_BYTES_RE);
-    expect('d' in kp1.publicKey).toBe(false);
-
-    expect(kp1.privateKeyJwk.kty).toBe('EC');
-    expect(kp1.privateKeyJwk.crv).toBe('P-256');
-    expect(kp1.privateKeyJwk.x).toBe(kp1.publicKey.x);
-    expect(kp1.privateKeyJwk.y).toBe(kp1.publicKey.y);
-    expect(kp1.privateKeyJwk.d).toMatch(BASE64URL_32_BYTES_RE);
-
-    expect(kp1.publicKey.x).not.toBe(kp2.publicKey.x);
-  });
-
-  it('builds the exact 5-line canonical request string', () => {
-    const canonicalEmpty = canonicalRequestString({
-      method: 'get',
-      path: '/ws',
-      timestampMs: 1700000000123,
-      nonce: 'nonce-1',
-    });
-    expect(canonicalEmpty).toBe(`GET\n/ws\n1700000000123\nnonce-1\n${EMPTY_SHA256}`);
-    expect(canonicalEmpty.split('\n')).toHaveLength(5);
-    expect(canonicalEmpty.endsWith('\n')).toBe(false);
-
-    const payload = '{"text":"héllo"}';
-    const expectedBodyHash = createHash('sha256').update(payload, 'utf8').digest('hex');
-    const canonicalStr = canonicalRequestString({
-      method: 'post',
-      path: '/api/threads?limit=10',
-      timestampMs: 1700000000456,
-      nonce: 'nonce-2',
-      body: payload,
-    });
-    expect(canonicalStr).toBe(
-      `POST\n/api/threads?limit=10\n1700000000456\nnonce-2\n${expectedBodyHash}`,
-    );
-
-    // Sliced Uint8Array with non-zero byteOffset matches identical string body
-    const raw = Buffer.from(`prefix${payload}suffix`, 'utf8');
-    const slice = new Uint8Array(
-      raw.buffer,
-      raw.byteOffset + 6,
-      Buffer.byteLength(payload, 'utf8'),
-    );
-    const canonicalBytes = canonicalRequestString({
-      method: 'POST',
-      path: '/api/threads?limit=10',
-      timestampMs: 1700000000456,
-      nonce: 'nonce-2',
-      body: slice,
-    });
-    expect(canonicalBytes).toBe(canonicalStr);
-  });
-
-  it('signs and verifies raw 64-byte IEEE P1363 base64url signatures, including high-S/low-S interop', () => {
-    const { publicKey, privateKeyJwk } = generateDeviceKeyPair();
-    const req = {
-      method: 'POST',
-      path: '/api/threads?foo=bar',
-      timestampMs: 1700000000789,
-      nonce: generatePollSecret(),
-      body: JSON.stringify({ hello: 'world' }),
-    };
-
-    const signature = signRequest({ ...req, privateKeyJwk });
-    expect(signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
-    const sigBytes = Buffer.from(signature, 'base64url');
-    expect(sigBytes.length).toBe(64);
-
-    // Verifies with DevicePublicKey and with full privateKeyJwk (which is a JsonWebKey)
-    expect(verifyRequestSignature({ ...req, signature, publicKey })).toBe(true);
-    expect(verifyRequestSignature({ ...req, signature, publicKey: privateKeyJwk })).toBe(true);
-    // Method case-insensitivity (canonicalized to uppercase)
-    expect(verifyRequestSignature({ ...req, method: 'post', signature, publicKey })).toBe(true);
-
-    // Negate S modulo P-256 order (converts low-S <-> high-S) and ensure it still verifies
-    const rBytes = sigBytes.subarray(0, 32);
-    const s = BigInt(`0x${sigBytes.subarray(32, 64).toString('hex')}`);
-    const altS = P256_ORDER - s;
-    const altSBytes = Buffer.from(altS.toString(16).padStart(64, '0'), 'hex');
-    const altSig = Buffer.concat([rBytes, altSBytes]).toString('base64url');
-    expect(altSig).not.toBe(signature);
-    expect(verifyRequestSignature({ ...req, signature: altSig, publicKey })).toBe(true);
-  });
-
-  it('rejects tampered request fields, replayed params, wrong keys, and malformed signatures', () => {
-    const kpA = generateDeviceKeyPair();
-    const kpB = generateDeviceKeyPair();
-    const req = {
-      method: 'POST',
-      path: '/api/threads/1',
-      timestampMs: 1700000001000,
-      nonce: 'n-abc',
-      body: '{"ok":true}',
-    };
-    const sig = signRequest({ ...req, privateKeyJwk: kpA.privateKeyJwk });
-
-    // Tampered request components (including replay with different nonce/timestamp/path)
-    expect(verifyRequestSignature({ ...req, method: 'GET', signature: sig, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, path: '/api/threads/2', signature: sig, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, timestampMs: req.timestampMs + 1, signature: sig, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, nonce: 'n-def', signature: sig, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, body: '{"ok":false}', signature: sig, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, body: undefined, signature: sig, publicKey: kpA.publicKey })).toBe(false);
-
-    // Wrong key
-    expect(verifyRequestSignature({ ...req, signature: sig, publicKey: kpB.publicKey })).toBe(false);
-
-    // Bit-flipped signature
-    const rawSig = Buffer.from(sig, 'base64url');
-    rawSig[0] = rawSig[0]! ^ 0x01;
+    expect(verifySpkiFingerprint('not-a-cert', 'sha256:' + 'A'.repeat(43))).toBe(false);
+    expect(verifySpkiFingerprint(Buffer.from('bad'), 'sha256:' + 'A'.repeat(43))).toBe(false);
     expect(
-      verifyRequestSignature({ ...req, signature: rawSig.toString('base64url'), publicKey: kpA.publicKey }),
+      verifySpkiFingerprint(null as unknown as string, 'sha256:' + 'A'.repeat(43)),
     ).toBe(false);
-
-    // DER-encoded signature instead of IEEE P1363 must fail
-    const derSig = nodeSign('sha256', Buffer.from(canonicalRequestString(req), 'utf8'), {
-      key: createPrivateKey({ key: kpA.privateKeyJwk, format: 'jwk' }),
-      dsaEncoding: 'der',
-    }).toString('base64url');
-    expect(verifyRequestSignature({ ...req, signature: derSig, publicKey: kpA.publicKey })).toBe(false);
-
-    // Malformed / padded / wrong-length signatures
-    expect(verifyRequestSignature({ ...req, signature: '', publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, signature: `${sig}==`, publicKey: kpA.publicKey })).toBe(false);
-    expect(verifyRequestSignature({ ...req, signature: sig.slice(0, -1), publicKey: kpA.publicKey })).toBe(false);
-    // Non-canonical trailing bits in 86th base64url char
-    const nonCanonicalSig = `${sig.slice(0, 85)}B`;
-    if (nonCanonicalSig !== sig) {
-      expect(
-        verifyRequestSignature({ ...req, signature: nonCanonicalSig, publicKey: kpA.publicKey }),
-      ).toBe(false);
-    }
-
-    // Non-P-256 key rejected
-    const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' });
-    const p384Pub = p384.publicKey.export({ format: 'jwk' });
-    const p384Priv = p384.privateKey.export({ format: 'jwk' });
-    expect(() => signRequest({ ...req, privateKeyJwk: p384Priv })).toThrow(Error);
-    expect(verifyRequestSignature({ ...req, signature: sig, publicKey: p384Pub })).toBe(false);
-  });
-
-  it('builds and parses DPoP headers strictly', () => {
-    const { privateKeyJwk, publicKey } = generateDeviceKeyPair();
-    const timestampMs = 1700000009999;
-    const nonce = 'nonce_42';
-    const deviceId = 'dev_01';
-    const sig = signRequest({
-      method: 'GET',
-      path: '/ws',
-      timestampMs,
-      nonce,
-      privateKeyJwk,
-    });
-
-    const header = buildDpopHeader({ deviceId, timestampMs, nonce, signature: sig });
-    expect(header).toBe(`v1.${deviceId}.${timestampMs}.${nonce}.${sig}`);
-
-    const parsed = parseDpopHeader(header);
-    expect(parsed).toEqual({
-      version: 'v1',
-      deviceId,
-      timestampMs,
-      nonce,
-      signature: sig,
-    });
-    expect(
-      verifyRequestSignature({
-        method: 'GET',
-        path: '/ws',
-        timestampMs: parsed!.timestampMs,
-        nonce: parsed!.nonce,
-        signature: parsed!.signature,
-        publicKey,
-      }),
-    ).toBe(true);
-
-    // timestampMs = 0 is valid
-    expect(parseDpopHeader('v1.dev1.0.n1.sig1')).toEqual({
-      version: 'v1',
-      deviceId: 'dev1',
-      timestampMs: 0,
-      nonce: 'n1',
-      signature: 'sig1',
-    });
-
-    // Malformed headers return null
-    const badHeaders = [
-      '',
-      'v2.dev1.123.n1.sig1',
-      'v1.dev1.123.n1',
-      'v1.dev1.123.n1.sig1.extra',
-      'v1..123.n1.sig1',
-      'v1.dev1..n1.sig1',
-      'v1.dev1.123..sig1',
-      'v1.dev1.123.n1.',
-      'v1.dev1.-1.n1.sig1',
-      'v1.dev1.12.3.n1.sig1',
-      'v1.dev1.0123.n1.sig1',
-      'v1.dev1.0x10.n1.sig1',
-      'v1.dev1.1e5.n1.sig1',
-      'v1.dev1.9007199254740992.n1.sig1',
-      'v1.dev1.123.n1.sig1 ',
-      ' v1.dev1.123.n1.sig1',
-      'v1.dev 1.123.n1.sig1',
-    ];
-    for (const h of badHeaders) {
-      expect(parseDpopHeader(h), `expected null for: ${h}`).toBeNull();
-    }
-
-    // buildDpopHeader throws on invalid parts
-    expect(() => buildDpopHeader({ deviceId: 'bad.id', timestampMs: 1, nonce: 'n', signature: 's' })).toThrow();
-    expect(() => buildDpopHeader({ deviceId: 'dev', timestampMs: -1, nonce: 'n', signature: 's' })).toThrow();
-    expect(() => buildDpopHeader({ deviceId: 'dev', timestampMs: 1.5, nonce: 'n', signature: 's' })).toThrow();
-    expect(() => buildDpopHeader({ deviceId: 'dev', timestampMs: 1, nonce: '', signature: 's' })).toThrow();
   });
 });
 
-describe('pure Node self-signed TLS material generator', () => {
-  it('generates a valid ECDSA P-256 X.509 cert with CN, DNS/IP SANs, validity, and SPKI fp', () => {
-    const { certPem, keyPem, spkiFp } = generateTlsMaterial({
-      commonName: 'ocgt-mbp.local',
-      dnsNames: ['localhost', 'ocgt-mbp.local'],
-      ipAddresses: ['127.0.0.1', '100.88.12.4', '::1', '::ffff:127.0.0.1', 'fe80::1'],
-      validDays: 90,
+describe('QR pairing URL build and parse', () => {
+  const validFp = `sha256:${createHash('sha256').update('spki-sample').digest('base64url')}`;
+  const validTok = generatePairToken().token;
+
+  it('round-trips valid QR URLs with and without lanUrl (including IPv6 and trailing slashes)', () => {
+    const qrWithLan = buildPairingQrUrl({
+      tailscaleUrl: 'https://100.88.12.4:8443/',
+      lanUrl: 'https://mbp.local:8443',
+      spkiFingerprint: validFp,
+      pairToken: validTok,
+    });
+    expect(qrWithLan.startsWith('t3pair://v1?')).toBe(true);
+    expect(parsePairingQrUrl(qrWithLan)).toEqual({
+      ts: 'https://100.88.12.4:8443',
+      lan: 'https://mbp.local:8443',
+      fp: validFp,
+      tok: validTok,
     });
 
-    expect(certPem).toContain('-----BEGIN CERTIFICATE-----');
-    expect(keyPem).toContain('-----BEGIN PRIVATE KEY-----');
-    expect(spkiFp).toMatch(SPKI_FP_RE);
-    expect(spkiFp).toBe(computeSpkiFingerprint(certPem));
-    expect(verifySpkiFingerprint(certPem, spkiFp)).toBe(true);
+    const qrNoLan = buildPairingQrUrl({
+      tailscaleUrl: 'https://[::1]:8443',
+      spkiFingerprint: validFp,
+      pairToken: validTok,
+    });
+    expect(parsePairingQrUrl(qrNoLan)).toEqual({
+      ts: 'https://[::1]:8443',
+      lan: null,
+      fp: validFp,
+      tok: validTok,
+    });
 
-    const cert = new X509Certificate(certPem);
-    const privKey = createPrivateKey(keyPem);
-
-    expect(cert.subject).toBe('CN=ocgt-mbp.local');
-    expect(cert.issuer).toBe('CN=ocgt-mbp.local');
-    expect(cert.verify(cert.publicKey)).toBe(true);
-    expect(cert.checkPrivateKey(privKey)).toBe(true);
-    expect(cert.publicKey.asymmetricKeyType).toBe('ec');
-    expect(cert.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1');
-
-    expect(cert.checkHost('localhost')).toBe('localhost');
-    expect(cert.checkHost('ocgt-mbp.local')).toBe('ocgt-mbp.local');
-    expect(cert.checkHost('evil.example')).toBeUndefined();
-
-    expect(cert.checkIP('127.0.0.1')).toBe('127.0.0.1');
-    expect(cert.checkIP('100.88.12.4')).toBe('100.88.12.4');
-    expect(cert.checkIP('::1')).toBe('::1');
-    expect(cert.checkIP('fe80::1')).toBe('fe80::1');
-    expect(cert.checkIP('192.168.1.99')).toBeUndefined();
-
-    const durationDays = (cert.validToDate.getTime() - cert.validFromDate.getTime()) / (24 * 60 * 60 * 1000);
-    expect(durationDays).toBeGreaterThan(89.9);
-    expect(durationDays).toBeLessThan(90.1);
-
-    // Accepted by tls.createSecureContext
-    const ctx = tls.createSecureContext({ cert: certPem, key: keyPem });
-    expect(ctx).toBeDefined();
+    // Unencoded query form from design doc §6
+    const rawDocQr = `t3pair://v1?ts=https://100.88.12.4:8443&lan=https://mbp.local:8443&fp=${validFp}&tok=${validTok}`;
+    expect(parsePairingQrUrl(rawDocQr)).toEqual({
+      ts: 'https://100.88.12.4:8443',
+      lan: 'https://mbp.local:8443',
+      fp: validFp,
+      tok: validTok,
+    });
   });
 
-  it('works without SANs and supports GeneralizedTime beyond 2050', () => {
-    const { certPem, keyPem } = generateTlsMaterial({
-      commonName: 'long-lived.local',
-      validDays: 365 * 40,
-    });
-    const cert = new X509Certificate(certPem);
-    expect(cert.verify(cert.publicKey)).toBe(true);
-    expect(cert.validToDate.getUTCFullYear()).toBeGreaterThanOrEqual(2050);
-    expect(tls.createSecureContext({ cert: certPem, key: keyPem })).toBeDefined();
+  it('rejects insecure URLs, userinfo, bad scheme/version, missing fields, malformed fp/tok, oversized inputs, and smuggling', () => {
+    const nonCanonicalFp = 'sha256:' + makeNonCanonical32ByteB64url(validFp.slice('sha256:'.length));
+
+    // Build rejections
+    const badBuildInputs = [
+      { tailscaleUrl: 'http://100.88.12.4:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'javascript:alert(1)', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https:100.88.12.4:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https:///100.88.12.4:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://user:pass@100.88.12.4:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://@100.88.12.4:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://0.0.0.0:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://[::]:8443', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://100.88.12.4:8443/api', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://100.88.12.4:8443?x=1', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://100.88.12.4:8443#frag', spkiFingerprint: validFp, pairToken: validTok },
+      { tailscaleUrl: 'https://good.local\\@evil.com', spkiFingerprint: validFp, pairToken: validTok },
+      {
+        tailscaleUrl: 'https://100.88.12.4:8443',
+        lanUrl: 'http://mbp.local:8443',
+        spkiFingerprint: validFp,
+        pairToken: validTok,
+      },
+      {
+        tailscaleUrl: 'https://100.88.12.4:8443',
+        lanUrl: '',
+        spkiFingerprint: validFp,
+        pairToken: validTok,
+      },
+      { tailscaleUrl: 'https://100.88.12.4:8443', spkiFingerprint: 'sha256:short', pairToken: validTok },
+      { tailscaleUrl: 'https://100.88.12.4:8443', spkiFingerprint: nonCanonicalFp, pairToken: validTok },
+      { tailscaleUrl: 'https://100.88.12.4:8443', spkiFingerprint: validFp, pairToken: 'tooshort' },
+      { tailscaleUrl: 'https://100.88.12.4:8443', spkiFingerprint: validFp, pairToken: 'a'.repeat(257) },
+      {
+        tailscaleUrl: `https://${'a'.repeat(600)}.local:8443`,
+        spkiFingerprint: validFp,
+        pairToken: validTok,
+      },
+    ];
+    for (const bad of badBuildInputs) {
+      expect(() => buildPairingQrUrl(bad)).toThrow();
+    }
+
+    // Parse rejections
+    const badQrStrings = [
+      '',
+      'not-a-url',
+      `https://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v2?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1:443?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://user@v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1/extra?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}#fragment`,
+      `t3pair://v1?fp=${validFp}&tok=${validTok}`, // missing ts
+      `t3pair://v1?ts=https://100.88.12.4:8443&tok=${validTok}`, // missing fp
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}`, // missing tok
+      `t3pair://v1?ts=http://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`, // non-https
+      `t3pair://v1?ts=https://user:pw@100.88.12.4:8443&fp=${validFp}&tok=${validTok}`, // userinfo
+      `t3pair://v1?ts=https://100.88.12.4:8443&lan=&fp=${validFp}&tok=${validTok}`, // empty lan
+      `t3pair://v1?ts=https://100.88.12.4:8443&lan=http://lan:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${nonCanonicalFp}&tok=${validTok}`,
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=bad!token`,
+      // Duplicate parameter smuggling (HPP)
+      `t3pair://v1?ts=https://100.88.12.4:8443&ts=https://evil.example:8443&fp=${validFp}&tok=${validTok}`,
+      // Unexpected extra parameter
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}&evil=1`,
+      // Control chars / whitespace / CRLF / tab smuggling
+      `t3pair://v1?ts=ht\ttps://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1?ts=https://100.88.12.4:8443%0d%0a&fp=${validFp}&tok=${validTok}`,
+      ` t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${validTok}`,
+      `t3pair://v1?ts=https://good.local%5C@evil.com&fp=${validFp}&tok=${validTok}`,
+      // Oversized input
+      `t3pair://v1?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${'a'.repeat(3000)}`,
+    ];
+
+    for (const bad of badQrStrings) {
+      expect(() => parsePairingQrUrl(bad)).toThrow();
+    }
   });
 
-  it('completes a real loopback TLS server/client handshake with SPKI pin verification', async () => {
-    const { certPem, keyPem, spkiFp } = generateTlsMaterial({
-      commonName: 'localhost',
-      dnsNames: ['localhost'],
-      ipAddresses: ['127.0.0.1'],
-    });
-
-    const server = tls.createServer({ cert: certPem, key: keyPem }, (socket) => {
-      socket.end('pong');
-    });
-
-    await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => resolve());
-    });
+  it('does not leak pair tokens in thrown QR error messages', () => {
+    const secretTok = 'SUPER_SECRET_PAIR_TOKEN_9876543210ABCDEF';
+    try {
+      parsePairingQrUrl(`t3pair://v2?ts=https://100.88.12.4:8443&fp=${validFp}&tok=${secretTok}`);
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect((err as Error).message).not.toContain(secretTok);
+    }
 
     try {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        throw new Error('unexpected server address');
-      }
-
-      // 1. Handshake trusting the self-signed cert as CA + verifying peer SPKI
-      const response1 = await new Promise<{ body: string; peerFp: string }>((resolve, reject) => {
-        const socket = tls.connect(
-          {
-            host: '127.0.0.1',
-            port: addr.port,
-            ca: certPem,
-            servername: 'localhost',
-          },
-          () => {
-            const peerCert = socket.getPeerX509Certificate();
-            if (!peerCert) {
-              socket.destroy();
-              reject(new Error('missing peer X509Certificate'));
-              return;
-            }
-            const peerFp = computeSpkiFingerprint(peerCert.toString());
-            let body = '';
-            socket.setEncoding('utf8');
-            socket.on('data', (chunk) => {
-              body += chunk;
-            });
-            socket.on('end', () => resolve({ body, peerFp }));
-          },
-        );
-        socket.on('error', reject);
+      buildPairingQrUrl({
+        tailscaleUrl: 'http://insecure.local',
+        spkiFingerprint: validFp,
+        pairToken: secretTok,
       });
-
-      expect(response1.body).toBe('pong');
-      expect(response1.peerFp).toBe(spkiFp);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect((err as Error).message).not.toContain(secretTok);
     }
   });
+});
 
-  it('rejects invalid TLS generator inputs', () => {
-    expect(() => generateTlsMaterial({ commonName: '' })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', validDays: 0 })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', validDays: -5 })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', validDays: Number.NaN })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', dnsNames: [''] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', dnsNames: ['bad host'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', dnsNames: ['ümlaut.local'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['999.0.0.1'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['010.0.0.1'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['1.2.3'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['1::2::3'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['127.0.0.1::1'] })).toThrow();
-    expect(() => generateTlsMaterial({ commonName: 'ok', ipAddresses: ['gggg::1'] })).toThrow();
+describe('Ed25519 device keys (normalizePublicJwk / importPublicJwk)', () => {
+  it('generates, normalizes, and imports Ed25519 OKP public keys from objects and JSON strings', () => {
+    const pair = generateDeviceKeyPair();
+    expect(pair.publicJwk).toMatchObject({ kty: 'OKP', crv: 'Ed25519' });
+    expect(typeof pair.publicJwk.x).toBe('string');
+    expect(pair.publicJwk.d).toBeUndefined();
+    expect(typeof pair.privateJwk.d).toBe('string');
+
+    // Strips benign metadata like ext/key_ops/kid/alg:EdDSA
+    const normalized = normalizePublicJwk({
+      ...pair.publicJwk,
+      kid: 'device-1',
+      ext: true,
+      key_ops: ['verify'],
+      alg: 'EdDSA',
+    } as JsonWebKey);
+    expect(normalized).toEqual({ kty: 'OKP', crv: 'Ed25519', x: pair.publicJwk.x });
+
+    const fromJson = normalizePublicJwk(JSON.stringify(pair.publicJwk));
+    expect(fromJson).toEqual(pair.publicJwk);
+
+    const keyObj = importPublicJwk(JSON.stringify(pair.publicJwk));
+    expect(keyObj.type).toBe('public');
+    expect(keyObj.asymmetricKeyType).toBe('ed25519');
+  });
+
+  it('rejects wrong kty/crv/alg/x, private key material, malformed JSON, prototype pollution, and huge inputs', () => {
+    const pair = generateDeviceKeyPair();
+    const { publicKey: ecPub } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const ecJwk = ecPub.export({ format: 'jwk' }) as JsonWebKey;
+    const nonCanonicalX = makeNonCanonical32ByteB64url(pair.publicJwk.x!);
+
+    const invalidInputs: unknown[] = [
+      null,
+      undefined,
+      42,
+      [],
+      '',
+      '{not-json',
+      '[]',
+      'null',
+      '"string"',
+      ecJwk,
+      { kty: 'RSA', n: 'abc', e: 'AQAB' },
+      { kty: 'OKP', crv: 'X25519', x: pair.publicJwk.x },
+      { kty: 'OKP', crv: 'Ed448', x: pair.publicJwk.x },
+      { kty: 'OKP', crv: 'Ed25519', x: 'short' },
+      { kty: 'OKP', crv: 'Ed25519', x: pair.publicJwk.x + '=' },
+      { kty: 'OKP', crv: 'Ed25519', x: nonCanonicalX },
+      { kty: 'OKP', crv: 'Ed25519', x: pair.publicJwk.x, alg: 'RS256' },
+      // Private key material forbidden in public JWK
+      pair.privateJwk,
+      JSON.stringify(pair.privateJwk),
+      // Prototype pollution payloads
+      `{"__proto__":{"polluted":true},"kty":"OKP","crv":"Ed25519","x":"${pair.publicJwk.x}"}`,
+      `{"constructor":{"prototype":{"polluted":true}},"kty":"OKP","crv":"Ed25519","x":"${pair.publicJwk.x}"}`,
+      // Huge JSON input
+      `{"kty":"OKP","crv":"Ed25519","x":"${pair.publicJwk.x}","pad":"${'A'.repeat(5000)}"}`,
+    ];
+
+    for (const bad of invalidInputs) {
+      expect(() => normalizePublicJwk(bad as JsonWebKey)).toThrow();
+      expect(() => importPublicJwk(bad as JsonWebKey)).toThrow();
+    }
+
+    // Verify Object.prototype was not polluted
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // Ensure malformed JSON error does not leak secret material
+    const secretJson = '{"d":"PRIVATE_KEY_SECRET_DO_NOT_LEAK", broken';
+    try {
+      normalizePublicJwk(secretJson);
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect((err as Error).message).not.toContain('PRIVATE_KEY_SECRET_DO_NOT_LEAK');
+    }
+  });
+});
+
+describe('DPoP request signing and verification', () => {
+  const accessToken = 'bearer_token_256bit_example_value_0123456789';
+
+  it('signs and verifies valid proofs across HTTP and WS routes', () => {
+    const pair = generateDeviceKeyPair();
+    const now = 1_700_000_000_000;
+    const proof = signDpopProof({
+      privateJwk: pair.privateJwk,
+      publicJwk: pair.publicJwk,
+      htm: 'post',
+      htu: '/api/threads',
+      accessToken,
+      iat: now,
+      jti: 'jti-12345678',
+    });
+
+    const result = verifyDpopProof({
+      proof,
+      publicJwk: pair.publicJwk,
+      htm: 'POST',
+      htu: '/api/threads',
+      accessToken,
+      now: now + 5_000,
+    });
+    expect(result).toEqual({ ok: true, jti: 'jti-12345678', iat: now });
+
+    // Also works when stored publicJwk is a JSON string
+    const fromJson = verifyDpopProof({
+      proof,
+      publicJwk: JSON.stringify(pair.publicJwk),
+      htm: 'POST',
+      htu: '/api/threads',
+      accessToken,
+      now,
+    });
+    expect(fromJson).toEqual({ ok: true, jti: 'jti-12345678', iat: now });
+  });
+
+  it('rejects tampered header, payload, signature, wrong key, and key mismatch', () => {
+    const pairA = generateDeviceKeyPair();
+    const pairB = generateDeviceKeyPair();
+    const now = 1_700_000_000_000;
+
+    const validProof = signDpopProof({
+      privateJwk: pairA.privateJwk,
+      publicJwk: pairA.publicJwk,
+      htm: 'GET',
+      htu: '/api/summary',
+      accessToken,
+      iat: now,
+    });
+    const [hB64, pB64, sB64] = validProof.split('.') as [string, string, string];
+
+    // 1. Tamper header (change alg or add field)
+    const tamperedHeader = b64url({ typ: 'dpop+jwt', alg: 'EdDSA', jwk: pairA.publicJwk, x: 1 });
+    expect(
+      verifyDpopProof({
+        proof: `${tamperedHeader}.${pB64}.${sB64}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_signature' });
+
+    // 2. Tamper payload
+    const tamperedPayload = b64url({
+      jti: 'tampered-jti-1234',
+      htm: 'GET',
+      htu: '/api/summary',
+      iat: now,
+      ath: createHash('sha256').update(accessToken).digest('base64url'),
+    });
+    expect(
+      verifyDpopProof({
+        proof: `${hB64}.${tamperedPayload}.${sB64}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_signature' });
+
+    // 3. Tamper signature (flip first byte while keeping canonical base64url)
+    const sigBytes = Buffer.from(sB64, 'base64url');
+    sigBytes[0] = (sigBytes[0]! ^ 0xff) & 0xff;
+    expect(
+      verifyDpopProof({
+        proof: `${hB64}.${pB64}.${sigBytes.toString('base64url')}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_signature' });
+
+    // 4. Non-canonical signature base64url trailing bits
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const nonCanonSig = sB64.slice(0, -1) + alphabet[alphabet.indexOf(sB64.slice(-1)) ^ 1]!;
+    expect(
+      verifyDpopProof({
+        proof: `${hB64}.${pB64}.${nonCanonSig}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'malformed' });
+
+    // 5. Wrong stored public key (key_mismatch)
+    expect(
+      verifyDpopProof({
+        proof: validProof,
+        publicJwk: pairB.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'key_mismatch' });
+
+    // 6. Signed by pairA's private key but header claims pairB's public key
+    const forgedProof = signDpopProof({
+      privateJwk: pairA.privateJwk,
+      publicJwk: pairB.publicJwk,
+      htm: 'GET',
+      htu: '/api/summary',
+      accessToken,
+      iat: now,
+    });
+    expect(
+      verifyDpopProof({
+        proof: forgedProof,
+        publicJwk: pairB.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_signature' });
+
+    // 7. Header includes private key material `d` -> rejected as bad_header
+    const privHeader = b64url({ typ: 'dpop+jwt', alg: 'EdDSA', jwk: pairA.privateJwk });
+    expect(
+      verifyDpopProof({
+        proof: `${privHeader}.${pB64}.${sB64}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_header' });
+
+    // 8. Wrong typ / alg
+    const badTypHeader = b64url({ typ: 'JWT', alg: 'EdDSA', jwk: pairA.publicJwk });
+    expect(
+      verifyDpopProof({
+        proof: `${badTypHeader}.${pB64}.${sB64}`,
+        publicJwk: pairA.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_header' });
+  });
+
+  it('rejects htm, htu, ath mismatches and iat skew/expiry', () => {
+    const pair = generateDeviceKeyPair();
+    const now = 1_700_000_000_000;
+    const proof = signDpopProof({
+      privateJwk: pair.privateJwk,
+      publicJwk: pair.publicJwk,
+      htm: 'GET',
+      htu: '/ws',
+      accessToken,
+      iat: now,
+    });
+
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'POST',
+        htu: '/ws',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'htm_mismatch' });
+
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'htu_mismatch' });
+
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken: 'different_bearer_token',
+        now,
+      }),
+    ).toEqual({ ok: false, reason: 'ath_mismatch' });
+
+    // Exact maxSkew boundary is accepted
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        now: now + 60_000,
+      }).ok,
+    ).toBe(true);
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        now: now - 60_000,
+      }).ok,
+    ).toBe(true);
+
+    // Past maxSkew (old or future) rejected
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        now: now + 60_001,
+      }),
+    ).toEqual({ ok: false, reason: 'expired' });
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        now: now - 60_001,
+      }),
+    ).toEqual({ ok: false, reason: 'expired' });
+
+    // Custom maxSkewMs
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        now: now + 5_001,
+        maxSkewMs: 5_000,
+      }),
+    ).toEqual({ ok: false, reason: 'expired' });
+  });
+
+  it('enforces jti replay cache (accept once, reject replay including exact boundary, prune expired, bounded)', () => {
+    const pair = generateDeviceKeyPair();
+    let clock = 1_700_000_000_000;
+    const cache = createDpopReplayCache(() => clock);
+
+    const proof = signDpopProof({
+      privateJwk: pair.privateJwk,
+      publicJwk: pair.publicJwk,
+      htm: 'GET',
+      htu: '/api/summary',
+      accessToken,
+      iat: clock,
+      jti: 'unique-jti-0001',
+    });
+
+    // Accept at exact expiry boundary and reject immediate replay at same timestamp
+    const boundaryNow = clock + 60_000;
+    clock = boundaryNow;
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now: boundaryNow,
+        replayCache: cache,
+      }).ok,
+    ).toBe(true);
+    expect(
+      verifyDpopProof({
+        proof,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+        now: boundaryNow,
+        replayCache: cache,
+      }),
+    ).toEqual({ ok: false, reason: 'replay' });
+
+    // Direct cache unit behavior: prune expired entries
+    let directClock = 10_000;
+    const directCache = createDpopReplayCache(() => directClock, 3);
+    expect(directCache.checkAndRemember('jti-a', 15_000)).toBe(true);
+    expect(directCache.checkAndRemember('jti-a', 15_000)).toBe(false);
+
+    directClock = 15_000; // expired -> pruned
+    expect(directCache.checkAndRemember('jti-a', 20_000)).toBe(true);
+    expect(directCache.checkAndRemember('jti-a', 20_000)).toBe(false);
+
+    // Bounded capacity evicts oldest when full
+    expect(directCache.checkAndRemember('jti-b', 25_000)).toBe(true);
+    expect(directCache.checkAndRemember('jti-c', 25_000)).toBe(true);
+    // Adding 4th entry evicts oldest ('jti-a')
+    expect(directCache.checkAndRemember('jti-d', 25_000)).toBe(true);
+    expect(directCache.checkAndRemember('jti-b', 25_000)).toBe(false);
+    expect(directCache.checkAndRemember('jti-c', 25_000)).toBe(false);
+    expect(directCache.checkAndRemember('jti-d', 25_000)).toBe(false);
+    // 'jti-a' was evicted so it's accepted again
+    expect(directCache.checkAndRemember('jti-a', 25_000)).toBe(true);
+  });
+
+  it('never throws on malformed, prototype-polluting, or oversized proofs', () => {
+    const pair = generateDeviceKeyPair();
+    const huge = 'a'.repeat(50_000);
+
+    const badProofs: unknown[] = [
+      '',
+      null,
+      undefined,
+      123,
+      'only.two',
+      'a.b.c.d',
+      '...',
+      'not+b64url.not/b64url.not=b64url',
+      ` ${b64url({})}.${b64url({})}.${'A'.repeat(86)}`,
+      `${huge}.${huge}.${'A'.repeat(86)}`,
+      `${b64url({ __proto__: { hacked: true }, typ: 'dpop+jwt', alg: 'EdDSA' })}.${b64url({})}.${'A'.repeat(86)}`,
+      `${Buffer.from('{"__proto__":{"polluted":1}}').toString('base64url')}.${b64url({})}.${'A'.repeat(86)}`,
+    ];
+
+    for (const proof of badProofs) {
+      const res = verifyDpopProof({
+        proof: proof as string,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+      });
+      expect(res.ok).toBe(false);
+    }
+
+    // Bad stored publicJwk also returns {ok:false} instead of throwing
+    const validProof = signDpopProof({
+      privateJwk: pair.privateJwk,
+      publicJwk: pair.publicJwk,
+      htm: 'GET',
+      htu: '/api/summary',
+      accessToken,
+    });
+    expect(
+      verifyDpopProof({
+        proof: validProof,
+        publicJwk: '{bad-json',
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken,
+      }),
+    ).toEqual({ ok: false, reason: 'bad_public_key' });
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(({} as Record<string, unknown>).hacked).toBeUndefined();
+  });
+
+  it('validates signDpopProof inputs and never leaks private keys in errors', () => {
+    const pair = generateDeviceKeyPair();
+    expect(() =>
+      signDpopProof({
+        privateJwk: pair.privateJwk,
+        publicJwk: pair.publicJwk,
+        htm: 'GET\r\nEvil',
+        htu: '/ws',
+        accessToken,
+      }),
+    ).toThrow();
+    expect(() =>
+      signDpopProof({
+        privateJwk: pair.privateJwk,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws?leak=1',
+        accessToken,
+      }),
+    ).toThrow();
+    expect(() =>
+      signDpopProof({
+        privateJwk: pair.privateJwk,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+        jti: 'short',
+      }),
+    ).toThrow();
+
+    const badPriv: JsonWebKey = {
+      kty: 'OKP',
+      crv: 'Ed25519',
+      d: 'SECRET_PRIVATE_KEY_SHOULD_NOT_APPEAR_IN_ERR',
+    };
+    try {
+      signDpopProof({
+        privateJwk: badPriv,
+        publicJwk: pair.publicJwk,
+        htm: 'GET',
+        htu: '/ws',
+        accessToken,
+      });
+      expect.unreachable('should throw');
+    } catch (err) {
+      expect((err as Error).message).not.toContain('SECRET_PRIVATE_KEY');
+    }
   });
 });

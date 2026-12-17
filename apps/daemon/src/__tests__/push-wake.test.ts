@@ -374,7 +374,7 @@ describe('agentd CLI push wake configuration', () => {
     process.env['HEXTRAIL_PUSH_WORKER_TOKEN'] = SECRET_TOKEN;
 
     const ac = new AbortController();
-    const startPromise = runCli(['start', '--port', '0', '--db', dbPath], ac.signal);
+    const startPromise = runCli(['start', '--port', '0', '--db', dbPath, '--no-tls'], ac.signal);
 
     await vi.waitFor(() => {
       expect(logs.some((l) => l.includes('agentd listening on http://127.0.0.1:'))).toBe(true);

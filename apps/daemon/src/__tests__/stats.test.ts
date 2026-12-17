@@ -2,11 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  buildDpopHeader,
-  generateDeviceKeyPair,
-  signRequest,
-} from '@hextrail/crypto';
+import { generateDeviceKeyPair, signDpopProof } from '@hextrail/crypto';
 import {
   parseStatsResponse,
   parseSummaryResponse,
@@ -91,56 +87,35 @@ function setupStatsServer(initialNow: number) {
   };
 }
 
-function pairKeyedDevice(store: DaemonStore, now: number) {
+function pairKeyedDevice(store: DaemonStore, _now: number) {
   const kp = generateDeviceKeyPair();
-  const { pairToken } = store.createPairingToken({ now, ttlMs: 60_000 });
-  const consumed = store.consumePairingTokenAndCreateSession({
-    pairToken,
-    deviceName: 'Paired iPhone',
-    devicePubKey: kp.publicKey,
-    now: now + 100,
+  const added = store.addDevice({
+    name: 'Paired iPhone',
+    publicKeyJwk: JSON.stringify(kp.publicJwk),
   });
-  if (!consumed.ok) throw new Error('Expected pairing token consume to succeed');
-  const approved = store.approvePairingSession(consumed.session.id, now + 200);
-  if (!approved.ok) throw new Error('Expected pairing approval to succeed');
-  const finalized = store.finalizePairingPoll(
-    consumed.session.id,
-    consumed.pollToken,
-    now + 300,
-  );
-  if (!finalized.ok || finalized.status !== 'paired') {
-    throw new Error('Expected pairing finalize to succeed');
-  }
   return {
-    deviceId: finalized.deviceId,
-    bearerToken: finalized.bearerToken,
-    widgetToken: finalized.widgetToken,
+    deviceId: added.device.id,
+    bearerToken: added.token,
+    widgetToken: added.widgetToken,
     keyPair: kp,
   };
 }
 
 function makeDpop(opts: {
-  deviceId: string;
-  privateKeyJwk: ReturnType<typeof generateDeviceKeyPair>['privateKeyJwk'];
+  privateKeyJwk: ReturnType<typeof generateDeviceKeyPair>['privateJwk'];
+  publicKeyJwk: ReturnType<typeof generateDeviceKeyPair>['publicJwk'];
   method: string;
   path: string;
-  timestampMs: number;
-  nonce: string;
-  body?: string;
+  accessToken: string;
+  now: number;
 }): string {
-  const signature = signRequest({
-    method: opts.method,
-    path: opts.path,
-    timestampMs: opts.timestampMs,
-    nonce: opts.nonce,
-    body: opts.body ?? '',
-    privateKeyJwk: opts.privateKeyJwk,
-  });
-  return buildDpopHeader({
-    deviceId: opts.deviceId,
-    timestampMs: opts.timestampMs,
-    nonce: opts.nonce,
-    signature,
+  return signDpopProof({
+    privateJwk: opts.privateKeyJwk,
+    publicJwk: opts.publicKeyJwk,
+    htm: opts.method,
+    htu: opts.path,
+    accessToken: opts.accessToken,
+    iat: opts.now,
   });
 }
 
@@ -848,9 +823,23 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
     // 6. Keyed paired device requires DPoP
     const paired = pairKeyedDevice(store, NOW - 10_000);
 
-    // Widget token from paired device -> 403
-    const pairedWidgetRes = await fetch(`${baseUrl}/api/stats`, {
+    // Widget token from paired device -> 401 without DPoP, 403 with valid DPoP
+    const pairedWidgetNoDpop = await fetch(`${baseUrl}/api/stats`, {
       headers: { Authorization: `Bearer ${paired.widgetToken}` },
+    });
+    expect(pairedWidgetNoDpop.status).toBe(401);
+    const pairedWidgetRes = await fetch(`${baseUrl}/api/stats`, {
+      headers: {
+        Authorization: `Bearer ${paired.widgetToken}`,
+        DPoP: makeDpop({
+          privateKeyJwk: paired.keyPair.privateJwk,
+          publicKeyJwk: paired.keyPair.publicJwk,
+          method: 'GET',
+          path: '/api/stats',
+          accessToken: paired.widgetToken,
+          now: NOW,
+        }),
+      },
     });
     expect(pairedWidgetRes.status).toBe(403);
 
@@ -862,12 +851,12 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
 
     // Wrong path in DPoP signature -> 401
     const wrongPathDpop = makeDpop({
-      deviceId: paired.deviceId,
-      privateKeyJwk: paired.keyPair.privateKeyJwk,
+      privateKeyJwk: paired.keyPair.privateJwk,
+      publicKeyJwk: paired.keyPair.publicJwk,
       method: 'GET',
-      path: '/api/stats',
-      timestampMs: NOW,
-      nonce: 'nonce-wrong-path',
+      path: '/api/threads',
+      accessToken: paired.bearerToken,
+      now: NOW,
     });
     const badDpopRes = await fetch(`${baseUrl}/api/stats?days=7`, {
       headers: {
@@ -879,12 +868,12 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
 
     // Valid DPoP over `/api/stats?days=7` -> 200
     const validDpop = makeDpop({
-      deviceId: paired.deviceId,
-      privateKeyJwk: paired.keyPair.privateKeyJwk,
+      privateKeyJwk: paired.keyPair.privateJwk,
+      publicKeyJwk: paired.keyPair.publicJwk,
       method: 'GET',
-      path: '/api/stats?days=7',
-      timestampMs: NOW,
-      nonce: 'nonce-valid-stats-7',
+      path: '/api/stats',
+      accessToken: paired.bearerToken,
+      now: NOW,
     });
     const okDpopRes = await fetch(`${baseUrl}/api/stats?days=7`, {
       headers: {
@@ -941,9 +930,18 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
       NOW - 2_000,
     );
 
-    // Widget token accesses /api/summary without DPoP
+    // Widget token accesses /api/summary with DPoP (keyed device still requires proof)
+    const widgetDpop = () =>
+      makeDpop({
+        privateKeyJwk: paired.keyPair.privateJwk,
+        publicKeyJwk: paired.keyPair.publicJwk,
+        method: 'GET',
+        path: '/api/summary',
+        accessToken: paired.widgetToken,
+        now: NOW,
+      });
     const res1 = await fetch(`${baseUrl}/api/summary`, {
-      headers: { Authorization: `Bearer ${paired.widgetToken}` },
+      headers: { Authorization: `Bearer ${paired.widgetToken}`, DPoP: widgetDpop() },
     });
     expect(res1.status).toBe(200);
     expect(res1.headers.get('cache-control')).toBe('no-store');
@@ -972,6 +970,7 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
     const res304 = await fetch(`${baseUrl}/api/summary`, {
       headers: {
         Authorization: `Bearer ${paired.widgetToken}`,
+        DPoP: widgetDpop(),
         'If-None-Match': etag1!,
       },
     });
@@ -996,6 +995,7 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
     const res2 = await fetch(`${baseUrl}/api/summary`, {
       headers: {
         Authorization: `Bearer ${paired.widgetToken}`,
+        DPoP: widgetDpop(),
         'If-None-Match': etag1!,
       },
     });

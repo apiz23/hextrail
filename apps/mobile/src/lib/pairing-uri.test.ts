@@ -6,22 +6,24 @@ import {
   parsePairingUri,
 } from './pairing-uri.js';
 
-const VALID_FP = `sha256:${'a1b2c3d4'.repeat(8)}`;
-const OTHER_FP = `sha256:${'a1b2c3d4'.repeat(7)}a1b2c3d5`;
+const VALID_FP = `sha256:${'a'.repeat(42)}A`;
+const OTHER_FP = `sha256:${'a'.repeat(42)}E`;
+const TOKEN_A = 'abc123_DEF-456_0123456789abcdefghijkl';
+const TOKEN_B = 'tok_9876543210-AZ_0123456789abcdefghijkl';
 
 describe('pairing-uri', () => {
   it('parses a valid t3pair://v1 URI with ts and lan URLs', () => {
     const uri =
       `t3pair://v1?ts=${encodeURIComponent('https://100.88.12.4:8443')}` +
       `&lan=${encodeURIComponent('https://mbp.local:8443')}` +
-      `&fp=${encodeURIComponent(VALID_FP)}&tok=abc123_DEF-456`;
+      `&fp=${encodeURIComponent(VALID_FP)}&tok=${TOKEN_A}`;
 
     const parsed = parsePairingUri(uri);
     expect(parsed).toEqual({
       tsUrl: 'https://100.88.12.4:8443',
       lanUrl: 'https://mbp.local:8443',
       spkiFp: VALID_FP,
-      pairToken: 'abc123_DEF-456',
+      pairToken: TOKEN_A,
     });
   });
 
@@ -29,7 +31,7 @@ describe('pairing-uri', () => {
     const payload = {
       tsUrl: 'https://100.64.1.2:8443',
       spkiFp: VALID_FP,
-      pairToken: 'tok_9876543210-AZ',
+      pairToken: TOKEN_B,
     };
     const encoded = encodePairingUri(payload);
     expect(encoded.startsWith('t3pair://v1?')).toBe(true);
@@ -76,6 +78,7 @@ describe('pairing-uri', () => {
   it('validates and compares SPKI fingerprints fail-closed', () => {
     expect(isValidSpkiFingerprint(VALID_FP)).toBe(true);
     expect(isValidSpkiFingerprint(`sha256:${'A'.repeat(64)}`)).toBe(false);
+    expect(isValidSpkiFingerprint(`sha256:${'a'.repeat(42)}B`)).toBe(false);
     expect(isValidSpkiFingerprint('sha256:1234')).toBe(false);
 
     expect(compareSpkiFingerprint(VALID_FP, VALID_FP)).toBe(true);

@@ -1,257 +1,194 @@
 # Agent Monitor — Phase 2 Contract (pinned)
 
-Companion to `docs/agent-monitor-design.md` and `docs/agent-monitor-phase1-contract.md`.
-Phase 1 is complete and green; Phase 2 builds directly on its public API without breaking it.
+Companion to `docs/agent-monitor-design.md` (§3 pairing, §4 approval flow, §6 API, §8 threat model)
+and Phase 1 contract `docs/agent-monitor-phase1-contract.md`.
 
-## Scope — Phase 2 (Pairing & Mobile MVP)
+Phase 2 scope (server/daemon side of Pairing & Mobile MVP):
+1. TLS 1.3 transport + self-signed host identity + **SPKI pinning** from QR.
+2. **QR pairing**: 256-bit single-use `pairToken` (60 s TTL), QR `t3pair://v1?...`,
+   4-digit SAS confirmation on the host, atomic consume, revoke previous device,
+   issue bearer + widget tokens.
+3. **Device-key DPoP-style request signing** (Ed25519 JWK bound to device row) on
+   HTTP device endpoints and WS `/ws`.
+4. Transport hardening: strict `Host` allowlist, reject any `Origin` header, no CORS,
+   admin endpoints restricted to loopback peers, instant revoke closes live sockets.
+5. CLI: `agentd pair` (render QR + prompt SAS confirm), `agentd start` TLS flags.
 
-TLS transport with out-of-band SPKI pinning, QR + 4-digit SAS pairing with single-device
-revocation, DPoP-style device-key request signing, instant revoke close-out, and the
-Expo/React Native companion MVP (pairing, threads list, live stream, diff, biometric
-approve/reject, settings/re-pair).
-
-Phase 3 (`status:read` widget token + `GET /api/summary`) already exists from Phase 1 and
-is preserved. Phase 4 (push worker) is out of scope.
+Out of scope this phase: mobile app UI, WidgetKit/Glance, Tailscale LocalAPI whois,
+5-attempt lockout (in-memory rate limit is enough), push worker.
 
 ## Workstream ownership (disjoint paths)
 
 | Path | Owner | Deliverable |
 | :--- | :--- | :--- |
-| `packages/crypto/` | Agent A (Crypto) | Pairing tokens/SAS/QR payload, SPKI fingerprint, DPoP-style ECDSA P-256 signing/verification, self-signed TLS material + tests |
-| `apps/daemon/` | Agent B (Daemon) | TLS server, pairing HTTP endpoints + store migrations, CLI `tls`/`pair`, DPoP verification, revocation polling, tests |
-| `apps/mobile/` | Agent C (Mobile) | Expo/React Native MVP: pairing flow, threads list, thread detail stream/diff + biometric approval, settings; pure-TS client logic + tests |
+| `packages/crypto/` | Agent A (Neon) | Pinned crypto API hardened + tests |
+| `packages/protocol/` | Agent A (Neon) | Add Phase 2 schemas/types/guards (existing exports unchanged!) |
+| `apps/daemon/` | Agent B (Hydrogen) | TLS server, pairing manager + endpoints, DPoP middleware, hardening, CLI `pair`, tests |
 
-`packages/protocol/` Phase 2 DTO types/schemas are already added by the orchestrator:
-`DevicePublicKey`, `PairExchangeRequest`, `PairExchangeResponse`, `PairPollRequest`,
-`PairPollResponse` and their `*Schema`, `is*`, `parse*` exports. Do not rename them.
-Nobody edits files outside their owned path. Root lockfile/CI/scripts are integrated by
-the orchestrator after merge.
+Only touch your owned paths. Do not edit root configs, `pnpm-lock.yaml`, or the other
+agent's paths. Never push. Commit conventional commits on your worktree branch.
 
-## Shared conventions
+## Pinned API — `@hextrail/crypto` (`packages/crypto/src/index.ts`)
 
-- ESM (`"type": "module"`), TypeScript `^5.9.3`, `strict`, `NodeNext`,
-  `noUncheckedIndexedAccess`, `verbatimModuleSyntax`.
-- Tests: `vitest ^5`, `test` script → `vitest run`; `typecheck` → `tsc --noEmit -p tsconfig.json`.
-- `packages/crypto` may use Node built-ins only (`node:crypto`, `node:tls` for tests);
-  no new runtime deps. `apps/daemon` keeps existing runtime deps (`ws`, workspace
-  packages) plus `@hextrail/crypto` (`workspace:*`). `apps/mobile` uses Expo/RN deps
-  already declared in its `package.json`, plus `@hextrail/protocol` and `@noble/curves`.
-- Every outbound WS/summary/HTTP pairing token remains redacted / fail-closed.
+Exported names/signatures already exist in the skeleton and MUST stay compatible:
 
-## Pinned public API — `@hextrail/crypto`
+- `hashPairToken(token): string` — sha256 hex.
+- `generatePairToken(): { token, tokenHash }` — 256-bit base64url.
+- `generateSasCode(): string` — 4 digits (`0000`–`9999`).
+- `buildPairingQrUrl({ tailscaleUrl, lanUrl?, spkiFingerprint, pairToken }): string`
+  → `t3pair://v1?ts=<https-url>&lan=<https-url>&fp=sha256:<b64url>&tok=<token>`.
+- `parsePairingQrUrl(qr): { ts, lan, fp, tok }` — throws on malformed/insecure input.
+- `computeSpkiFingerprint(certPemOrDer): string` — `sha256:<base64url(sha256(SPKI DER))>`.
+- `verifySpkiFingerprint(certPemOrDer, expected): boolean` — constant-time compare.
+- `normalizePublicJwk(jwkOrJson): JsonWebKey` — only OKP/Ed25519 `{kty,crv,x}`.
+- `importPublicJwk(jwkOrJson): KeyObject`.
+- `generateDeviceKeyPair(): { publicJwk, privateJwk }`.
+- `signDpopProof({ privateJwk, publicJwk, htm, htu, accessToken, iat?, jti? }): string`
+  compact JWS: header `{typ:'dpop+jwt', alg:'EdDSA', jwk}`; payload
+  `{jti, htm(uppercase), htu(pathname only), iat(ms epoch), ath(base64url(sha256(accessToken)))}`.
+- `createDpopReplayCache(nowFn?): { checkAndRemember(jti, expiresAt): boolean }`.
+- `verifyDpopProof({ proof, publicJwk, htm, htu, accessToken, now?, maxSkewMs?, replayCache? })`
+  → `{ok:true,jti,iat} | {ok:false,reason}`. Must check: JWS shape, typ/alg, header jwk
+  equals stored key, Ed25519 signature, htm/htu/ath match, iat within ±60 s default,
+  jti replay when cache supplied, reject tampered/oversized inputs, never throw.
 
-Main entry `packages/crypto/src/index.ts`:
+Agent A: keep everything above, harden edge cases (base64url canonicalization, weird
+JSON, huge strings, timing-safe comparisons), add vitest suite covering pairing, QR
+rejection matrix, SPKI pinning (generate a real self-signed cert in tests using the
+`selfsigned` devDependency), DPoP valid/mismatch/replay/expiry/tamper.
 
-```ts
-import type { DevicePublicKey } from '@hextrail/protocol';
+Agent A protocol additions (additive only; keep Phase 1 exports identical):
+- Schemas/types for pair exchange: `pairExchangeRequestSchema` `{pairToken, deviceName
+  (1..64), devicePubKey (JWK object)}`, `pairExchangePendingSchema` `{requestId, sasCode,
+  expiresAt}`, `pairPollResponseSchema` (pending/approved/rejected/expired), plus
+  `t3PairPayloadSchema` for `{ts, lan?, fp, tok}`. Export from `src/index.ts`.
+- Tests for the new schemas.
 
-export interface PairingPayload {
-  tsUrl: string;      // https://...
-  lanUrl?: string;    // https://...
-  spkiFp: string;     // "sha256:<64 lowercase hex>"
-  pairToken: string;  // base64url, no padding
-}
+## Pinned daemon behavior — Agent B (`apps/daemon/`)
 
-export function generatePairToken(): string;   // 32 random bytes, base64url no padding
-export function hashPairToken(token: string): string; // sha256 hex
-export function generateSasCode(): string;     // 4 decimal digits, zero-padded ("0000"-"9999")
-export function generatePollSecret(): string;  // 32 random bytes, base64url no padding
-export function encodePairingPayload(payload: PairingPayload): string;
-export function parsePairingPayload(uri: string): PairingPayload; // throws Error on invalid
+Dependencies already added to `apps/daemon/package.json`: `@hextrail/crypto` (workspace),
+`selfsigned`, `qrcode-terminal`, dev `@types/qrcode-terminal`. Build `@hextrail/crypto`
+and keep existing Phase 1 exports/behavior/tests green: `DaemonServer` stays plain HTTP
+when no `tls` option is passed (all Phase 1 tests must keep passing unchanged except
+`Host`/`Origin` hardening additions, which are compatible).
 
-export function computeSpkiFingerprint(certPem: string): string; // "sha256:<hex>" of DER SubjectPublicKeyInfo
-export function verifySpkiFingerprint(certPem: string, expected: string): boolean;
+### 1. TLS identity (`src/tls.ts`)
 
-export function generateDeviceKeyPair(): {
-  publicKey: DevicePublicKey;   // { kty:'EC', crv:'P-256', x, y } base64url
-  privateKeyJwk: JsonWebKey;    // includes d
-};
+- `loadOrCreateTlsIdentity(dir: string, opts?: { hosts?: string[] }): Promise<{ cert: string; key: string; spkiFingerprint: string }>`
+  or sync equivalent — persists `cert.pem` + `key.pem` in `dir` (default
+  `<dbDir>/tls` or `~/.hextrail/tls`). Self-signed cert (use `selfsigned`), SANs include
+  `localhost`, `127.0.0.1`, `::1`, `os.hostname()`, plus any extra hosts passed.
+- `DaemonServerOptions.tls?: { cert: string; key: string } | { dir: string; hosts?: string[] }`.
+  When present, serve HTTPS/WSS (`https.createServer`, `minVersion: 'TLSv1.3'`).
+  Expose `server.certPem()` and `server.spkiFingerprint()` (or equivalent getters) so
+  CLI/tests can print/verify the fp. `start()` return type stays `{host, port}`.
 
-export interface CanonicalRequestInput {
-  method: string;       // uppercased when canonicalized
-  path: string;         // path + query, e.g. "/ws" or "/api/threads?x=1"
-  timestampMs: number;
-  nonce: string;
-  body?: string | Uint8Array;
-}
-export function canonicalRequestString(input: CanonicalRequestInput): string;
-export function signRequest(input: CanonicalRequestInput & { privateKeyJwk: JsonWebKey }): string;
-export function verifyRequestSignature(
-  input: CanonicalRequestInput & { signature: string; publicKey: DevicePublicKey | JsonWebKey },
-): boolean;
+### 2. Host / Origin hardening (all HTTP + WS upgrade paths)
 
-export function buildDpopHeader(input: {
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
-  signature: string;
-}): string; // "v1.<deviceId>.<timestampMs>.<nonce>.<signature>"
-export function parseDpopHeader(header: string): {
-  version: 'v1';
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
-  signature: string;
-} | null;
+- Reject any request carrying an `Origin` header → HTTP 403; WS upgrade destroyed/403.
+- `Host` header must match allowlist: bind host, `localhost`, `127.0.0.1`, `::1`
+  (with optional `:port`), plus `DaemonServerOptions.allowedHosts?: string[]`.
+  Reject unknown Host → 403/421. Never allow `0.0.0.0`.
+- No `Access-Control-Allow-*` headers, no cookies.
+- Admin endpoints (`/api/admin/*`) require the peer socket address to be loopback
+  (`127.0.0.1`/`::1`/`::ffff:127.0.0.1`), otherwise 403 even when bound externally.
 
-export function generateTlsMaterial(input: {
-  commonName: string;
-  dnsNames?: string[];
-  ipAddresses?: string[];
-  validDays?: number;
-}): { certPem: string; keyPem: string; spkiFp: string };
-```
+### 3. Pairing state & endpoints
 
-### Canonical request + signature format (must interoperate with mobile)
+Store additions (`store.ts`): `createPairingToken({tokenHash, sasCode, expiresAt})`,
+`consumePairingToken(tokenHash, now)` — atomic `UPDATE ... WHERE consumed_at IS NULL AND
+expires_at > ?`, returns `{sasCode, expiresAt} | null`; `revokeAllActiveDevices(exceptId?)`
+returning revoked IDs; `isDeviceActive(id)`. `addDevice` already accepts `publicKeyJwk`
+and issues full + widget tokens — reuse it (pass JWK JSON string); ensure only one pair
+of tokens is returned to caller.
 
-`canonicalRequestString` is exactly these 5 lines joined by `"\n"` (no trailing newline):
+Shape of pairing endpoints (JSON; all errors `{error: ERROR_CODES.*, message}`):
 
-```
-<METHOD uppercase>
-<path>
-<timestampMs decimal>
-<nonce>
-<sha256 hex of body bytes (utf8 for string; empty body = sha256 of empty bytes)>
-```
+- `POST /api/admin/pair/start` (loopback only, optional body `{tailscaleUrl?, lanUrl?}`):
+  creates a pair token (TTL 60 s), stores hash + SAS, returns `201`:
+  `{ pairingId, qrUrl, sasCode, expiresAt, fingerprint }`
+  where `qrUrl = buildPairingQrUrl({tailscaleUrl, lanUrl?, spkiFingerprint, pairToken})`.
+  Defaults: tailscaleUrl/lanUrl fall back to `https://<bind-host-or-127.0.0.1>:<port>`.
+  Requires TLS server (plain server returns 400/409 `{error:'bad_request'}`).
+- `POST /api/pair/exchange` (device-facing, TLS): body `{pairToken, deviceName,
+  devicePubKey}`. Behaviors:
+  - invalid/expired/consumed token → `401 unauthorized` (no detail leak).
+  - missing/bad deviceName or invalid Ed25519 JWK → `400 bad_request`.
+  - rate limit: >5 failures per IP per 5 min → `429 rate_limited`.
+  - atomic consume; creates ONE pending pairing request (second while one pending →
+    `409 conflict`), returns `202` `{requestId, sasCode, expiresAt}`.
+- `GET /api/pair/requests/:requestId` (device-facing, TLS): requires header
+  `X-Pair-Token: <pairToken>` matching that request.
+  - while pending → `202 {status:'pending'}`.
+  - approved (once) → `200 {status:'approved', deviceId, bearerToken, widgetToken, hostName}`
+    (tokens cleared from memory after first read).
+  - rejected → `403 {status:'rejected'}`; expired → `408 {status:'expired'}`.
+- `GET /api/admin/pair/pending` (loopback only): `{pending: [{requestId, deviceName,
+  sasCode, createdAt, expiresAt}]}`.
+- `POST /api/admin/pair/confirm` (loopback only): `{requestId, approve: boolean}` →
+  `200 {resolved: true, status: 'approved'|'rejected'}`. On approve, in ONE store
+  transaction: revoke all other active devices, add new device with publicKeyJwk,
+  return tokens; close WS connections of revoked devices. On reject: mark rejected,
+  no device created. Unknown/expired request → 404/408.
+- Pending request TTL: expire at the pairing token's `expiresAt`; auto-resolve expired
+  requests (poll returns 408; pending list drops them).
+- Instant revoke: existing device endpoints re-check `isDeviceActive` on each WS frame
+  and heartbeat sweep, closing revoked sockets with 1008. Also close sockets on
+  approval-triggered revoke.
 
-Signature: ECDSA over P-256 with SHA-256, output **raw IEEE P1363 `r||s` (64 bytes)**,
-base64url without padding. Verification MUST use the same encoding. Mobile uses
-`@noble/curves` P-256 `sign`/`verify` with `lowS: false` (or normalizes) and the same
-canonical string — any valid P-256 ECDSA signature over the canonical bytes verifies.
+### 4. Device-key DPoP enforcement (`src/dpop.ts`)
 
-QR payload URI: `t3pair://v1?ts=<https url>&lan=<optional https url>&fp=sha256:<hex>&tok=<pairToken>`
-(URL-encode params with standard URLSearchParams). `parsePairingPayload` validates scheme
-`t3pair`, host `v1`, `ts` is `https:` URL, `lan` if present is `https:` URL, `fp` matches
-`/^sha256:[0-9a-f]{64}$/`, `tok` non-empty. Reject anything else by throwing.
+- For any authenticated request whose device row has a non-empty public key JWK
+  (`public_key_jwk` parses as Ed25519 OKP; legacy `devices add` rows store `'{}'` and
+  stay bearer-only for dev), require header `DPoP: <compact jws>`:
+  - HTTP `/api/summary`, `/api/threads` (GET/POST): `htm` = method, `htu` = pathname
+    (`/api/summary`, `/api/threads`), `accessToken` = raw bearer token.
+  - WS `/ws` upgrade: `htm` = `GET`, `htu` = `/ws`, `accessToken` = raw bearer token.
+    Missing/invalid → reject upgrade with 401, or close 1008 if already upgraded.
+- Verify with `verifyDpopProof` using one daemon-wide replay cache. Fail closed → 401
+  `unauthorized` / WS 1008.
+- Widget-scoped token (`scope: 'widget'`) stays restricted to `GET /api/summary`; DPoP
+  still required when the device has a key.
 
-`generateTlsMaterial` must work without external network. Prefer pure Node DER X.509
-construction (no `openssl` subprocess dependency, so Windows works) producing a valid
-self-signed ECDSA P-256 cert with subject CN, SAN DNS/IP entries, validity window, and
-`spkiFp` equal to `computeSpkiFingerprint(certPem)`. It must parse with Node's
-`X509Certificate` and be accepted by `tls.createSecureContext`.
+### 5. CLI (`src/cli.ts`)
 
-## Daemon behavior — `apps/daemon/`
+- `agentd start`: add flags `--tls` (default **on** for `start` unless `--no-tls`? Keep
+  Phase 1 CLI tests green: they start non-loopback and expect refusal before TLS setup;
+  decide default so plain-loopback tests unaffected), `--tls-dir <dir>`, `--host`,
+  `--port`, `--workspace`, `--unsafe-bind`. Print the SPKI fingerprint + TLS status on
+  start. If TLS enabled, `pair` requires it.
+- `agentd pair [--url https://127.0.0.1:8443] [--tls-dir <dir>] [--yes]`: talks to the
+  running daemon's loopback admin API over HTTPS pinned to the local TLS cert
+  (`ca: certPem` / `checkServerIdentity` verify fp), calls `POST /api/admin/pair/start`,
+  renders QR with `qrcode-terminal` (small) + prints QR URL/expiry, polls
+  `/api/admin/pair/pending` (e.g. 500 ms), on pending prints
+  `Pair <deviceName>? Code: <sasCode> [y/N]`, reads confirm (or auto-approves with
+  `--yes` for tests), calls confirm, prints result. Ctrl-C/`n` → reject.
+- Update `agentd --help` text.
 
-### Server options (additive)
+### 6. Tests (vitest, temp dirs, ephemeral ports, never non-loopback bind)
 
-`DaemonServerOptions` adds optional:
-- `tls?: { certPem: string; keyPem: string }` — when present use `node:https` for HTTP and
-  `wss://` upgrades instead of plain HTTP.
-- `allowedHosts?: string[]` — additional allowed Host header hostnames/IPs.
-- `pairingTokenTtlMs?: number` (default 60_000), `pairingSessionTtlMs?: number` (default 300_000)
-- `dpopSkewMs?: number` (default 60_000), `dpopNonceTtlMs?: number` (default 120_000)
-- `revocationPollIntervalMs?: number` (default 1_000)
-- `pairingFailureLimit?: number` (default 5), `pairingFailureWindowMs?: number` (default 300_000)
+Add (keep Phase 1 tests green):
+- `tls.test.ts`: identity generation/persistence, TLS 1.3 handshake with HTTPS/WSS,
+  client pinning via `computeSpkiFingerprint` accepts correct fp / rejects wrong fp.
+- `pairing.test.ts`: full e2e over real HTTPS: admin start → parse QR →
+  exchange → 202 with SAS → admin pending shows same SAS → confirm approve → poll
+  returns tokens once → old device revoked (old token 401, its WS closed) → new device
+  works with DPoP. Reject flow, expired token (inject clock/short TTL), consumed token
+  reuse 401, second pending 409, bad JWK 400, >5 failures 429, admin endpoint from
+  non-loopback rejected (can simulate with req socket? at least test loopback guard
+  helper + Host/Origin rejection).
+- `dpop.test.ts`: paired device (with key) — missing DPoP 401, wrong path 401, replay
+  401, wrong bearer binding 401, valid proof 200; legacy device (`devices add`, no key)
+  still works bearer-only; WS upgrade without DPoP 1008, with valid DPoP connects.
+- `hardening.test.ts`: `Origin` header rejected 403 on HTTP and WS; bad `Host` rejected;
+  no CORS headers; admin rejected from non-loopback (helper-level).
+- CLI: help lists pair; `agentd pair` against an in-process TLS server with `--yes`
+  completes pairing end-to-end (or PairingManager-level if CLI prompt is hard to drive).
 
-`start()` keeps returning `{ host, port }` (extra fields allowed additively).
-Preserve Phase 1 loopback/unsafe-bind behavior and all existing tests.
+## Definition of done
 
-### Transport hardening
-
-- Strict `Host` header allowlist on every HTTP request and WS upgrade: allow
-  `localhost`, `127.0.0.1`, `::1`, `[::1]`, configured `host`, configured `hostName`,
-  `${hostName}.local`, bind IP, plus `allowedHosts`; Host may include `:port`. Unknown or
-  missing Host → HTTP 403 / destroy upgrade. Tailscale IPs (`100.64.0.0/10`) and RFC1918
-  addresses are allowed by `allowedHosts`/bind config; still refuse non-loopback binds
-  without `--unsafe-bind`.
-- Reject **any** request with an `Origin` header (HTTP 403, upgrade destroy) — no CORS.
-
-### Pairing flow
-
-Additive migration `user_version = 2` creates `pairing_sessions` (keep existing schema
-tables intact). Pairing tokens use existing `pairing_tokens` table.
-
-1. `POST /api/pair/exchange` (unauthenticated, Host/Origin checked, JSON <= 64KB)
-   - body `PairExchangeRequest`; validate shape with protocol schema + `devicePubKey` EC P-256.
-   - invalid/unknown/expired/consumed pair token → `401 { error:'unauthorized' }`.
-   - 5 failed attempts per IP within window → `429 { error:'rate_limited' }` (lockout).
-   - atomically consume token + create pending session (`pairingId`, `pollToken`,
-     4-digit SAS code, `expiresAt = now + pairingSessionTtlMs`, device name + pubkey).
-   - success `202` + `PairExchangeResponse`.
-   - pending pairing should be visible to CLI (`agentd pair pending`) and log line with
-     pairingId + SAS for the host operator to confirm.
-2. `POST /api/pair/poll` (unauthenticated, Host/Origin checked)
-   - body `PairPollRequest`; wrong pairingId/pollToken → `401`.
-   - returns `200 PairPollResponse`: `pending`, `rejected`, `expired`, or `paired`.
-   - On first poll after host approval: atomically mark session `paired`, revoke ALL
-     previously active devices (single-device model), create a new full device with the
-     paired public key, and return `{ status:'paired', deviceId, bearerToken, widgetToken,
-     hostName }`. Tokens are returned exactly once; later polls return `expired`.
-   - expired sessions return `expired` and are marked expired.
-3. Host confirmation is local CLI only:
-   - `agentd pair [--db <path>] [--url <https://ts-url>] [--lan <https://lan-url>] [--ttl <seconds>]
-     [--cert <path> | --fp sha256:<hex>]`
-     Default cert path `~/.hextrail/tls/cert.pem`; requires TLS fingerprint (or `--fp`),
-     stores hashed token with 60s default TTL, prints the `t3pair://v1?...` QR payload,
-     token expiry, and host fingerprint. Never prints full token after creation help? (token
-     is necessarily in QR payload).
-   - `agentd pair pending [--db <path>]` lists pending sessions (`id`, SAS, deviceName, expiry).
-   - `agentd pair approve <pairingId> [--db <path>]` marks approved.
-   - `agentd pair reject <pairingId> [--db <path>]` marks rejected.
-   - `agentd tls init [--dir <path>] [--san-dns <list>] [--san-ip <list>]` generates
-     `cert.pem` + `key.pem` (0600) via `@hextrail/crypto` and prints `spkiFp`.
-   - `agentd start` gains `--tls [--tls-cert <path> --tls-key <path>]` (defaults under
-     `~/.hextrail/tls/`); without TLS flags keeps Phase 1 plain HTTP behavior. Print
-     `https://` + fingerprint when TLS enabled.
-
-### Device-key (DPoP) verification
-
-- Paired devices have a real `public_key_jwk`; legacy Phase 1 CLI-added devices have
-  `public_key_jwk === '{}'` and remain bearer-only for backwards compatibility.
-- For any request/upgrade authenticated as a **full-scope** device with a real key:
-  require header `DPoP: v1.<deviceId>.<timestampMs>.<nonce>.<signature>` where `deviceId`
-  matches the bearer device, `|now - timestampMs| <= dpopSkewMs`, nonce unused for that
-  device within `dpopNonceTtlMs`, and signature verifies over canonical request
-  `(method, pathWithQuery, timestampMs, nonce, rawBodyBytes)` using `@hextrail/crypto`.
-  Missing/invalid → HTTP `401` / WS close `1008`. Replay of used nonce → reject.
-- Widget token (`GET /api/summary`) stays bearer-only (lock-screen widget cannot sign).
-- Apply to WS upgrade `/ws` (path `/ws`, empty body) and full-scope HTTP endpoints.
-
-### Instant revoke
-
-- Server periodically checks connected clients against store active status (default 1s)
-  and closes any revoked device's WS with code `1008`; `disconnectDevice` stays.
-- Existing Phase 1 `agentd devices add/list/revoke` keep working.
-
-## Mobile MVP — `apps/mobile/`
-
-Expo/React Native TypeScript app (source + config, no native prebuild required) with:
-
-- **Core lib (pure TS, unit-tested with vitest):**
-  - Pairing URI parser (`t3pair://v1`) matching crypto contract; rejects non-https /
-    malformed fingerprint.
-  - Dual-probe helper: Tailscale + LAN URLs concurrently with 1.5s timeout, preferring
-    verified endpoint; SPKI fingerprint check helper (compare `sha256:<hex>`).
-  - Pairing API client: `POST /api/pair/exchange`, poll `/api/pair/poll` until paired /
-    rejected / expired; stores returned tokens + device key.
-  - Device key + DPoP header builder: ECDSA P-256 via `@noble/curves`, JWK public key,
-    canonical string identical to crypto contract, raw 64-byte signature base64url.
-  - WS client controller: hello + cursors, replay_batch/event/ack/ping handling,
-    reconnect with backoff; thread state derived with pinned sort order
-    `waiting_approval > running > error > idle > ...`; pending approvals extracted from
-    events; unified diff lines extracted from event payload `diff` fields; commands
-    `send_prompt`, `resolve_approval`, `interrupt_thread`.
-  - Token storage wrapper (`expo-secure-store`) with in-memory dev fallback; biometric
-    confirm wrapper (`expo-local-authentication`) requiring biometrics for `high` risk
-    approvals.
-- **Screens (React Native components in `App.tsx` + `src/screens/`):**
-  1. Pairing: QR scan placeholder/camera view (`expo-camera`) + manual URI paste fallback,
-     shows SAS code and polls until paired.
-  2. Threads list: connection status pill (`LAN`, `Tailscale`, `Reconnecting`,
-     `Host Asleep`), sorted rows with status + counts, pull-to-refresh/reconnect.
-  3. Thread detail: `Stream | Diff (N files)` toggle, event stream, sticky bottom
-     Approve / Reject (biometric for high risk) or Interrupt; prompt input.
-  4. Settings: host diagnostics (endpoint, TLS fp, latency, WS state), re-pair, revoke
-     local device (clears keys/tokens + closes WS; host CLI revoke closes remotely).
-- **Tests:** `pnpm --filter @hextrail/mobile test` covers pairing parse/probe logic, DPoP
-  canonical/signature compatibility against a locally generated P-256 key, WS state/sort/
-  diff/approval logic. Typecheck green (`tsc --noEmit -p tsconfig.json`). No actual native
-  build required in CI.
-
-## Definition of done (each agent)
-
-- `pnpm --filter <owned package> typecheck && pnpm --filter <owned package> test` green
-  (build `@hextrail/protocol`, `@hextrail/policy`, `@hextrail/crypto` first if needed).
-- Existing Phase 1 tests stay green (daemon owner).
-- No new runtime deps beyond pinned ones.
-- Stay inside owned paths; do not edit root scripts/lockfile/CI/docs.
+- `pnpm --filter @hextrail/crypto typecheck && test`, `pnpm --filter @hextrail/protocol
+  typecheck && test`, `pnpm --filter @hextrail/daemon typecheck && test` all green;
+  builds (`tsc -p tsconfig.build.json`) green.
+- No edits outside owned paths; nothing pushed; commits are conventional and grouped.

@@ -38,7 +38,7 @@ Hextrail is a 100% local-first AI agent observability, token cost, and skills wo
 - **Name:** Hextrail (`hextrail`).
 - **Voice:** Plain, concrete developer language without marketing hype.
 - **Visual constraint:** Neutral monochrome palette (near-black primary, white surfaces, blue chart accents) with a 1rem corner radius, applied consistently across the app and marketing pages.
-- **Type:** DM Sans for UI and display, Geist Mono for telemetry, code, and tabular numerals.
+- **Type:** Space Grotesk for headings/display, Inter for UI body, Geist Mono for telemetry, code, and tabular numerals.
 - **License:** MIT (`LICENSE`).
 
 ## Evidence on Hand

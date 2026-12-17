@@ -1,6 +1,5 @@
 import {
   createHash,
-  createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
   sign as nodeSign,
@@ -9,17 +8,16 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   base64UrlToBytes,
-  buildDpopHeader,
-  canonicalRequestString,
+  bytesToBase64Url,
   createDpopHeader,
   generateDeviceKeyPair,
-  parseDpopHeader,
+  parseDpopProof,
   sha256Hex,
-  signRequest,
-  verifyRequestSignature,
+  verifyDpopProof,
+  type DpopReplayCache,
 } from './dpop.js';
 
-describe('dpop crypto', () => {
+describe('dpop crypto (Ed25519 compact JWS)', () => {
   it('computes SHA-256 identically to node:crypto across empty, short, UTF-8, and multi-block inputs', () => {
     const samples = [
       '',
@@ -38,147 +36,182 @@ describe('dpop crypto', () => {
     }
   });
 
-  it('builds the exact 5-line canonical request string without trailing newline', () => {
-    const emptySha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-    const canonicalEmpty = canonicalRequestString({
-      method: 'get',
-      path: '/ws',
-      timestampMs: 1730000000123,
-      nonce: 'nonce_abc123',
-    });
-
-    expect(canonicalEmpty).toBe(
-      `GET\n/ws\n1730000000123\nnonce_abc123\n${emptySha256}`,
-    );
-    expect(canonicalEmpty.split('\n')).toHaveLength(5);
-    expect(canonicalEmpty.endsWith('\n')).toBe(false);
-
-    const body = '{"text":"run tests"}';
-    const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
-    const canonicalBody = canonicalRequestString({
-      method: 'post',
-      path: '/api/threads?limit=10',
-      timestampMs: 1730000000456,
-      nonce: 'n2',
-      body,
-    });
-    expect(canonicalBody).toBe(
-      `POST\n/api/threads?limit=10\n1730000000456\nn2\n${bodyHash}`,
-    );
-  });
-
-  it('generates valid P-256 JWK, signs raw 64-byte base64url r||s, and verifies with @noble/curves', () => {
+  it('generates Ed25519 OKP JWK keys with 32-byte x and d encodings', () => {
     const kp = generateDeviceKeyPair();
-    expect(kp.publicKey.kty).toBe('EC');
-    expect(kp.publicKey.crv).toBe('P-256');
+    expect(kp.publicKey.kty).toBe('OKP');
+    expect(kp.publicKey.crv).toBe('Ed25519');
+    expect(kp.publicKey.x).toHaveLength(43);
+    expect(kp.privateKeyJwk.d).toHaveLength(43);
     expect(base64UrlToBytes(kp.publicKey.x)).toHaveLength(32);
-    expect(base64UrlToBytes(kp.publicKey.y)).toHaveLength(32);
     expect(base64UrlToBytes(kp.privateKeyJwk.d)).toHaveLength(32);
+    expect(kp.privateKeyJwk.x).toBe(kp.publicKey.x);
 
-    const req = {
-      method: 'GET',
-      path: '/ws',
-      timestampMs: 1730000000999,
-      nonce: 'abc123XYZ',
-      body: '',
-    };
-
-    const sig = signRequest({ ...req, privateKey: kp.privateKeyJwk });
-    expect(sig).not.toContain('=');
-    expect(base64UrlToBytes(sig)).toHaveLength(64);
-
-    expect(verifyRequestSignature({ ...req, signature: sig, publicKey: kp.publicKey })).toBe(true);
-    expect(
-      verifyRequestSignature({ ...req, path: '/ws?tamper=1', signature: sig, publicKey: kp.publicKey }),
-    ).toBe(false);
-    expect(
-      verifyRequestSignature({ ...req, nonce: 'other', signature: sig, publicKey: kp.publicKey }),
-    ).toBe(false);
-
-    const otherKp = generateDeviceKeyPair();
-    expect(
-      verifyRequestSignature({ ...req, signature: sig, publicKey: otherKp.publicKey }),
-    ).toBe(false);
+    const other = generateDeviceKeyPair();
+    expect(other.publicKey.x).not.toBe(kp.publicKey.x);
   });
 
-  it('interoperates bidirectionally with Node crypto ieee-p1363 (@hextrail/crypto contract)', () => {
-    // 1. Mobile signs -> Node verifies
-    const mobileKp = generateDeviceKeyPair();
-    const req = {
+  it('creates and verifies compact JWS DPoP proofs with path/token binding', () => {
+    const kp = generateDeviceKeyPair();
+    const proof = createDpopHeader({
       method: 'POST',
       path: '/api/threads',
-      timestampMs: 1730000011111,
-      nonce: 'interop_nonce_1',
-      body: '{"title":"test"}',
-    };
-    const mobileSig = signRequest({ ...req, privateKey: mobileKp.privateKeyJwk });
-    const canonical = canonicalRequestString(req);
+      accessToken: 'secret_bearer',
+      privateKey: kp.privateKeyJwk,
+      timestampMs: 1_730_000_001_111,
+      nonce: 'nonce_12345',
+    });
 
-    const nodePub = createPublicKey({ key: mobileKp.publicKey, format: 'jwk' });
-    const verifiedByNode = nodeVerify(
-      'sha256',
-      Buffer.from(canonical, 'utf8'),
-      { key: nodePub, dsaEncoding: 'ieee-p1363' },
-      Buffer.from(mobileSig, 'base64url'),
+    expect(proof.split('.')).toHaveLength(3);
+    const parsed = parseDpopProof(proof);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.header).toEqual({
+      typ: 'dpop+jwt',
+      alg: 'EdDSA',
+      jwk: kp.publicKey,
+    });
+    expect(parsed!.payload).toMatchObject({
+      jti: 'nonce_12345',
+      htm: 'POST',
+      htu: '/api/threads',
+      iat: 1_730_000_001_111,
+    });
+    expect(parsed!.payload.ath).toBe(
+      bytesToBase64Url(createHash('sha256').update('secret_bearer', 'utf8').digest()),
     );
-    expect(verifiedByNode).toBe(true);
 
-    // 2. Node signs -> Mobile verifies
-    const nodePair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const nodePubJwk = nodePair.publicKey.export({ format: 'jwk' }) as {
-      kty: 'EC';
-      crv: 'P-256';
-      x: string;
-      y: string;
+    const base = {
+      proof,
+      publicJwk: kp.publicKey,
+      htm: 'POST',
+      htu: '/api/threads',
+      accessToken: 'secret_bearer',
+      now: 1_730_000_001_111,
     };
-    const nodePrivJwk = nodePair.privateKey.export({ format: 'jwk' });
-    const nodeSig = nodeSign('sha256', Buffer.from(canonical, 'utf8'), {
-      key: createPrivateKey({ key: nodePrivJwk, format: 'jwk' }),
-      dsaEncoding: 'ieee-p1363',
-    }).toString('base64url');
+    expect(verifyDpopProof(base)).toBe(true);
+    expect(verifyDpopProof({ ...base, htm: 'GET' })).toBe(false);
+    expect(verifyDpopProof({ ...base, htu: '/api/stats' })).toBe(false);
+    expect(verifyDpopProof({ ...base, accessToken: 'other' })).toBe(false);
+    expect(verifyDpopProof({ ...base, now: 1_730_000_300_000 })).toBe(false);
+    expect(verifyDpopProof({ ...base, publicJwk: generateDeviceKeyPair().publicKey })).toBe(false);
 
+    // Tampered signature fails
+    const parts = proof.split('.');
+    const badSig = `${parts[0]}.${parts[1]}.${bytesToBase64Url(new Uint8Array(64))}`;
+    expect(verifyDpopProof({ ...base, proof: badSig })).toBe(false);
+    expect(verifyDpopProof({ ...base, proof: `${proof}x` })).toBe(false);
+    expect(parseDpopProof('not-a-jws')).toBeNull();
+    expect(parseDpopProof(`${proof}.extra`)).toBeNull();
+  });
+
+  it('enforces replay cache on jti', () => {
+    const kp = generateDeviceKeyPair();
+    const proof = createDpopHeader({
+      method: 'GET',
+      path: '/api/stats',
+      accessToken: 'tok',
+      privateKey: kp.privateKeyJwk,
+      timestampMs: 1_730_000_001_111,
+      nonce: 'replay_jti_1',
+    });
+    const seen = new Set<string>();
+    const replayCache: DpopReplayCache = {
+      checkAndRemember(jti) {
+        if (seen.has(jti)) return false;
+        seen.add(jti);
+        return true;
+      },
+    };
+    const base = {
+      proof,
+      publicJwk: kp.publicKey,
+      htm: 'GET',
+      htu: '/api/stats',
+      accessToken: 'tok',
+      now: 1_730_000_001_111,
+      replayCache,
+    };
+    expect(verifyDpopProof(base)).toBe(true);
+    expect(verifyDpopProof(base)).toBe(false);
+  });
+
+  it('interoperates bidirectionally with Node crypto Ed25519', () => {
+    // 1. Mobile signs -> Node verifies the compact JWS signature
+    const mobileKp = generateDeviceKeyPair();
+    const proof = createDpopHeader({
+      method: 'GET',
+      path: '/ws',
+      accessToken: 'bearer_interop',
+      privateKey: mobileKp.privateKeyJwk,
+      timestampMs: 1_730_000_002_222,
+      nonce: 'interop_jti_01',
+    });
+    const parsed = parseDpopProof(proof)!;
+    const sigBytes = Buffer.from(parsed.signature, 'base64url');
+    expect(sigBytes).toHaveLength(64);
+    const nodePub = createPublicKey({
+      key: mobileKp.publicKey as unknown as import('node:crypto').JsonWebKey,
+      format: 'jwk',
+    });
     expect(
-      verifyRequestSignature({
-        ...req,
-        signature: nodeSig,
-        publicKey: { kty: 'EC', crv: 'P-256', x: nodePubJwk.x, y: nodePubJwk.y },
+      nodeVerify(
+        null,
+        Buffer.from(parsed.signingInput, 'utf8'),
+        nodePub,
+        sigBytes,
+      ),
+    ).toBe(true);
+
+    // 2. Node signs a JWS -> Mobile verifies
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const nodePubJwk = publicKey.export({ format: 'jwk' }) as {
+      kty: 'OKP';
+      crv: 'Ed25519';
+      x: string;
+    };
+    const header = { typ: 'dpop+jwt', alg: 'EdDSA', jwk: nodePubJwk };
+    const payload = {
+      jti: 'node_jti_0001',
+      htm: 'GET',
+      htu: '/api/summary',
+      iat: 1_730_000_003_333,
+      ath: bytesToBase64Url(createHash('sha256').update('node_token', 'utf8').digest()),
+    };
+    const signingInput = `${bytesToBase64Url(
+      new TextEncoder().encode(JSON.stringify(header)),
+    )}.${bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)))}`;
+    const nodeSig = nodeSign(null, Buffer.from(signingInput, 'utf8'), privateKey).toString(
+      'base64url',
+    );
+    const nodeProof = `${signingInput}.${nodeSig}`;
+    expect(
+      verifyDpopProof({
+        proof: nodeProof,
+        publicJwk: { kty: 'OKP', crv: 'Ed25519', x: nodePubJwk.x },
+        htm: 'GET',
+        htu: '/api/summary',
+        accessToken: 'node_token',
+        now: 1_730_000_003_333,
       }),
     ).toBe(true);
   });
 
-  it('builds and parses DPoP header v1.<deviceId>.<timestampMs>.<nonce>.<signature>', () => {
+  it('rejects malformed creation inputs', () => {
     const kp = generateDeviceKeyPair();
-    const header = createDpopHeader({
-      deviceId: 'dev_123',
-      method: 'GET',
-      path: '/ws',
-      body: '',
-      privateKey: kp.privateKeyJwk,
-      timestampMs: 1730000022222,
-      nonce: 'nonce_42',
-    });
-
-    const parsed = parseDpopHeader(header);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.version).toBe('v1');
-    expect(parsed!.deviceId).toBe('dev_123');
-    expect(parsed!.timestampMs).toBe(1730000022222);
-    expect(parsed!.nonce).toBe('nonce_42');
-    expect(
-      verifyRequestSignature({
+    expect(() =>
+      createDpopHeader({
         method: 'GET',
-        path: '/ws',
-        timestampMs: parsed!.timestampMs,
-        nonce: parsed!.nonce,
-        body: '',
-        signature: parsed!.signature,
-        publicKey: kp.publicKey,
+        path: '/api/stats?days=7',
+        accessToken: 'tok',
+        privateKey: kp.privateKeyJwk,
       }),
-    ).toBe(true);
-
-    expect(buildDpopHeader(parsed!)).toBe(header);
-    expect(parseDpopHeader('v2.dev.123.n.sig')).toBeNull();
-    expect(parseDpopHeader('v1.dev.notanumber.n.sig')).toBeNull();
-    expect(parseDpopHeader('v1.only.three')).toBeNull();
+    ).toThrow(/htu/);
+    expect(() =>
+      createDpopHeader({
+        method: 'GET',
+        path: '/api/stats',
+        accessToken: '',
+        privateKey: kp.privateKeyJwk,
+      }),
+    ).toThrow(/accessToken/);
   });
 });

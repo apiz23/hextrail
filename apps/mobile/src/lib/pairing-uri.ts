@@ -10,18 +10,18 @@ export interface PairingPayload {
   pairToken: string;
 }
 
-export const SPKI_FINGERPRINT_REGEX = /^sha256:[0-9a-f]{64}$/;
-const PAIR_TOKEN_REGEX = /^[A-Za-z0-9_-]{1,512}$/;
+export const SPKI_FINGERPRINT_REGEX = /^sha256:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const PAIR_TOKEN_REGEX = /^[A-Za-z0-9_-]{32,256}$/;
 
 /**
- * Returns true iff `value` strictly matches `sha256:<64 lowercase hex chars>`.
+ * Returns true iff `value` strictly matches canonical `sha256:<base64url(32 bytes)>`.
  */
 export function isValidSpkiFingerprint(value: unknown): value is string {
   return typeof value === 'string' && SPKI_FINGERPRINT_REGEX.test(value);
 }
 
 /**
- * Constant-time comparison of two `sha256:<64 hex>` SPKI fingerprints.
+ * Constant-time comparison of two canonical `sha256:<base64url>` SPKI fingerprints.
  * Returns `false` (never throws) if either value is malformed or they differ.
  */
 export function compareSpkiFingerprint(actual: string, expected: string): boolean {
@@ -57,7 +57,7 @@ function assertHttpsUrl(value: string, field: string): void {
 }
 
 /**
- * Parse and strictly validate `t3pair://v1?ts=<https>&lan=<optional https>&fp=sha256:<64hex>&tok=<token>`.
+ * Parse and strictly validate `t3pair://v1?ts=<https>&lan=<optional https>&fp=sha256:<base64url>&tok=<token>`.
  * Throws `Error` on any invalid scheme, host, path, non-https URL, malformed fingerprint, or bad token.
  */
 export function parsePairingUri(uri: string): PairingPayload {

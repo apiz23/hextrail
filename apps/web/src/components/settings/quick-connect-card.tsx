@@ -35,13 +35,14 @@ await traceAgent(hextrail, "my-agent", async (ctx) => {
   });
 });`,
     claude: `# Export live Claude Code telemetry directly to local Hextrail (OTLP/HTTP JSON)
-# PowerShell:
-$env:CLAUDE_CODE_ENABLE_TELEMETRY="1"
-$env:OTEL_TRACES_EXPORTER="otlp"
-$env:OTEL_EXPORTER_OTLP_PROTOCOL="http/json"
-$env:OTEL_EXPORTER_OTLP_ENDPOINT="${origin}/api/v1/otlp"
-$env:OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer hx_live_YOUR_KEY"
+# macOS / Linux (bash / zsh):
+export CLAUDE_CODE_ENABLE_TELEMETRY="1"
+export OTEL_TRACES_EXPORTER="otlp"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/json"
+export OTEL_EXPORTER_OTLP_ENDPOINT="${origin}/api/v1/otlp"
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer hx_live_YOUR_KEY"
 
+# PowerShell equivalent: replace \`export KEY="VAL"\` with \`$env:KEY="VAL"\`
 # Then run Claude Code normally — traces arrive automatically!`,
     otlp: `# Send any OpenTelemetry OTLP/HTTP JSON trace (Python, Go, Rust, Codex, Vercel AI SDK)
 curl -X POST ${origin}/api/v1/otlp/v1/traces \\
@@ -80,7 +81,7 @@ export function QuickConnectCard() {
   }
 
   return (
-    <Card>
+    <Card id="quick-connect" className="scroll-mt-20">
       <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-2 text-base">

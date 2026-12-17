@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
+  ChartColumn,
+  CircleHelp,
   Clock,
   FolderKanban,
   Gauge,
@@ -50,6 +52,7 @@ export interface ShellUser {
 
 const NAV_ITEMS = [
   { href: "/overview", label: "Overview", icon: Gauge },
+  { href: "/usage", label: "Usage", icon: ChartColumn },
   { href: "/traces", label: "Traces", icon: Waypoints },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/skills", label: "Skills", icon: Puzzle },
@@ -60,20 +63,14 @@ function isActivePath(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function DockDivider() {
-  return (
-    <div
-      aria-hidden="true"
-      className="mx-0.5 h-8 w-px shrink-0 bg-border md:mx-0 md:my-1 md:h-px md:w-8"
-    />
-  );
-}
-
 /**
- * Floating macOS-style dock on the left edge. On narrow screens it becomes a
- * bottom dock so it does not eat horizontal space from the dashboard.
+ * Primary dashboard navigation:
+ * - `lg+`: Fixed labeled left sidebar (w-56) with brand wordmark, text labels,
+ *   Quick Connect help link, and ThemeSwitcher.
+ * - `md`: Compact labeled rail (w-20) with icon + 10px label underneath.
+ * - `< md`: Labeled bottom navigation bar with 44px+ touch targets.
  */
-function FloatingDock({
+function NavigationChrome({
   user,
   authRequired,
 }: {
@@ -85,64 +82,77 @@ function FloatingDock({
   return (
     <aside
       aria-label="Primary"
-      className="fixed inset-x-0 bottom-3 z-40 flex justify-center px-2 md:inset-x-auto md:bottom-auto md:left-5 md:top-1/2 md:-translate-y-1/2 md:px-0"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-xl md:inset-y-0 md:right-auto md:flex md:w-20 md:flex-col md:border-r md:border-t-0 lg:w-56"
     >
-      <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-background/80 p-1.5 shadow-xl backdrop-blur-xl [scrollbar-width:none] md:flex-col md:gap-1 md:overflow-visible md:p-2 [&::-webkit-scrollbar]:hidden">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link
-              href="/overview"
-              aria-label="Hextrail overview"
-              className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-11"
-            >
-              <Hexagon aria-hidden="true" className="size-5" />
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={10} className="hidden md:block">
-            Hextrail
-          </TooltipContent>
-        </Tooltip>
-
-        <DockDivider />
-
-        <nav
-          aria-label="Main navigation"
-          className="flex shrink-0 items-center gap-1 md:flex-col"
+      {/* Desktop / tablet brand header */}
+      <div className="hidden items-center justify-center border-b border-border/70 px-3 py-3.5 md:flex lg:justify-start lg:px-4">
+        <Link
+          href="/overview"
+          aria-label="Hextrail overview"
+          className="inline-flex items-center gap-2.5 rounded-lg text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {NAV_ITEMS.map((item) => {
-            const active = isActivePath(pathname, item.href);
-            const Icon = item.icon;
-            return (
-              <Tooltip key={item.href}>
-                <TooltipTrigger asChild>
-                  <Link
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    aria-label={item.label}
-                    className={cn(
-                      "grid size-10 shrink-0 place-items-center rounded-xl text-muted-foreground transition-transform hover:scale-110 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-11",
-                      active &&
-                        "bg-accent text-accent-foreground shadow-sm hover:bg-accent",
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="size-5" />
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent
-                  side="right"
-                  sideOffset={10}
-                  className="hidden md:block"
-                >
-                  {item.label}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </nav>
+          <span
+            aria-hidden="true"
+            className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm"
+          >
+            <Hexagon className="size-4" />
+          </span>
+          <span className="hidden tracking-tight lg:inline">hextrail</span>
+        </Link>
+      </div>
 
-        <DockDivider />
+      {/* Main navigation */}
+      <nav
+        aria-label="Main navigation"
+        className="flex items-center justify-around gap-0.5 overflow-x-auto px-1.5 py-1.5 [scrollbar-width:none] md:flex-1 md:flex-col md:justify-start md:gap-1 md:overflow-visible md:p-2 lg:p-3 [&::-webkit-scrollbar]:hidden"
+      >
+        {NAV_ITEMS.map((item) => {
+          const active = isActivePath(pathname, item.href);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex min-h-11 min-w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:w-full md:py-2 lg:min-h-10 lg:flex-row lg:justify-start lg:gap-2.5 lg:px-3 lg:text-sm",
+                active && "bg-accent text-accent-foreground shadow-sm",
+              )}
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="leading-none">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
 
-        <ThemeSwitcher />
+      {/* Desktop / tablet footer controls */}
+      <div className="hidden border-t border-border/70 p-2 md:flex md:flex-col md:items-center md:gap-1 lg:items-stretch lg:p-3">
+        <Link
+          href="/settings#quick-connect"
+          className="flex min-h-10 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex-row lg:justify-start lg:gap-2.5 lg:px-3 lg:text-sm"
+        >
+          <CircleHelp aria-hidden="true" className="size-4 shrink-0" />
+          <span className="leading-none lg:hidden">Connect</span>
+          <span className="hidden lg:inline">Quick Connect</span>
+        </Link>
+
+        <div className="hidden lg:block">
+          <ThemeSwitcher showLabel />
+        </div>
+        <div className="lg:hidden">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <ThemeSwitcher />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={8}>
+              Toggle theme
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
         {authRequired ? <AccountMenu user={user} authRequired={authRequired} /> : null}
       </div>
     </aside>
@@ -209,12 +219,17 @@ function SignedInBadge({ dbPath }: { dbPath?: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge
-          variant="outline"
-          className="hidden border-success/30 bg-success/10 text-success xl:inline-flex"
+        <button
+          type="button"
+          className="hidden rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:inline-flex"
         >
-          Local SQLite
-        </Badge>
+          <Badge
+            variant="outline"
+            className="border-success/30 bg-success/10 text-success"
+          >
+            Local SQLite
+          </Badge>
+        </button>
       </TooltipTrigger>
       <TooltipContent>
         {dbPath
@@ -256,17 +271,20 @@ function AccountMenu({
           size="icon"
           aria-label="Account menu"
           title="Account menu"
-          className="size-10 shrink-0 rounded-xl text-xs text-muted-foreground md:size-11"
+          className="size-11 shrink-0 rounded-xl text-xs text-muted-foreground lg:h-10 lg:w-full lg:justify-start lg:gap-2.5 lg:rounded-lg lg:px-3"
         >
           <span
             aria-hidden="true"
-            className="grid size-6 place-items-center rounded-lg bg-muted text-[10px] font-semibold text-foreground"
+            className="grid size-6 shrink-0 place-items-center rounded-lg bg-muted text-[10px] font-semibold text-foreground"
           >
             {initial}
           </span>
+          <span className="hidden truncate text-sm text-foreground lg:inline">
+            {label}
+          </span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" className="w-60">
+      <DropdownMenuContent side="top" align="start" className="w-60">
         <DropdownMenuLabel className="font-normal">
           <span className="block truncate text-xs font-medium text-foreground">
             {label}
@@ -300,13 +318,25 @@ function AccountMenu({
  * Global project, time-range and local-storage controls. Kept as a compact
  * floating pill instead of a full-width top bar.
  */
-function FilterPod({ dbPath }: { dbPath?: string }) {
+function FilterPod({
+  dbPath,
+  user,
+  authRequired,
+}: {
+  dbPath?: string;
+  user: ShellUser;
+  authRequired: boolean;
+}) {
   const { projects } = useProject();
 
   return (
     <div className="sticky top-0 z-20">
-      <div className="flex w-full justify-end px-3 pb-2 pt-3 sm:px-4 md:px-6">
-        <div className="flex w-full items-center gap-2 rounded-2xl border border-border/70 bg-background/80 p-1.5 shadow-lg backdrop-blur-xl md:w-auto">
+      <div className="flex w-full items-center justify-between gap-2 px-3 pb-2 pt-3 sm:px-4 md:justify-end md:px-6">
+        <div className="flex items-center gap-1 md:hidden">
+          <ThemeSwitcher className="size-10 rounded-xl" />
+          {authRequired ? <AccountMenu user={user} authRequired={authRequired} /> : null}
+        </div>
+        <div className="flex flex-1 items-center gap-2 rounded-2xl border border-border/70 bg-background/85 p-1.5 shadow-sm backdrop-blur-xl md:w-auto md:flex-none">
           <SignedInBadge dbPath={dbPath} />
           <div
             className={cn(
@@ -341,7 +371,7 @@ export function AppShell({
     <ProjectProvider projects={projects}>
       <TimeRangeProvider>
         <TooltipProvider delayDuration={200}>
-          <div className="min-h-screen w-full pb-24 md:pb-0 md:pl-24">
+          <div className="min-h-screen w-full pb-20 md:pb-0 md:pl-20 lg:pl-56">
             <a
               href="#main"
               className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-lg"
@@ -349,12 +379,12 @@ export function AppShell({
               Skip to content
             </a>
 
-            <FloatingDock user={user} authRequired={authRequired} />
-            <FilterPod dbPath={dbPath} />
+            <NavigationChrome user={user} authRequired={authRequired} />
+            <FilterPod dbPath={dbPath} user={user} authRequired={authRequired} />
 
             <main
               id="main"
-              className="w-full flex-1 px-4 pb-8 md:px-6"
+              className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-8 md:px-6"
             >
               {children}
             </main>

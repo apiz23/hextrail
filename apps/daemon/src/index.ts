@@ -25,7 +25,27 @@ export type {
   ToolCallResolution,
   ToolCallResolutionDecision,
 } from './adapters/types.js';
-export { runCli, defaultDbPath, defaultTlsDir } from './cli.js';
+export { runCli, runPairCommand, defaultDbPath, type RunPairOptions } from './cli.js';
+export {
+  extractDpopHeader,
+  parseDeviceDpopKey,
+  verifyRequestDpop,
+  type DeviceDpopKeyState,
+  type DpopCheckResult,
+} from './dpop.js';
+export {
+  checkRequestHardening,
+  HostAllowlist,
+  isLoopbackRemoteAddress,
+  type HardeningResult,
+} from './hardening.js';
+export {
+  DEFAULT_PAIRING_TTL_MS,
+  PairingManager,
+  type PairingHttpResult,
+  type PairingManagerOptions,
+  type PendingPairingView,
+} from './pairing.js';
 export { handleToolCallPolicy, type PendingToolCall, type PolicyGateResult } from './policy-gate.js';
 export {
   PushWakeNotifier,
@@ -34,7 +54,12 @@ export {
   type PushWakeNotifierOptions,
 } from './push-wake.js';
 export { redactSecrets, redactValue } from './redact.js';
-export { DaemonServer, isLoopbackHost, type DaemonServerOptions } from './server.js';
+export {
+  DaemonServer,
+  isLoopbackHost,
+  type DaemonServerOptions,
+  type DaemonTlsOptions,
+} from './server.js';
 export {
   MAX_BY_MODEL_ROWS,
   MAX_BY_TOOL_ROWS,
@@ -59,14 +84,9 @@ export {
   sha256Hex,
   type AddDeviceResult,
   type AuthDeviceResult,
-  type ConsumePairingTokenResult,
   type CreateApprovalInput,
-  type CreatePairingTokenResult,
   type CreateThreadInput,
-  type FinalizePairingPollResult,
-  type PairingDecisionResult,
-  type PairingSessionRow,
-  type PairingSessionStatus,
+  type PairingTokenData,
   type ResolveApprovalResult,
   type StatsEventRow,
 } from './store.js';
@@ -77,3 +97,9 @@ export {
   type CreateThreadOptions,
   type SupervisorOptions,
 } from './supervisor.js';
+export {
+  defaultTlsDir,
+  loadOrCreateTlsIdentity,
+  type TlsIdentity,
+  type TlsIdentityOptions,
+} from './tls.js';

@@ -216,7 +216,7 @@ public final class SummaryClient: Sendable {
 // MARK: - SPKI Pinning Session Delegate
 
 /// Verifies the server leaf certificate's DER SubjectPublicKeyInfo SHA-256 fingerprint
-/// (`sha256:<64 lowercase hex>`) when configured from QR pairing.
+/// (`sha256:<base64url>`) when configured from QR pairing.
 ///
 /// Follow-up note: verify against live `agentd start --tls` self-signed ECDSA P-256 certs
 /// once native Expo prebuild is enabled. Fails closed on any fingerprint mismatch.
@@ -235,7 +235,6 @@ private final class SpkiPinningSessionDelegate: NSObject, URLSessionDelegate, Se
     init(expectedSpkiFingerprint: String?) {
         let normalized = expectedSpkiFingerprint?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
         self.expectedFingerprint = (normalized?.hasPrefix("sha256:") == true) ? normalized : nil
     }
 
@@ -278,8 +277,12 @@ private final class SpkiPinningSessionDelegate: NSObject, URLSessionDelegate, Se
         var spkiDer = Data(Self.ecP256SpkiHeader)
         spkiDer.append(rawKeyData)
         let digest = SHA256.hash(data: spkiDer)
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "sha256:\(hex)"
+        let b64url = Data(digest)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return "sha256:\(b64url)"
     }
 
     private func constantTimeEquals(_ a: String, _ b: String) -> Bool {

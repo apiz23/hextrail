@@ -1,41 +1,49 @@
 /**
- * Device ECDSA P-256 keypair + DPoP-style request signing and verification.
+ * Device Ed25519 keypair + DPoP-style compact JWS signing and verification.
  *
  * Pure TypeScript + `@noble/curves` (no `node:crypto` dependency so it runs
  * identically in React Native Hermes and Vitest/Node).
  *
- * Interoperates byte-for-byte with `@hextrail/crypto` as specified in
- * docs/agent-monitor-phase2-contract.md.
+ * Interoperates byte-for-byte with `@hextrail/crypto` (`dpop+jwt` / `EdDSA`).
  */
 
-import type { DevicePublicKey } from '@hextrail/protocol';
-import { p256 } from '@noble/curves/nist.js';
+import type { Ed25519PublicJwk } from '@hextrail/protocol';
+import { ed25519 } from '@noble/curves/ed25519.js';
 import { bytesToHex, randomBytes } from '@noble/curves/utils.js';
 
-export interface DevicePrivateKeyJwk extends DevicePublicKey {
+export interface DevicePrivateKeyJwk extends Ed25519PublicJwk {
   d: string;
 }
 
 export interface DeviceKeyPair {
-  publicKey: DevicePublicKey;
+  publicKey: Ed25519PublicJwk;
   privateKeyJwk: DevicePrivateKeyJwk;
   privateKeyBytes: Uint8Array;
 }
 
-export interface CanonicalRequestInput {
-  method: string;
-  path: string;
-  timestampMs: number;
-  nonce: string;
-  body?: string | Uint8Array;
+export interface DpopProofHeader {
+  typ: 'dpop+jwt';
+  alg: 'EdDSA';
+  jwk: Ed25519PublicJwk;
 }
 
-export interface DpopHeaderParts {
-  version: 'v1';
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
+export interface DpopProofPayload {
+  jti: string;
+  htm: string;
+  htu: string;
+  iat: number;
+  ath: string;
+}
+
+export interface ParsedDpopProof {
+  header: DpopProofHeader;
+  payload: DpopProofPayload;
+  signingInput: string;
   signature: string;
+}
+
+export interface DpopReplayCache {
+  checkAndRemember(jti: string, expiresAt: number): boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -242,28 +250,51 @@ function decodeB64UrlChar(code: number): number {
 }
 
 /* ------------------------------------------------------------------ */
-/* Device P-256 keypair                                                */
+/* Device Ed25519 keypair                                              */
 /* ------------------------------------------------------------------ */
 
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+const MIN_JTI_LENGTH = 8;
+const MAX_JTI_LENGTH = 256;
+const DEFAULT_MAX_SKEW_MS = 60_000;
+
+function isValidEd25519PublicJwk(value: unknown): value is Ed25519PublicJwk {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(v, 'd') && v.d !== undefined) return false;
+  if (v.kty !== 'OKP' || v.crv !== 'Ed25519' || typeof v.x !== 'string') return false;
+  if (v.x.length !== 43 || !B64URL_RE.test(v.x)) return false;
+  try {
+    return base64UrlToBytes(v.x).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function normalizePublicJwk(jwk: Ed25519PublicJwk): Ed25519PublicJwk {
+  if (!isValidEd25519PublicJwk(jwk)) {
+    throw new Error('Invalid Ed25519 public JWK');
+  }
+  return { kty: 'OKP', crv: 'Ed25519', x: jwk.x };
+}
+
 export function generateDeviceKeyPair(): DeviceKeyPair {
-  const { secretKey } = p256.keygen();
+  const secretKey = randomBytes(32);
   return keyPairFromPrivateKeyBytes(secretKey);
 }
 
 export function keyPairFromPrivateKeyBytes(secretKey: Uint8Array): DeviceKeyPair {
   if (secretKey.length !== 32) {
-    throw new Error('P-256 private key must be 32 bytes');
+    throw new Error('Ed25519 private key must be 32 bytes');
   }
-  const uncompressed = p256.getPublicKey(secretKey, false);
-  if (uncompressed.length !== 65 || uncompressed[0] !== 0x04) {
-    throw new Error('Unexpected P-256 uncompressed public key format');
+  const publicKeyBytes = ed25519.getPublicKey(secretKey);
+  if (publicKeyBytes.length !== 32) {
+    throw new Error('Unexpected Ed25519 public key length');
   }
-  const x = bytesToBase64Url(uncompressed.subarray(1, 33));
-  const y = bytesToBase64Url(uncompressed.subarray(33, 65));
+  const x = bytesToBase64Url(publicKeyBytes);
   const d = bytesToBase64Url(secretKey);
-
-  const publicKey: DevicePublicKey = { kty: 'EC', crv: 'P-256', x, y };
-  const privateKeyJwk: DevicePrivateKeyJwk = { kty: 'EC', crv: 'P-256', x, y, d };
+  const publicKey: Ed25519PublicJwk = { kty: 'OKP', crv: 'Ed25519', x };
+  const privateKeyJwk: DevicePrivateKeyJwk = { kty: 'OKP', crv: 'Ed25519', x, d };
   return {
     publicKey,
     privateKeyJwk,
@@ -272,175 +303,205 @@ export function keyPairFromPrivateKeyBytes(secretKey: Uint8Array): DeviceKeyPair
 }
 
 export function keyPairFromPrivateKeyJwk(jwk: DevicePrivateKeyJwk): DeviceKeyPair {
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.d !== 'string') {
-    throw new Error('Invalid P-256 private JWK');
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.d !== 'string') {
+    throw new Error('Invalid Ed25519 private JWK');
   }
-  const secretKey = base64UrlToBytes(jwk.d);
-  return keyPairFromPrivateKeyBytes(secretKey);
-}
-
-export function publicKeyJwkToUncompressedBytes(pub: DevicePublicKey): Uint8Array {
-  if (pub.kty !== 'EC' || pub.crv !== 'P-256') {
-    throw new Error('Unsupported public key type (expected EC P-256)');
+  let secretKey: Uint8Array;
+  try {
+    secretKey = base64UrlToBytes(jwk.d);
+  } catch {
+    throw new Error('Invalid Ed25519 private JWK scalar');
   }
-  const xBytes = base64UrlToBytes(pub.x);
-  const yBytes = base64UrlToBytes(pub.y);
-  if (xBytes.length !== 32 || yBytes.length !== 32) {
-    throw new Error('Invalid P-256 coordinate length');
+  const derived = keyPairFromPrivateKeyBytes(secretKey);
+  if (typeof jwk.x !== 'string' || derived.publicKey.x !== jwk.x) {
+    throw new Error('Ed25519 private JWK public key mismatch');
   }
-  const uncompressed = new Uint8Array(65);
-  uncompressed[0] = 0x04;
-  uncompressed.set(xBytes, 1);
-  uncompressed.set(yBytes, 33);
-  return uncompressed;
-}
-
-/* ------------------------------------------------------------------ */
-/* Canonical request + DPoP ECDSA P-256 signing                        */
-/* ------------------------------------------------------------------ */
-
-function bodyToBytes(body?: string | Uint8Array): Uint8Array {
-  if (body === undefined) {
-    return new Uint8Array(0);
-  }
-  if (typeof body === 'string') {
-    return textEncoder.encode(body);
-  }
-  return body;
-}
-
-/**
- * Exact 5-line canonical request string joined by `\n` (no trailing newline):
- *
- * ```
- * <METHOD uppercase>
- * <path>
- * <timestampMs decimal>
- * <nonce>
- * <sha256 hex of body bytes>
- * ```
- */
-export function canonicalRequestString(input: CanonicalRequestInput): string {
-  const method = input.method.toUpperCase();
-  const timestamp = String(input.timestampMs);
-  const bodyHash = sha256Hex(bodyToBytes(input.body));
-  return `${method}\n${input.path}\n${timestamp}\n${input.nonce}\n${bodyHash}`;
+  return derived;
 }
 
 function extractSecretKeyBytes(key: Uint8Array | DevicePrivateKeyJwk): Uint8Array {
   if (key instanceof Uint8Array) {
     if (key.length !== 32) {
-      throw new Error('P-256 private key must be 32 bytes');
+      throw new Error('Ed25519 private key must be 32 bytes');
     }
     return key;
   }
-  if (key.kty !== 'EC' || key.crv !== 'P-256' || typeof key.d !== 'string') {
-    throw new Error('Invalid P-256 private JWK');
-  }
-  const bytes = base64UrlToBytes(key.d);
-  if (bytes.length !== 32) {
-    throw new Error('Invalid P-256 private JWK scalar length');
-  }
-  return bytes;
+  return keyPairFromPrivateKeyJwk(key).privateKeyBytes;
 }
 
-/**
- * Sign canonical request bytes with ECDSA P-256 SHA-256.
- * Returns raw 64-byte IEEE P1363 `r||s` encoded as base64url without padding.
- */
-export function signRequest(
-  input: CanonicalRequestInput & { privateKey: Uint8Array | DevicePrivateKeyJwk },
-): string {
-  const canonical = canonicalRequestString(input);
-  const msgBytes = textEncoder.encode(canonical);
-  const secretKey = extractSecretKeyBytes(input.privateKey);
-  const sig = p256.sign(msgBytes, secretKey, { prehash: true, lowS: true });
-  return bytesToBase64Url(sig);
-}
-
-/**
- * Verify a raw 64-byte base64url ECDSA P-256 SHA-256 signature over the canonical
- * request bytes. Returns `false` (never throws) on any malformed input or mismatch.
- */
-export function verifyRequestSignature(
-  input: CanonicalRequestInput & { signature: string; publicKey: DevicePublicKey },
-): boolean {
-  try {
-    const canonical = canonicalRequestString(input);
-    const msgBytes = textEncoder.encode(canonical);
-    const sigBytes = base64UrlToBytes(input.signature);
-    if (sigBytes.length !== 64) {
-      return false;
-    }
-    const pubBytes = publicKeyJwkToUncompressedBytes(input.publicKey);
-    return p256.verify(sigBytes, msgBytes, pubBytes, { prehash: true, lowS: false });
-  } catch {
-    return false;
+function publicKeyFromPrivateKey(
+  key: Uint8Array | DevicePrivateKeyJwk,
+): { seed: Uint8Array; publicKey: Ed25519PublicJwk } {
+  if (key instanceof Uint8Array) {
+    const pair = keyPairFromPrivateKeyBytes(key);
+    return { seed: pair.privateKeyBytes, publicKey: pair.publicKey };
   }
+  const pair = keyPairFromPrivateKeyJwk(key);
+  return { seed: pair.privateKeyBytes, publicKey: pair.publicKey };
 }
 
 /* ------------------------------------------------------------------ */
-/* DPoP header formatting / parsing                                    */
+/* DPoP compact JWS (`typ: dpop+jwt`, `alg: EdDSA`)                    */
 /* ------------------------------------------------------------------ */
+
+function b64urlJson(value: unknown): string {
+  return bytesToBase64Url(textEncoder.encode(JSON.stringify(value)));
+}
+
+function accessTokenHash(accessToken: string): string {
+  return bytesToBase64Url(sha256Bytes(textEncoder.encode(accessToken)));
+}
 
 export function generateNonce(byteLength = 16): string {
   return bytesToBase64Url(randomBytes(byteLength));
 }
 
 /**
- * Formats `v1.<deviceId>.<timestampMs>.<nonce>.<signature>`.
+ * Creates a compact JWS DPoP proof compatible with `@hextrail/crypto` verification.
+ * `path` is the request pathname only (no query or fragment), e.g. `/api/stats`.
  */
-export function buildDpopHeader(input: {
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
-  signature: string;
-}): string {
-  return `v1.${input.deviceId}.${input.timestampMs}.${input.nonce}.${input.signature}`;
-}
-
-export function parseDpopHeader(header: string): DpopHeaderParts | null {
-  if (typeof header !== 'string') {
-    return null;
-  }
-  const parts = header.split('.');
-  if (parts.length !== 5) {
-    return null;
-  }
-  const [version, deviceId, timestampPart, nonce, signature] = parts;
-  if (version !== 'v1' || !deviceId || !timestampPart || !nonce || !signature) {
-    return null;
-  }
-  const timestampMs = Number(timestampPart);
-  if (!Number.isSafeInteger(timestampMs) || timestampMs < 0) {
-    return null;
-  }
-  return { version: 'v1', deviceId, timestampMs, nonce, signature };
-}
-
 export function createDpopHeader(input: {
-  deviceId: string;
   method: string;
   path: string;
-  body?: string | Uint8Array;
+  accessToken: string;
   privateKey: Uint8Array | DevicePrivateKeyJwk;
   timestampMs?: number;
   nonce?: string;
 }): string {
-  const timestampMs = input.timestampMs ?? Date.now();
-  const nonce = input.nonce ?? generateNonce();
-  const signature = signRequest({
-    method: input.method,
-    path: input.path,
-    timestampMs,
-    nonce,
-    body: input.body,
-    privateKey: input.privateKey,
-  });
-  return buildDpopHeader({
-    deviceId: input.deviceId,
-    timestampMs,
-    nonce,
-    signature,
-  });
+  if (typeof input.method !== 'string' || !/^[A-Za-z]{1,16}$/.test(input.method)) {
+    throw new Error('Invalid htm');
+  }
+  if (
+    typeof input.path !== 'string' ||
+    !input.path.startsWith('/') ||
+    input.path.length > 2048 ||
+    input.path.includes('?') ||
+    input.path.includes('#') ||
+    input.path.includes('\\') ||
+    /[\u0000-\u001f\u007f\s]/.test(input.path)
+  ) {
+    throw new Error('Invalid htu: pathname starting with "/" required');
+  }
+  if (typeof input.accessToken !== 'string' || input.accessToken.length === 0) {
+    throw new Error('Invalid accessToken');
+  }
+  const iat = input.timestampMs ?? Date.now();
+  if (typeof iat !== 'number' || !Number.isFinite(iat)) {
+    throw new Error('Invalid iat');
+  }
+  const jti = input.nonce ?? generateNonce();
+  if (
+    typeof jti !== 'string' ||
+    jti.length < MIN_JTI_LENGTH ||
+    jti.length > MAX_JTI_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(jti)
+  ) {
+    throw new Error('Invalid jti');
+  }
+
+  const { seed, publicKey } = publicKeyFromPrivateKey(input.privateKey);
+  const header: DpopProofHeader = { typ: 'dpop+jwt', alg: 'EdDSA', jwk: publicKey };
+  const payload: DpopProofPayload = {
+    jti,
+    htm: input.method.toUpperCase(),
+    htu: input.path,
+    iat,
+    ath: accessTokenHash(input.accessToken),
+  };
+  const signingInput = `${b64urlJson(header)}.${b64urlJson(payload)}`;
+  const signature = bytesToBase64Url(ed25519.sign(textEncoder.encode(signingInput), seed));
+  return `${signingInput}.${signature}`;
+}
+
+export function parseDpopProof(proof: string): ParsedDpopProof | null {
+  if (typeof proof !== 'string' || proof.length === 0 || proof.length > 8192) return null;
+  if (/[\u0000-\u001f\u007f\s]/.test(proof)) return null;
+  const parts = proof.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, signature] = parts as [string, string, string];
+  if (!headerB64 || !payloadB64 || !signature) return null;
+  try {
+    const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(headerB64))) as unknown;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64))) as unknown;
+    if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') {
+      return null;
+    }
+    const h = header as Record<string, unknown>;
+    const p = payload as Record<string, unknown>;
+    if (h.typ !== 'dpop+jwt' || h.alg !== 'EdDSA') return null;
+    if (!isValidEd25519PublicJwk(h.jwk)) return null;
+    if (
+      typeof p.jti !== 'string' ||
+      p.jti.length < MIN_JTI_LENGTH ||
+      p.jti.length > MAX_JTI_LENGTH ||
+      typeof p.htm !== 'string' ||
+      typeof p.htu !== 'string' ||
+      typeof p.iat !== 'number' ||
+      !Number.isFinite(p.iat) ||
+      typeof p.ath !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      header: {
+        typ: 'dpop+jwt',
+        alg: 'EdDSA',
+        jwk: { kty: 'OKP', crv: 'Ed25519', x: h.jwk.x },
+      },
+      payload: {
+        jti: p.jti,
+        htm: p.htm,
+        htu: p.htu,
+        iat: p.iat,
+        ath: p.ath,
+      },
+      signingInput: `${headerB64}.${payloadB64}`,
+      signature,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function verifyDpopProof(input: {
+  proof: string;
+  publicJwk: Ed25519PublicJwk;
+  htm: string;
+  htu: string;
+  accessToken: string;
+  now?: number;
+  maxSkewMs?: number;
+  replayCache?: DpopReplayCache;
+}): boolean {
+  try {
+    const parsed = parseDpopProof(input.proof);
+    if (!parsed) return false;
+    const expected = normalizePublicJwk(input.publicJwk);
+    if (parsed.header.jwk.x !== expected.x) return false;
+    if (parsed.payload.htm !== input.htm.toUpperCase()) return false;
+    if (parsed.payload.htu !== input.htu) return false;
+    if (parsed.payload.ath !== accessTokenHash(input.accessToken)) return false;
+    const now = input.now ?? Date.now();
+    const maxSkew = input.maxSkewMs ?? DEFAULT_MAX_SKEW_MS;
+    if (!Number.isFinite(now) || Math.abs(now - parsed.payload.iat) > maxSkew) return false;
+
+    const sigBytes = base64UrlToBytes(parsed.signature);
+    if (sigBytes.length !== 64) return false;
+    const pubBytes = base64UrlToBytes(expected.x);
+    if (pubBytes.length !== 32) return false;
+    const ok = ed25519.verify(
+      sigBytes,
+      textEncoder.encode(parsed.signingInput),
+      pubBytes,
+      { zip215: false },
+    );
+    if (!ok) return false;
+    if (input.replayCache) {
+      const expiresAt = parsed.payload.iat + maxSkew;
+      if (!input.replayCache.checkAndRemember(parsed.payload.jti, expiresAt)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

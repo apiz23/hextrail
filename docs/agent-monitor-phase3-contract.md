@@ -55,7 +55,7 @@ Already implemented in `apps/daemon/src/server.ts` (`handleSummary`) and typed i
 - **Transport security:**
   - HTTPS only (`https://` scheme required; cleartext `http://` URLs MUST be rejected by widget clients).
   - Dual-endpoint fallback: when `lanUrl` is configured, try `lanUrl` first with a short timeout (`2.5s`), then fall back to `tsUrl` (`7s` timeout).
-  - SPKI certificate pinning against `hextrail.widget.spkiFp` (`sha256:<64 lowercase hex>`) is required before production release with self-signed `agentd tls init` certificates (see §10).
+  - SPKI certificate pinning against `hextrail.widget.spkiFp` (`sha256:<base64url>`) is required before production release with self-signed `agentd tls init` certificates (see §10).
 
 ### Response Payload (`200 OK`)
 
@@ -204,7 +204,7 @@ The Expo/React Native companion app writes these keys upon successful pairing an
 | `hextrail.widget.tsUrl` | `string` | Tailscale HTTPS base URL (e.g. `https://100.88.12.4:8443`) |
 | `hextrail.widget.lanUrl` | `string?` | Optional LAN HTTPS base URL (e.g. `https://mbp.local:8443`) |
 | `hextrail.widget.hostName` | `string?` | Cached host display name |
-| `hextrail.widget.spkiFp` | `string?` | Expected leaf cert SPKI fingerprint (`sha256:<64 lowercase hex>`) |
+| `hextrail.widget.spkiFp` | `string?` | Expected leaf cert SPKI fingerprint (`sha256:<base64url>`) |
 | `hextrail.widget.etag` | `string?` | Last `ETag` returned by `GET /api/summary` |
 | `hextrail.widget.lastSummaryJson` | `string?` | Last redacted `SummaryResponse` JSON payload |
 | `hextrail.widget.lastFetchedAtMs` | `int64` | Epoch milliseconds of last successful `200` or `304` response |
@@ -239,7 +239,7 @@ The Expo/React Native companion app writes these keys upon successful pairing an
      - Add Android Jetpack Glance (`androidx.glance:glance-appwidget`) and WorkManager (`androidx.work:work-runtime-ktx`) dependencies, manifest `<receiver>` + `<meta-data>`, and `t3app` deep link `<intent-filter>`.
    - Add a lightweight native module (or Expo Module) so `apps/mobile/src/lib/storage.ts` mirrors `widgetToken` (to Keychain/Keystore) and host URLs/SPKI fingerprint (to App Group `UserDefaults` / `SharedPreferences`) on pair & revoke, and triggers immediate widget reload.
 2. **Native SPKI Certificate Pinning:**
-   - `agentd tls init` generates self-signed ECDSA P-256 TLS certificates identified by `sha256:<hex>` of the leaf certificate's DER `SubjectPublicKeyInfo`.
+   - `agentd start --tls` generates self-signed ECDSA P-256 TLS certificates identified by `sha256:<base64url>` of the leaf certificate's DER `SubjectPublicKeyInfo`.
    - Android scaffold includes `SpkiPinningSocketFactory` verifying `SHA-256(leafCert.publicKey.encoded)` against `hextrail.widget.spkiFp`.
    - iOS `SummaryClient.swift` includes a `URLSessionDelegate` pinning hook (`SpkiPinningSessionDelegate`) computing SHA-256 over the leaf ECDSA P-256 / RSA SPKI DER bytes (using `SecTrustCopyKey` + ASN.1 SPKI prefix) and failing closed on mismatch. Both paths should be verified end-to-end against a live `agentd start --tls` instance once native prebuild is enabled.
 3. **Monitor-Only Mobile App Cleanup (Separate Workstream):**

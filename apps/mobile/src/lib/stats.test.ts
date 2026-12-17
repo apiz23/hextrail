@@ -1,6 +1,6 @@
 import type { StatsResponse } from '@hextrail/protocol';
 import { describe, expect, it } from 'vitest';
-import { generateDeviceKeyPair, parseDpopHeader, verifyRequestSignature } from './dpop.js';
+import { generateDeviceKeyPair, parseDpopProof, verifyDpopProof } from './dpop.js';
 import {
   buildStatsPath,
   computeProviderShares,
@@ -159,7 +159,7 @@ describe('stats client & formatters', () => {
     }
   });
 
-  it('builds Bearer + verifiable ECDSA P-256 DPoP headers for GET /api/stats', () => {
+  it('builds Bearer + verifiable Ed25519 DPoP headers for GET /api/stats', () => {
     const { credentials, kp } = makeCredentials('bearer_tok_123');
     const headers = createStatsRequestHeaders({
       credentials,
@@ -170,20 +170,23 @@ describe('stats client & formatters', () => {
 
     expect(headers.Authorization).toBe('Bearer bearer_tok_123');
     expect(headers.Accept).toBe('application/json');
-    const parsedDpop = parseDpopHeader(headers.DPoP);
+    const parsedDpop = parseDpopProof(headers.DPoP);
     expect(parsedDpop).not.toBeNull();
-    expect(parsedDpop?.deviceId).toBe('dev_stats_01');
-    expect(parsedDpop?.timestampMs).toBe(1_730_000_055_555);
-    expect(parsedDpop?.nonce).toBe('stats_nonce_1');
+    expect(parsedDpop!.payload).toMatchObject({
+      htm: 'GET',
+      htu: '/api/stats',
+      iat: 1_730_000_055_555,
+      jti: 'stats_nonce_1',
+    });
+    expect(parsedDpop!.header.jwk).toEqual(kp.publicKey);
     expect(
-      verifyRequestSignature({
-        method: 'GET',
-        path: '/api/stats?days=7',
-        timestampMs: parsedDpop!.timestampMs,
-        nonce: parsedDpop!.nonce,
-        body: '',
-        signature: parsedDpop!.signature,
-        publicKey: kp.publicKey,
+      verifyDpopProof({
+        proof: headers.DPoP,
+        publicJwk: kp.publicKey,
+        htm: 'GET',
+        htu: '/api/stats',
+        accessToken: 'bearer_tok_123',
+        now: 1_730_000_055_555,
       }),
     ).toBe(true);
   });
@@ -215,17 +218,16 @@ describe('stats client & formatters', () => {
     expect(capturedUrl).toBe('https://100.88.12.4:8443/api/stats?days=7');
     expect(capturedMethod).toBe('GET');
     expect(capturedAuth).toBe('Bearer bearer_live_abc');
-    const dpop = parseDpopHeader(capturedDpop);
+    const dpop = parseDpopProof(capturedDpop);
     expect(dpop).not.toBeNull();
     expect(
-      verifyRequestSignature({
-        method: 'GET',
-        path: '/api/stats?days=7',
-        timestampMs: dpop!.timestampMs,
-        nonce: dpop!.nonce,
-        body: '',
-        signature: dpop!.signature,
-        publicKey: kp.publicKey,
+      verifyDpopProof({
+        proof: capturedDpop,
+        publicJwk: kp.publicKey,
+        htm: 'GET',
+        htu: '/api/stats',
+        accessToken: 'bearer_live_abc',
+        now: dpop!.payload.iat,
       }),
     ).toBe(true);
     expect(result).toEqual(sample);

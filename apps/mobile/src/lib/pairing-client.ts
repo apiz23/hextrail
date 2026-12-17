@@ -1,18 +1,17 @@
 /**
- * Pairing HTTP client for `POST /api/pair/exchange` and `POST /api/pair/poll`.
+ * Pairing HTTP client for `POST /api/pair/exchange` and
+ * `GET /api/pair/requests/:requestId` (with `X-Pair-Token`).
  * Uses `@hextrail/protocol` DTO schemas and fails closed on auth, rate-limit, or
  * malformed response errors.
  */
 
 import {
   pairExchangeRequestSchema,
-  pairPollRequestSchema,
-  parsePairExchangeResponse,
+  parsePairExchangePending,
   parsePairPollResponse,
-  type DevicePublicKey,
+  type Ed25519PublicJwk,
+  type PairExchangePending,
   type PairExchangeRequest,
-  type PairExchangeResponse,
-  type PairPollRequest,
   type PairPollResponse,
 } from '@hextrail/protocol';
 
@@ -46,33 +45,21 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '');
 }
 
-async function postJson(
-  url: string,
-  body: unknown,
-  fetchImpl: FetchLike,
+function mapTransportError(err: unknown, signal?: AbortSignal): PairingClientError {
+  if (signal?.aborted) {
+    return new PairingClientError('aborted', 'Pairing request was cancelled');
+  }
+  return new PairingClientError(
+    'network_error',
+    err instanceof Error ? err.message : 'Network error during pairing',
+  );
+}
+
+async function readJsonResponse(
+  response: Response,
+  method: 'POST' | 'GET',
   signal?: AbortSignal,
 ): Promise<{ status: number; json: unknown }> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted) {
-      throw new PairingClientError('aborted', 'Pairing request was cancelled');
-    }
-    throw new PairingClientError(
-      'network_error',
-      err instanceof Error ? err.message : 'Network error during pairing',
-    );
-  }
-
   if (response.status === 401) {
     throw new PairingClientError(
       'unauthorized',
@@ -99,13 +86,15 @@ async function postJson(
   try {
     json = await response.json();
   } catch {
+    if (signal?.aborted) {
+      throw new PairingClientError('aborted', 'Pairing request was cancelled');
+    }
     throw new PairingClientError(
       'invalid_response',
-      'Pairing endpoint returned invalid JSON',
+      `Pairing ${method} endpoint returned invalid JSON`,
       response.status,
     );
   }
-
   return { status: response.status, json };
 }
 
@@ -113,18 +102,18 @@ export interface ExchangePairingOptions {
   baseUrl: string;
   pairToken: string;
   deviceName: string;
-  devicePubKey: DevicePublicKey;
+  devicePubKey: Ed25519PublicJwk;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
 }
 
 /**
- * `POST /api/pair/exchange` — exchanges a single-use QR `pairToken` and device
- * EC P-256 public key for a `pairingId`, `pollToken`, and 4-digit SAS code.
+ * `POST /api/pair/exchange` — exchanges a single-use QR `pairToken` and Ed25519
+ * device public JWK for a pending `requestId`, `sasCode`, and `expiresAt`.
  */
 export async function exchangePairingToken(
   options: ExchangePairingOptions,
-): Promise<PairExchangeResponse> {
+): Promise<PairExchangePending> {
   const payload: PairExchangeRequest = pairExchangeRequestSchema.parse({
     pairToken: options.pairToken,
     deviceName: options.deviceName,
@@ -133,14 +122,29 @@ export async function exchangePairingToken(
 
   const url = `${normalizeBaseUrl(options.baseUrl)}/api/pair/exchange`;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const { status, json } = await postJson(url, payload, fetchImpl, options.signal);
 
+  let response: Response;
   try {
-    return parsePairExchangeResponse(json);
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: options.signal,
+    });
+  } catch (err) {
+    throw mapTransportError(err, options.signal);
+  }
+
+  const { status, json } = await readJsonResponse(response, 'POST', options.signal);
+  try {
+    return parsePairExchangePending(json);
   } catch {
     throw new PairingClientError(
       'invalid_response',
-      'Invalid PairExchangeResponse payload from host',
+      'Invalid PairExchangePending payload from host',
       status,
     );
   }
@@ -148,24 +152,71 @@ export async function exchangePairingToken(
 
 export interface PollPairingOptions {
   baseUrl: string;
-  pairingId: string;
-  pollToken: string;
+  requestId: string;
+  pairToken: string;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
 }
 
 /**
- * Single `POST /api/pair/poll` request.
+ * Single `GET /api/pair/requests/:requestId` poll with `X-Pair-Token`.
+ * Recognizes 202 pending, 200 approved, 403 rejected, and 408 expired bodies.
  */
 export async function pollPairingOnce(options: PollPairingOptions): Promise<PairPollResponse> {
-  const payload: PairPollRequest = pairPollRequestSchema.parse({
-    pairingId: options.pairingId,
-    pollToken: options.pollToken,
-  });
-
-  const url = `${normalizeBaseUrl(options.baseUrl)}/api/pair/poll`;
+  const url = `${normalizeBaseUrl(options.baseUrl)}/api/pair/requests/${encodeURIComponent(
+    options.requestId,
+  )}`;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const { status, json } = await postJson(url, payload, fetchImpl, options.signal);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'X-Pair-Token': options.pairToken,
+      },
+      signal: options.signal,
+    });
+  } catch (err) {
+    throw mapTransportError(err, options.signal);
+  }
+
+  if (response.status === 401) {
+    throw new PairingClientError(
+      'unauthorized',
+      'Pairing token or poll credentials rejected (401)',
+      401,
+    );
+  }
+  if (response.status === 429) {
+    throw new PairingClientError(
+      'rate_limited',
+      'Too many failed pairing attempts (429). Wait and generate a new QR code.',
+      429,
+    );
+  }
+  if (response.status !== 200 && response.status !== 202 && response.status !== 403 && response.status !== 408) {
+    throw new PairingClientError(
+      'http_error',
+      `Pairing endpoint returned HTTP ${response.status}`,
+      response.status,
+    );
+  }
+
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch {
+    if (options.signal?.aborted) {
+      throw new PairingClientError('aborted', 'Pairing poll cancelled');
+    }
+    throw new PairingClientError(
+      'invalid_response',
+      'Pairing endpoint returned invalid JSON',
+      response.status,
+    );
+  }
 
   try {
     return parsePairPollResponse(json);
@@ -173,7 +224,7 @@ export async function pollPairingOnce(options: PollPairingOptions): Promise<Pair
     throw new PairingClientError(
       'invalid_response',
       'Invalid PairPollResponse payload from host',
-      status,
+      response.status,
     );
   }
 }
@@ -205,8 +256,8 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Polls `POST /api/pair/poll` while `status === 'pending'` until `paired`,
- * `rejected`, `expired`, deadline expiry, or abort. Fails closed on 401/429.
+ * Polls `GET /api/pair/requests/:requestId` while `status === 'pending'` until
+ * `approved`, `rejected`, `expired`, deadline expiry, or abort. Fails closed on 401/429.
  */
 export async function pollUntilPaired(
   options: PollUntilPairedOptions,

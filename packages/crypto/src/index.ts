@@ -1,768 +1,683 @@
 /**
- * @hextrail/crypto — pairing tokens, QR payloads, SPKI fingerprint pinning,
- * DPoP-style ECDSA P-256 request signing, and self-signed TLS material.
- *
- * See docs/agent-monitor-phase2-contract.md ("Pinned public API — @hextrail/crypto").
- *
- * Pure Node built-ins only (node:crypto). No external openssl subprocess, so the
- * TLS material generator works cross-platform on Node 22.5+.
+ * @hextrail/crypto — pinned Phase 2 contract API.
+ * See docs/agent-monitor-phase2-contract.md.
  */
-
 import {
-  X509Certificate,
   createHash,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
   randomBytes,
   randomInt,
+  randomUUID,
   sign,
   timingSafeEqual,
   verify,
+  X509Certificate,
+  type JsonWebKey,
+  type KeyObject,
 } from 'node:crypto';
-import type { JsonWebKey } from 'node:crypto';
-import type { DevicePublicKey } from '@hextrail/protocol';
 
-/* ------------------------------------------------------------------ */
-/* Pairing payload                                                     */
-/* ------------------------------------------------------------------ */
+/* ---------- Limits & shared validation helpers ---------- */
 
-export interface PairingPayload {
-  tsUrl: string; // https://...
-  lanUrl?: string; // https://...
-  spkiFp: string; // "sha256:<64 lowercase hex>"
-  pairToken: string; // base64url, no padding
+const MAX_QR_URL_LENGTH = 2048;
+const MAX_ENDPOINT_URL_LENGTH = 512;
+const MAX_CERT_BYTES = 64 * 1024;
+const MAX_JWK_JSON_LENGTH = 4096;
+const MAX_DPOP_PROOF_LENGTH = 4096;
+const MAX_DPOP_SEGMENT_BYTES = 2048;
+const MAX_JTI_LENGTH = 256;
+const MIN_JTI_LENGTH = 8;
+const DEFAULT_MAX_SKEW_MS = 60_000;
+const DEFAULT_REPLAY_CACHE_MAX_ENTRIES = 10_000;
+
+const CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s]/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+const TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const HTTP_METHOD_RE = /^[A-Za-z]{1,16}$/;
+const HTTPS_ORIGIN_RAW_RE = /^https:\/\/[^/?#@\\\s\u0000-\u001f\u007f]+(?:\/)?$/;
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_QR_PARAMS = new Set(['ts', 'lan', 'fp', 'tok']);
+
+function decodeCanonicalBase64Url(input: string, expectedBytes?: number): Buffer | null {
+  if (typeof input !== 'string' || input.length === 0 || !B64URL_RE.test(input)) {
+    return null;
+  }
+  if (input.length % 4 === 1) {
+    return null;
+  }
+  const buf = Buffer.from(input, 'base64url');
+  if (expectedBytes !== undefined && buf.length !== expectedBytes) {
+    return null;
+  }
+  if (buf.toString('base64url') !== input) {
+    return null;
+  }
+  return buf;
 }
 
-const SPKI_FP_RE = /^sha256:[0-9a-f]{64}$/;
-const BASE64URL_64_BYTES_RE = /^[A-Za-z0-9_-]{86}$/;
-const DECIMAL_NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/;
-const ASCII_DNS_RE = /^[\x21-\x7e]+$/;
-
-/** 32 random bytes, base64url without padding. */
-export function generatePairToken(): string {
-  return randomBytes(32).toString('base64url');
+function isCanonicalSpkiFingerprint(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('sha256:')) {
+    return false;
+  }
+  const digestPart = value.slice('sha256:'.length);
+  return digestPart.length === 43 && decodeCanonicalBase64Url(digestPart, 32) !== null;
 }
 
-/** SHA-256 of the pairing token, hex (lowercase). */
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return timingSafeEqual(bufA, bufB);
+}
+
+function hasForbiddenProtoKey(obj: Record<string, unknown>): boolean {
+  for (const key of Object.keys(obj)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  return !hasForbiddenProtoKey(value as Record<string, unknown>);
+}
+
+function parseJsonObjectSafe(raw: string, errorMessage: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (!isPlainRecord(parsed)) {
+    throw new Error(errorMessage);
+  }
+  return parsed;
+}
+
+function requireSafeHtu(htu: string): string {
+  if (
+    typeof htu !== 'string' ||
+    htu.length === 0 ||
+    htu.length > MAX_ENDPOINT_URL_LENGTH ||
+    !htu.startsWith('/') ||
+    htu.includes('?') ||
+    htu.includes('#') ||
+    htu.includes('\\') ||
+    CONTROL_OR_SPACE_RE.test(htu)
+  ) {
+    throw new Error('Invalid htu: pathname starting with "/" required');
+  }
+  return htu;
+}
+
+/* ---------- Pairing tokens & SAS ---------- */
+
+export interface PairTokenRecord {
+  token: string;
+  tokenHash: string;
+}
+
 export function hashPairToken(token: string): string {
+  if (typeof token !== 'string') {
+    throw new TypeError('Invalid pair token: expected string');
+  }
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
-/** 4 decimal digits, zero-padded ("0000"–"9999"). */
+export function generatePairToken(): PairTokenRecord {
+  const token = randomBytes(32).toString('base64url');
+  return { token, tokenHash: hashPairToken(token) };
+}
+
 export function generateSasCode(): string {
-  return String(randomInt(0, 10000)).padStart(4, '0');
+  return randomInt(0, 10_000).toString().padStart(4, '0');
 }
 
-/** 32 random bytes, base64url without padding (used as the poll secret). */
-export function generatePollSecret(): string {
-  return randomBytes(32).toString('base64url');
+/* ---------- QR payload ---------- */
+
+export interface PairingQrInput {
+  tailscaleUrl: string;
+  lanUrl?: string;
+  spkiFingerprint: string;
+  pairToken: string;
 }
 
-function assertHttpsUrl(value: string, field: string): void {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`invalid pairing URI: ${field} is not a valid URL`);
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error(`invalid pairing URI: ${field} is not a valid URL`);
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error(`invalid pairing URI: ${field} must be an https: URL`);
-  }
-  if (!parsed.hostname) {
-    throw new Error(`invalid pairing URI: ${field} has no host`);
-  }
-  if (parsed.username !== '' || parsed.password !== '') {
-    throw new Error(`invalid pairing URI: ${field} must not contain credentials`);
-  }
+export interface PairingQrPayload {
+  ts: string;
+  lan: string | null;
+  fp: string;
+  tok: string;
 }
 
-function assertPairingPayload(payload: PairingPayload): void {
-  assertHttpsUrl(payload.tsUrl, 'ts');
-  if (payload.lanUrl !== undefined) {
-    assertHttpsUrl(payload.lanUrl, 'lan');
-  }
-  if (typeof payload.spkiFp !== 'string' || !SPKI_FP_RE.test(payload.spkiFp)) {
-    throw new Error('invalid pairing URI: bad fingerprint');
-  }
+function requireHttpsUrl(value: string, field: string): string {
   if (
-    typeof payload.pairToken !== 'string' ||
-    payload.pairToken.length === 0 ||
-    /\s/.test(payload.pairToken)
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_ENDPOINT_URL_LENGTH ||
+    CONTROL_OR_SPACE_RE.test(value)
   ) {
-    throw new Error('invalid pairing URI: missing tok');
+    throw new Error(`Invalid ${field}: malformed URL`);
   }
-}
-
-/**
- * Encode a pairing payload into the QR URI:
- * `t3pair://v1?ts=<https>&lan=<https>&fp=sha256:<hex>&tok=<token>`.
- * Validates all fields strictly (fail closed).
- */
-export function encodePairingPayload(payload: PairingPayload): string {
-  assertPairingPayload(payload);
-  const params = new URLSearchParams();
-  params.set('ts', payload.tsUrl);
-  if (payload.lanUrl !== undefined) {
-    params.set('lan', payload.lanUrl);
-  }
-  params.set('fp', payload.spkiFp);
-  params.set('tok', payload.pairToken);
-  return `t3pair://v1?${params.toString()}`;
-}
-
-/**
- * Parse and validate a `t3pair://v1?...` URI. Throws `Error` on any invalid
- * scheme, host, https URL, fingerprint format, or empty token (fail closed).
- */
-export function parsePairingPayload(uri: string): PairingPayload {
-  if (typeof uri !== 'string' || uri.length === 0) {
-    throw new Error('invalid pairing URI: malformed URL');
+  if (!HTTPS_ORIGIN_RAW_RE.test(value)) {
+    // Distinguish specific failure reasons without echoing input
+    if (!value.startsWith('https://')) {
+      throw new Error(`Invalid ${field}: https required`);
+    }
+    if (value.includes('@')) {
+      throw new Error(`Invalid ${field}: userinfo forbidden`);
+    }
+    throw new Error(`Invalid ${field}: origin-only https URL required`);
   }
   let url: URL;
   try {
-    url = new URL(uri);
+    url = new URL(value);
   } catch {
-    throw new Error('invalid pairing URI: malformed URL');
+    throw new Error(`Invalid ${field}: not a URL`);
   }
+  if (url.protocol !== 'https:') {
+    throw new Error(`Invalid ${field}: https required`);
+  }
+  if (url.username || url.password) {
+    throw new Error(`Invalid ${field}: userinfo forbidden`);
+  }
+  if (
+    url.hostname.length === 0 ||
+    url.hostname === '0.0.0.0' ||
+    url.hostname === '[::]' ||
+    url.hostname === '::'
+  ) {
+    throw new Error(`Invalid ${field}: invalid host`);
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    throw new Error(`Invalid ${field}: origin-only https URL required`);
+  }
+  return value.replace(/\/$/, '');
+}
 
-  if (url.protocol !== 't3pair:') {
-    throw new Error('invalid pairing URI: bad scheme (expected t3pair:)');
+export function buildPairingQrUrl(input: PairingQrInput): string {
+  if (!input || typeof input !== 'object') {
+    throw new Error('Invalid pairing QR input');
   }
-  if (url.host !== 'v1') {
-    throw new Error('invalid pairing URI: bad host (expected v1)');
+  const ts = requireHttpsUrl(input.tailscaleUrl, 'tailscaleUrl');
+  const lan =
+    input.lanUrl !== undefined ? requireHttpsUrl(input.lanUrl, 'lanUrl') : undefined;
+  if (!isCanonicalSpkiFingerprint(input.spkiFingerprint)) {
+    throw new Error('Invalid spkiFingerprint');
   }
-  if (url.username !== '' || url.password !== '') {
-    throw new Error('invalid pairing URI: unexpected credentials');
+  if (typeof input.pairToken !== 'string' || !TOKEN_RE.test(input.pairToken)) {
+    throw new Error('Invalid pairToken');
   }
-  if (url.pathname !== '' && url.pathname !== '/') {
-    throw new Error('invalid pairing URI: unexpected path');
-  }
-  if (url.hash !== '') {
-    throw new Error('invalid pairing URI: unexpected fragment');
-  }
-
-  for (const key of ['ts', 'lan', 'fp', 'tok'] as const) {
-    if (url.searchParams.getAll(key).length > 1) {
-      throw new Error(`invalid pairing URI: duplicate parameter ${key}`);
-    }
-  }
-
-  const tsUrl = url.searchParams.get('ts');
-  if (!tsUrl) {
-    throw new Error('invalid pairing URI: missing ts');
-  }
-  assertHttpsUrl(tsUrl, 'ts');
-
-  const lanUrl = url.searchParams.get('lan');
-  if (lanUrl !== null) {
-    assertHttpsUrl(lanUrl, 'lan');
-  }
-
-  const fp = url.searchParams.get('fp');
-  if (!fp || !SPKI_FP_RE.test(fp)) {
-    throw new Error('invalid pairing URI: bad fingerprint');
-  }
-
-  const tok = url.searchParams.get('tok');
-  if (!tok || /\s/.test(tok)) {
-    throw new Error('invalid pairing URI: missing tok');
-  }
-
-  const result: PairingPayload = { tsUrl, spkiFp: fp, pairToken: tok };
-  if (lanUrl !== null) {
-    result.lanUrl = lanUrl;
+  const params = new URLSearchParams();
+  params.set('ts', ts);
+  if (lan !== undefined) params.set('lan', lan);
+  params.set('fp', input.spkiFingerprint);
+  params.set('tok', input.pairToken);
+  const result = `t3pair://v1?${params.toString()}`;
+  if (result.length > MAX_QR_URL_LENGTH) {
+    throw new Error('Pairing QR URL exceeds maximum length');
   }
   return result;
 }
 
-/* ------------------------------------------------------------------ */
-/* SPKI fingerprint                                                    */
-/* ------------------------------------------------------------------ */
-
-/**
- * `sha256:<hex>` of the DER SubjectPublicKeyInfo of the certificate's public
- * key. Extracted via Node's `X509Certificate`.
- */
-export function computeSpkiFingerprint(certPem: string): string {
-  const cert = new X509Certificate(certPem);
-  const spki = cert.publicKey.export({ format: 'der', type: 'spki' }) as Buffer;
-  const hex = createHash('sha256').update(spki).digest('hex');
-  return `sha256:${hex}`;
-}
-
-/**
- * Constant-time compare of the certificate's SPKI fingerprint against an
- * expected `sha256:<hex>` value. Returns `false` (never throws) on any
- * malformed input.
- */
-export function verifySpkiFingerprint(certPem: string, expected: string): boolean {
+export function parsePairingQrUrl(qr: string): PairingQrPayload {
+  if (
+    typeof qr !== 'string' ||
+    qr.length === 0 ||
+    qr.length > MAX_QR_URL_LENGTH ||
+    CONTROL_OR_SPACE_RE.test(qr) ||
+    qr.includes('\\')
+  ) {
+    throw new Error('Invalid pairing QR: malformed input');
+  }
+  if (!qr.startsWith('t3pair://v1?')) {
+    throw new Error('Invalid pairing QR: unsupported scheme or version');
+  }
+  let url: URL;
   try {
-    if (
-      typeof certPem !== 'string' ||
-      typeof expected !== 'string' ||
-      !SPKI_FP_RE.test(expected)
-    ) {
-      return false;
-    }
-    const cert = new X509Certificate(certPem);
-    const spki = cert.publicKey.export({ format: 'der', type: 'spki' }) as Buffer;
-    const actual = createHash('sha256').update(spki).digest();
-    const expectedBytes = Buffer.from(expected.slice('sha256:'.length), 'hex');
-    if (actual.length !== expectedBytes.length) {
-      return false;
-    }
-    return timingSafeEqual(actual, expectedBytes);
+    url = new URL(qr);
   } catch {
-    return false;
+    throw new Error('Invalid pairing QR: not a URL');
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* Device keypair                                                      */
-/* ------------------------------------------------------------------ */
-
-export function generateDeviceKeyPair(): {
-  publicKey: DevicePublicKey;
-  privateKeyJwk: JsonWebKey;
-} {
-  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const publicJwk = publicKey.export({ format: 'jwk' }) as JsonWebKey;
-  const privateJwk = privateKey.export({ format: 'jwk' }) as JsonWebKey;
-
-  if (!publicJwk.x || !publicJwk.y || !privateJwk.d) {
-    throw new Error('failed to export P-256 JWK');
+  if (
+    url.protocol !== 't3pair:' ||
+    url.hostname !== 'v1' ||
+    url.host !== 'v1' ||
+    url.port !== '' ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.pathname !== '' ||
+    url.hash !== ''
+  ) {
+    throw new Error('Invalid pairing QR: unsupported scheme or version');
   }
+
+  const seenKeys = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    if (!ALLOWED_QR_PARAMS.has(key)) {
+      throw new Error('Invalid pairing QR: unexpected parameter');
+    }
+    if (seenKeys.has(key)) {
+      throw new Error('Invalid pairing QR: duplicate parameter');
+    }
+    seenKeys.add(key);
+  }
+
+  const ts = url.searchParams.get('ts');
+  const hasLan = url.searchParams.has('lan');
+  const lan = url.searchParams.get('lan');
+  const fp = url.searchParams.get('fp');
+  const tok = url.searchParams.get('tok');
+
+  if (!ts) throw new Error('Invalid pairing QR: missing ts');
+  if (!fp || !isCanonicalSpkiFingerprint(fp)) throw new Error('Invalid pairing QR: bad fp');
+  if (!tok || !TOKEN_RE.test(tok)) throw new Error('Invalid pairing QR: bad tok');
 
   return {
-    publicKey: { kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y },
-    privateKeyJwk: privateJwk,
+    ts: requireHttpsUrl(ts, 'ts'),
+    lan: hasLan ? requireHttpsUrl(lan ?? '', 'lan') : null,
+    fp,
+    tok,
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Canonical request + DPoP-style ECDSA P-256 signing                  */
-/* ------------------------------------------------------------------ */
+/* ---------- SPKI pinning ---------- */
 
-export interface CanonicalRequestInput {
-  method: string; // uppercased when canonicalized
-  path: string; // path + query, e.g. "/ws" or "/api/threads?x=1"
-  timestampMs: number;
-  nonce: string;
-  body?: string | Uint8Array;
-}
+export function computeSpkiFingerprint(certPem: string | Buffer): string {
+  if (typeof certPem === 'string') {
+    if (certPem.length === 0 || Buffer.byteLength(certPem, 'utf8') > MAX_CERT_BYTES) {
+      throw new Error('Invalid X.509 certificate');
+    }
+  } else if (Buffer.isBuffer(certPem)) {
+    if (certPem.length === 0 || certPem.length > MAX_CERT_BYTES) {
+      throw new Error('Invalid X.509 certificate');
+    }
+  } else {
+    throw new Error('Invalid X.509 certificate');
+  }
 
-function bodyBytes(body?: string | Uint8Array): Buffer {
-  if (body === undefined) {
-    return Buffer.alloc(0);
-  }
-  if (typeof body === 'string') {
-    return Buffer.from(body, 'utf8');
-  }
-  return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-}
-
-/**
- * Exactly these 5 lines joined by `"\n"` (no trailing newline):
- *
- * ```
- * <METHOD uppercase>
- * <path>
- * <timestampMs decimal>
- * <nonce>
- * <sha256 hex of body bytes (utf8 for string; empty body = sha256 of empty bytes)>
- * ```
- */
-export function canonicalRequestString(input: CanonicalRequestInput): string {
-  const method = input.method.toUpperCase();
-  const timestamp = String(input.timestampMs);
-  const bodyHash = createHash('sha256').update(bodyBytes(input.body)).digest('hex');
-  return `${method}\n${input.path}\n${timestamp}\n${input.nonce}\n${bodyHash}`;
-}
-
-function assertP256JwkShape(jwk: DevicePublicKey | JsonWebKey, requirePrivate: boolean): void {
-  if (!jwk || typeof jwk !== 'object') {
-    throw new Error('invalid JWK: expected object');
-  }
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') {
-    throw new Error('invalid JWK: expected EC P-256 key');
-  }
-  if (typeof jwk.x !== 'string' || typeof jwk.y !== 'string') {
-    throw new Error('invalid JWK: missing EC coordinates');
-  }
-  if (requirePrivate && typeof (jwk as JsonWebKey).d !== 'string') {
-    throw new Error('invalid JWK: missing private scalar d');
-  }
-}
-
-function privateKeyFromJwk(jwk: JsonWebKey) {
-  assertP256JwkShape(jwk, true);
-  const key = createPrivateKey({ key: jwk, format: 'jwk' });
-  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-    throw new Error('invalid private key: expected EC P-256');
-  }
-  return key;
-}
-
-function publicKeyFromJwk(jwk: DevicePublicKey | JsonWebKey) {
-  assertP256JwkShape(jwk, false);
-  const keyObj: JsonWebKey = {
-    kty: jwk.kty,
-    crv: jwk.crv,
-    x: jwk.x,
-    y: jwk.y,
-  };
-  const key = createPublicKey({ key: keyObj, format: 'jwk' });
-  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-    throw new Error('invalid public key: expected EC P-256');
-  }
-  return key;
-}
-
-/**
- * ECDSA over P-256 with SHA-256, raw IEEE P1363 `r||s` (64 bytes), base64url
- * without padding.
- */
-export function signRequest(
-  input: CanonicalRequestInput & { privateKeyJwk: JsonWebKey },
-): string {
-  const canonical = canonicalRequestString(input);
-  const key = privateKeyFromJwk(input.privateKeyJwk);
-  const signature = sign('sha256', Buffer.from(canonical, 'utf8'), {
-    key,
-    dsaEncoding: 'ieee-p1363',
-  });
-  if (signature.length !== 64) {
-    throw new Error(`unexpected P-256 signature length: ${signature.length}`);
-  }
-  return signature.toString('base64url');
-}
-
-/**
- * Verify a DPoP-style P-256 signature over the canonical request bytes.
- * Returns `false` (never throws) on any malformed input or invalid signature.
- */
-export function verifyRequestSignature(
-  input: CanonicalRequestInput & {
-    signature: string;
-    publicKey: DevicePublicKey | JsonWebKey;
-  },
-): boolean {
+  let cert: X509Certificate;
   try {
-    if (typeof input.signature !== 'string' || !BASE64URL_64_BYTES_RE.test(input.signature)) {
+    cert = new X509Certificate(certPem);
+  } catch {
+    throw new Error('Invalid X.509 certificate');
+  }
+  const der = cert.publicKey.export({ type: 'spki', format: 'der' });
+  return `sha256:${createHash('sha256').update(der).digest('base64url')}`;
+}
+
+export function verifySpkiFingerprint(certPem: string | Buffer, expected: string): boolean {
+  try {
+    if (!isCanonicalSpkiFingerprint(expected)) {
       return false;
     }
-    const sigBytes = Buffer.from(input.signature, 'base64url');
-    if (sigBytes.length !== 64 || sigBytes.toString('base64url') !== input.signature) {
-      return false;
-    }
-    const canonical = canonicalRequestString(input);
-    const key = publicKeyFromJwk(input.publicKey);
-    return verify(
-      'sha256',
-      Buffer.from(canonical, 'utf8'),
-      { key, dsaEncoding: 'ieee-p1363' },
-      sigBytes,
-    );
+    const actual = computeSpkiFingerprint(certPem);
+    return timingSafeStringEqual(actual, expected);
   } catch {
     return false;
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* DPoP header                                                         */
-/* ------------------------------------------------------------------ */
+/* ---------- Device keys (Ed25519 / OKP) ---------- */
 
-function assertDpopPart(value: string, field: string): void {
-  if (typeof value !== 'string' || value.length === 0 || value.includes('.') || /\s/.test(value)) {
-    throw new Error(`invalid DPoP ${field}`);
-  }
+export interface DeviceKeyPair {
+  publicJwk: JsonWebKey;
+  privateJwk: JsonWebKey;
 }
 
-/** `v1.<deviceId>.<timestampMs>.<nonce>.<signature>` */
-export function buildDpopHeader(input: {
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
-  signature: string;
-}): string {
-  assertDpopPart(input.deviceId, 'deviceId');
-  if (!Number.isSafeInteger(input.timestampMs) || input.timestampMs < 0) {
-    throw new Error('invalid DPoP timestampMs');
-  }
-  assertDpopPart(input.nonce, 'nonce');
-  assertDpopPart(input.signature, 'signature');
-  return `v1.${input.deviceId}.${input.timestampMs}.${input.nonce}.${input.signature}`;
-}
-
-/** Parse a DPoP header. Returns `null` on any malformed input (fail closed). */
-export function parseDpopHeader(header: string): {
-  version: 'v1';
-  deviceId: string;
-  timestampMs: number;
-  nonce: string;
-  signature: string;
-} | null {
-  if (typeof header !== 'string' || header.length === 0 || /\s/.test(header)) {
-    return null;
-  }
-  const parts = header.split('.');
-  if (parts.length !== 5) {
-    return null;
-  }
-  const version = parts[0];
-  const deviceId = parts[1];
-  const timestampPart = parts[2];
-  const nonce = parts[3];
-  const signature = parts[4];
-
-  if (version !== 'v1' || !deviceId || !timestampPart || !nonce || !signature) {
-    return null;
-  }
-  if (!DECIMAL_NON_NEG_INT_RE.test(timestampPart)) {
-    return null;
-  }
-  const timestampMs = Number(timestampPart);
-  if (!Number.isSafeInteger(timestampMs) || timestampMs < 0) {
-    return null;
-  }
-  return { version: 'v1', deviceId, timestampMs, nonce, signature };
-}
-
-/* ------------------------------------------------------------------ */
-/* Self-signed X.509 ECDSA P-256 TLS material (pure Node)              */
-/* ------------------------------------------------------------------ */
-
-const OID_COMMON_NAME = '2.5.4.3';
-const OID_ECDSA_WITH_SHA256 = '1.2.840.10045.4.3.2';
-const OID_SUBJECT_ALT_NAME = '2.5.29.17';
-const OID_BASIC_CONSTRAINTS = '2.5.29.19';
-const OID_EXT_KEY_USAGE = '2.5.29.37';
-const OID_SERVER_AUTH = '1.3.6.1.5.5.7.3.1';
-
-function derLength(len: number): Buffer {
-  if (len < 0x80) {
-    return Buffer.from([len]);
-  }
-  const bytes: number[] = [];
-  let value = len;
-  while (value > 0) {
-    bytes.unshift(value & 0xff);
-    value = Math.floor(value / 256);
-  }
-  return Buffer.from([0x80 | bytes.length, ...bytes]);
-}
-
-function derTag(tag: number, content: Buffer): Buffer {
-  return Buffer.concat([Buffer.from([tag]), derLength(content.length), content]);
-}
-
-function derSequence(children: Buffer[]): Buffer {
-  return derTag(0x30, Buffer.concat(children));
-}
-
-function derSet(children: Buffer[]): Buffer {
-  return derTag(0x31, Buffer.concat(children));
-}
-
-function derBoolean(value: boolean): Buffer {
-  return derTag(0x01, Buffer.from([value ? 0xff : 0x00]));
-}
-
-function derInteger(value: number | Buffer): Buffer {
-  let bytes: Buffer;
-  if (typeof value === 'number') {
-    if (value === 0) {
-      bytes = Buffer.from([0]);
-    } else {
-      const arr: number[] = [];
-      let v = value;
-      while (v > 0) {
-        arr.unshift(v & 0xff);
-        v = Math.floor(v / 256);
-      }
-      bytes = Buffer.from(arr);
+export function normalizePublicJwk(input: string | JsonWebKey): JsonWebKey {
+  let jwk: Record<string, unknown>;
+  if (typeof input === 'string') {
+    if (input.length === 0 || input.length > MAX_JWK_JSON_LENGTH) {
+      throw new Error('Invalid public JWK');
     }
+    jwk = parseJsonObjectSafe(input, 'Invalid public JWK');
+  } else if (isPlainRecord(input)) {
+    jwk = input;
   } else {
-    bytes = Buffer.from(value);
+    throw new Error('Invalid public JWK');
   }
-  let start = 0;
-  while (start < bytes.length - 1 && bytes[start] === 0) {
-    start += 1;
+
+  if (Object.prototype.hasOwnProperty.call(jwk, 'd') && jwk.d !== undefined) {
+    throw new Error('Private key material forbidden in public JWK');
   }
-  bytes = bytes.subarray(start);
-  if (bytes.length === 0) {
-    bytes = Buffer.from([0]);
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519') {
+    throw new Error('Only Ed25519 OKP keys allowed');
   }
-  if ((bytes[0] as number) & 0x80) {
-    bytes = Buffer.concat([Buffer.from([0]), bytes]);
+  if (
+    Object.prototype.hasOwnProperty.call(jwk, 'alg') &&
+    jwk.alg !== undefined &&
+    jwk.alg !== 'EdDSA'
+  ) {
+    throw new Error('Only EdDSA algorithm allowed');
   }
-  return derTag(0x02, bytes);
+  if (
+    typeof jwk.x !== 'string' ||
+    jwk.x.length !== 43 ||
+    decodeCanonicalBase64Url(jwk.x, 32) === null
+  ) {
+    throw new Error('Invalid Ed25519 public key x');
+  }
+
+  return { kty: 'OKP', crv: 'Ed25519', x: jwk.x };
 }
 
-function base128(value: number): Buffer {
-  const out: number[] = [value & 0x7f];
-  let v = value >>> 7;
-  while (v > 0) {
-    out.unshift((v & 0x7f) | 0x80);
-    v = v >>> 7;
+export function importPublicJwk(jwk: string | JsonWebKey): KeyObject {
+  const normalized = normalizePublicJwk(jwk);
+  try {
+    return createPublicKey({ key: normalized as unknown as JsonWebKey, format: 'jwk' });
+  } catch {
+    throw new Error('Invalid Ed25519 public key');
   }
-  return Buffer.from(out);
 }
 
-function derOid(oid: string): Buffer {
-  const parts = oid.split('.').map(Number);
-  const first = parts[0]! * 40 + parts[1]!;
-  const rest = parts.slice(2);
-  const bytes: number[] = [first];
-  for (const part of rest) {
-    bytes.push(...base128(part));
-  }
-  return derTag(0x06, Buffer.from(bytes));
+export function generateDeviceKeyPair(): DeviceKeyPair {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicJwk = normalizePublicJwk(publicKey.export({ format: 'jwk' }) as JsonWebKey);
+  const privateJwk = privateKey.export({ format: 'jwk' }) as JsonWebKey;
+  return { publicJwk, privateJwk };
 }
 
-function derUtf8String(value: string): Buffer {
-  return derTag(0x0c, Buffer.from(value, 'utf8'));
+/* ---------- DPoP-style request signing ---------- */
+
+export interface DpopProofInput {
+  privateJwk: JsonWebKey;
+  publicJwk: JsonWebKey;
+  /** HTTP method, e.g. GET / POST */
+  htm: string;
+  /** Request pathname only, e.g. /ws or /api/summary */
+  htu: string;
+  /** Raw bearer token being bound to the proof */
+  accessToken: string;
+  iat?: number;
+  jti?: string;
 }
 
-function derName(commonName: string): Buffer {
-  const atv = derSequence([derOid(OID_COMMON_NAME), derUtf8String(commonName)]);
-  const rdn = derSet([atv]);
-  return derSequence([rdn]);
+export interface DpopVerifyInput {
+  proof: string;
+  publicJwk: string | JsonWebKey;
+  htm: string;
+  htu: string;
+  accessToken: string;
+  now?: number;
+  maxSkewMs?: number;
+  replayCache?: DpopReplayCache;
 }
 
-function derTime(date: Date): Buffer {
-  const year = date.getUTCFullYear();
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(date.getUTCDate()).padStart(2, '0');
-  const hh = String(date.getUTCHours()).padStart(2, '0');
-  const mi = String(date.getUTCMinutes()).padStart(2, '0');
-  const ss = String(date.getUTCSeconds()).padStart(2, '0');
-  if (year >= 1950 && year < 2050) {
-    const yy = String(year % 100).padStart(2, '0');
-    return derTag(0x17, Buffer.from(`${yy}${mm}${dd}${hh}${mi}${ss}Z`, 'ascii'));
-  }
-  const yyyy = String(year).padStart(4, '0');
-  return derTag(0x18, Buffer.from(`${yyyy}${mm}${dd}${hh}${mi}${ss}Z`, 'ascii'));
+export type DpopVerifyResult =
+  | { ok: true; jti: string; iat: number }
+  | { ok: false; reason: string };
+
+export interface DpopReplayCache {
+  /** Returns true if jti is fresh (and records it), false if replayed. */
+  checkAndRemember(jti: string, expiresAt: number): boolean;
 }
 
-function ipAddressToBytes(ip: string): Buffer {
-  if (ip.includes(':')) {
-    return ipv6ToBytes(ip);
-  }
-  return ipv4ToBytes(ip);
+function b64urlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 }
 
-function ipv4ToBytes(ip: string): Buffer {
-  const parts = ip.split('.');
-  if (parts.length !== 4) {
-    throw new Error(`invalid IPv4 address: ${ip}`);
-  }
-  const out = Buffer.alloc(4);
-  for (let i = 0; i < 4; i += 1) {
-    const part = parts[i]!;
-    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) {
-      throw new Error(`invalid IPv4 address: ${ip}`);
-    }
-    const value = Number(part);
-    if (value < 0 || value > 255) {
-      throw new Error(`invalid IPv4 address: ${ip}`);
-    }
-    out[i] = value;
-  }
-  return out;
+function accessTokenHash(accessToken: string): string {
+  return createHash('sha256').update(accessToken, 'utf8').digest('base64url');
 }
 
-function parseHexGroup(group: string): number {
-  if (!/^[0-9a-f]{1,4}$/i.test(group)) {
-    throw new Error(`invalid IPv6 group: ${group}`);
+function importPrivateEd25519Jwk(privateJwk: JsonWebKey): KeyObject {
+  if (!isPlainRecord(privateJwk)) {
+    throw new Error('Invalid private JWK');
   }
-  return parseInt(group, 16);
+  if (
+    privateJwk.kty !== 'OKP' ||
+    privateJwk.crv !== 'Ed25519' ||
+    typeof privateJwk.d !== 'string' ||
+    privateJwk.d.length !== 43 ||
+    decodeCanonicalBase64Url(privateJwk.d, 32) === null
+  ) {
+    throw new Error('Only Ed25519 OKP private keys allowed');
+  }
+  const cleanKey: JsonWebKey = {
+    kty: 'OKP',
+    crv: 'Ed25519',
+    d: privateJwk.d,
+    ...(typeof privateJwk.x === 'string' &&
+    privateJwk.x.length === 43 &&
+    decodeCanonicalBase64Url(privateJwk.x, 32) !== null
+      ? { x: privateJwk.x }
+      : {}),
+  };
+  try {
+    return createPrivateKey({ key: cleanKey, format: 'jwk' });
+  } catch {
+    throw new Error('Invalid Ed25519 private key');
+  }
 }
 
-function ipv6GroupList(str: string, allowEmbeddedIpv4: boolean): number[] {
-  if (str === '') {
-    return [];
+export function signDpopProof(input: DpopProofInput): string {
+  if (!input || typeof input !== 'object') {
+    throw new Error('Invalid DPoP proof input');
   }
-  const parts = str.split(':');
-  const out: number[] = [];
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i]!;
-    if (part.includes('.')) {
-      if (!allowEmbeddedIpv4 || i !== parts.length - 1) {
-        throw new Error('invalid IPv6: embedded IPv4 must be last');
+  if (typeof input.htm !== 'string' || !HTTP_METHOD_RE.test(input.htm)) {
+    throw new Error('Invalid htm');
+  }
+  const htu = requireSafeHtu(input.htu);
+  if (typeof input.accessToken !== 'string' || input.accessToken.length === 0) {
+    throw new Error('Invalid accessToken');
+  }
+  const iat = input.iat ?? Date.now();
+  if (typeof iat !== 'number' || !Number.isFinite(iat)) {
+    throw new Error('Invalid iat');
+  }
+  const jti = input.jti ?? randomUUID();
+  if (
+    typeof jti !== 'string' ||
+    jti.length < MIN_JTI_LENGTH ||
+    jti.length > MAX_JTI_LENGTH ||
+    CONTROL_CHAR_RE.test(jti)
+  ) {
+    throw new Error('Invalid jti');
+  }
+
+  const publicJwk = normalizePublicJwk(input.publicJwk);
+  const privateKey = importPrivateEd25519Jwk(input.privateJwk);
+
+  const header = { typ: 'dpop+jwt', alg: 'EdDSA', jwk: publicJwk };
+  const payload = {
+    jti,
+    htm: input.htm.toUpperCase(),
+    htu,
+    iat,
+    ath: accessTokenHash(input.accessToken),
+  };
+  const signingInput = `${b64urlJson(header)}.${b64urlJson(payload)}`;
+  const signature = sign(null, Buffer.from(signingInput, 'ascii'), privateKey).toString(
+    'base64url',
+  );
+  return `${signingInput}.${signature}`;
+}
+
+export function createDpopReplayCache(
+  nowFn: () => number = Date.now,
+  maxEntries: number = DEFAULT_REPLAY_CACHE_MAX_ENTRIES,
+): DpopReplayCache {
+  const limit =
+    Number.isInteger(maxEntries) && maxEntries > 0
+      ? maxEntries
+      : DEFAULT_REPLAY_CACHE_MAX_ENTRIES;
+  const seen = new Map<string, number>();
+
+  return {
+    checkAndRemember(jti: string, expiresAt: number): boolean {
+      if (
+        typeof jti !== 'string' ||
+        jti.length === 0 ||
+        jti.length > MAX_JTI_LENGTH ||
+        typeof expiresAt !== 'number' ||
+        !Number.isFinite(expiresAt)
+      ) {
+        return false;
       }
-      const v4 = ipv4ToBytes(part);
-      out.push((v4[0]! << 8) | v4[1]!, (v4[2]! << 8) | v4[3]!);
-    } else {
-      out.push(parseHexGroup(part));
+      const now = nowFn();
+      for (const [key, exp] of seen) {
+        if (exp <= now) {
+          seen.delete(key);
+        }
+      }
+      if (seen.has(jti)) {
+        return false;
+      }
+      if (expiresAt <= now) {
+        return true;
+      }
+      while (seen.size >= limit) {
+        const oldest = seen.keys().next().value;
+        if (oldest === undefined) break;
+        seen.delete(oldest);
+      }
+      seen.set(jti, expiresAt);
+      return true;
+    },
+  };
+}
+
+export function verifyDpopProof(input: DpopVerifyInput): DpopVerifyResult {
+  try {
+    if (!input || typeof input !== 'object') {
+      return { ok: false, reason: 'malformed' };
     }
-  }
-  return out;
-}
-
-function ipv6ToBytes(ip: string): Buffer {
-  const doubleColon = ip.indexOf('::');
-  let head: string;
-  let tail: string;
-  let compressed = false;
-  if (doubleColon !== -1) {
-    if (ip.indexOf('::', doubleColon + 2) !== -1) {
-      throw new Error(`invalid IPv6 address: ${ip}`);
+    if (
+      typeof input.proof !== 'string' ||
+      input.proof.length === 0 ||
+      input.proof.length > MAX_DPOP_PROOF_LENGTH ||
+      CONTROL_OR_SPACE_RE.test(input.proof)
+    ) {
+      return { ok: false, reason: 'malformed' };
     }
-    head = ip.slice(0, doubleColon);
-    tail = ip.slice(doubleColon + 2);
-    compressed = true;
-  } else {
-    head = ip;
-    tail = '';
+    if (typeof input.htm !== 'string' || !HTTP_METHOD_RE.test(input.htm)) {
+      return { ok: false, reason: 'htm_mismatch' };
+    }
+    if (typeof input.htu !== 'string' || input.htu.length === 0) {
+      return { ok: false, reason: 'htu_mismatch' };
+    }
+    if (typeof input.accessToken !== 'string' || input.accessToken.length === 0) {
+      return { ok: false, reason: 'ath_mismatch' };
+    }
+
+    const parts = input.proof.split('.');
+    if (parts.length !== 3) {
+      return { ok: false, reason: 'malformed' };
+    }
+    const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
+
+    const headerBuf = decodeCanonicalBase64Url(headerB64);
+    const payloadBuf = decodeCanonicalBase64Url(payloadB64);
+    const sigBuf = decodeCanonicalBase64Url(sigB64, 64);
+    if (
+      headerBuf === null ||
+      payloadBuf === null ||
+      sigBuf === null ||
+      headerBuf.length > MAX_DPOP_SEGMENT_BYTES ||
+      payloadBuf.length > MAX_DPOP_SEGMENT_BYTES
+    ) {
+      return { ok: false, reason: 'malformed' };
+    }
+
+    const header = parseJsonObjectSafe(headerBuf.toString('utf8'), 'malformed header');
+    const payload = parseJsonObjectSafe(payloadBuf.toString('utf8'), 'malformed payload');
+
+    if (header.typ !== 'dpop+jwt' || header.alg !== 'EdDSA') {
+      return { ok: false, reason: 'bad_header' };
+    }
+    if (!isPlainRecord(header.jwk)) {
+      return { ok: false, reason: 'bad_header' };
+    }
+
+    let headerJwk: JsonWebKey;
+    try {
+      headerJwk = normalizePublicJwk(header.jwk as JsonWebKey);
+    } catch {
+      return { ok: false, reason: 'bad_header' };
+    }
+
+    let storedJwk: JsonWebKey;
+    try {
+      storedJwk = normalizePublicJwk(input.publicJwk);
+    } catch {
+      return { ok: false, reason: 'bad_public_key' };
+    }
+
+    const headerKey = importPublicJwk(headerJwk);
+    const storedKey = importPublicJwk(storedJwk);
+    const headerDer = Buffer.from(headerKey.export({ type: 'spki', format: 'der' }));
+    const storedDer = Buffer.from(storedKey.export({ type: 'spki', format: 'der' }));
+    if (headerDer.length !== storedDer.length || !timingSafeEqual(headerDer, storedDer)) {
+      return { ok: false, reason: 'key_mismatch' };
+    }
+
+    const valid = verify(
+      null,
+      Buffer.from(`${headerB64}.${payloadB64}`, 'ascii'),
+      storedKey,
+      sigBuf,
+    );
+    if (!valid) {
+      return { ok: false, reason: 'bad_signature' };
+    }
+
+    if (
+      typeof payload.htm !== 'string' ||
+      !HTTP_METHOD_RE.test(payload.htm) ||
+      payload.htm.toUpperCase() !== input.htm.toUpperCase()
+    ) {
+      return { ok: false, reason: 'htm_mismatch' };
+    }
+    if (typeof payload.htu !== 'string' || payload.htu !== input.htu) {
+      return { ok: false, reason: 'htu_mismatch' };
+    }
+    if (
+      typeof payload.ath !== 'string' ||
+      !timingSafeStringEqual(payload.ath, accessTokenHash(input.accessToken))
+    ) {
+      return { ok: false, reason: 'ath_mismatch' };
+    }
+    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) {
+      return { ok: false, reason: 'bad_iat' };
+    }
+    if (
+      typeof payload.jti !== 'string' ||
+      payload.jti.length < MIN_JTI_LENGTH ||
+      payload.jti.length > MAX_JTI_LENGTH ||
+      CONTROL_CHAR_RE.test(payload.jti)
+    ) {
+      return { ok: false, reason: 'bad_jti' };
+    }
+
+    const now = input.now ?? Date.now();
+    const maxSkew = input.maxSkewMs ?? DEFAULT_MAX_SKEW_MS;
+    if (!Number.isFinite(now) || !Number.isFinite(maxSkew) || maxSkew < 0) {
+      return { ok: false, reason: 'bad_iat' };
+    }
+    if (Math.abs(now - payload.iat) > maxSkew) {
+      return { ok: false, reason: 'expired' };
+    }
+    if (
+      input.replayCache &&
+      !input.replayCache.checkAndRemember(payload.jti, payload.iat + maxSkew + 1)
+    ) {
+      return { ok: false, reason: 'replay' };
+    }
+    return { ok: true, jti: payload.jti, iat: payload.iat };
+  } catch {
+    return { ok: false, reason: 'malformed' };
   }
-
-  const headGroups = ipv6GroupList(head, !compressed);
-  const tailGroups = compressed ? ipv6GroupList(tail, true) : [];
-  const total = headGroups.length + tailGroups.length;
-
-  if (!compressed && total !== 8) {
-    throw new Error(`invalid IPv6 address: ${ip}`);
-  }
-  if (compressed && total >= 8) {
-    throw new Error(`invalid IPv6 address: ${ip}`);
-  }
-
-  const middle = compressed ? 8 - total : 0;
-  const groups = [...headGroups, ...new Array<number>(middle).fill(0), ...tailGroups];
-  if (groups.length !== 8) {
-    throw new Error(`invalid IPv6 address: ${ip}`);
-  }
-
-  const bytes = Buffer.alloc(16);
-  groups.forEach((group, i) => {
-    bytes.writeUInt16BE(group & 0xffff, i * 2);
-  });
-  return bytes;
-}
-
-function derGeneralNameDns(name: string): Buffer {
-  if (typeof name !== 'string' || !ASCII_DNS_RE.test(name)) {
-    throw new Error(`invalid DNS SAN entry: ${name}`);
-  }
-  // [2] IMPLICIT IA5String
-  return derTag(0x82, Buffer.from(name, 'ascii'));
-}
-
-function derGeneralNameIp(ip: string): Buffer {
-  // [7] IMPLICIT OCTET STRING
-  return derTag(0x87, ipAddressToBytes(ip));
-}
-
-function derExtension(oid: string, valueDer: Buffer, critical = false): Buffer {
-  const children = [derOid(oid)];
-  if (critical) {
-    children.push(derBoolean(true));
-  }
-  children.push(derTag(0x04, valueDer));
-  return derSequence(children);
-}
-
-function derBasicConstraints(isCa: boolean): Buffer {
-  const value = isCa ? derSequence([derBoolean(true)]) : derSequence([]);
-  return derExtension(OID_BASIC_CONSTRAINTS, value, true);
-}
-
-function derExtKeyUsageServerAuth(): Buffer {
-  return derExtension(OID_EXT_KEY_USAGE, derSequence([derOid(OID_SERVER_AUTH)]), false);
-}
-
-function derSubjectAltName(dnsNames: string[], ipAddresses: string[]): Buffer {
-  const names: Buffer[] = [];
-  for (const name of dnsNames) {
-    names.push(derGeneralNameDns(name));
-  }
-  for (const ip of ipAddresses) {
-    names.push(derGeneralNameIp(ip));
-  }
-  return derExtension(OID_SUBJECT_ALT_NAME, derSequence(names), false);
-}
-
-function toPem(der: Buffer, label: string): string {
-  const base64 = der.toString('base64');
-  const lines = base64.match(/.{1,64}/g) ?? [];
-  return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----\n`;
-}
-
-/**
- * Generate a self-signed ECDSA P-256 TLS certificate + private key entirely in
- * Node (no openssl subprocess). The certificate carries a CN, optional SAN DNS
- * and IP entries, and a validity window, and is accepted by
- * `tls.createSecureContext` and `X509Certificate`.
- */
-export function generateTlsMaterial(input: {
-  commonName: string;
-  dnsNames?: string[];
-  ipAddresses?: string[];
-  validDays?: number;
-}): { certPem: string; keyPem: string; spkiFp: string } {
-  const commonName = input.commonName;
-  if (typeof commonName !== 'string' || commonName.length === 0) {
-    throw new Error('commonName must be a non-empty string');
-  }
-  const dnsNames = input.dnsNames ?? [];
-  const ipAddresses = input.ipAddresses ?? [];
-  const validDays = input.validDays ?? 365;
-  if (!Number.isFinite(validDays) || validDays <= 0) {
-    throw new Error('validDays must be a positive number');
-  }
-
-  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const spkiDer = publicKey.export({ format: 'der', type: 'spki' }) as Buffer;
-
-  const serialBytes = randomBytes(16);
-  if (serialBytes.every((byte) => byte === 0)) {
-    serialBytes[serialBytes.length - 1] = 1;
-  }
-
-  const signatureAlgorithm = derSequence([derOid(OID_ECDSA_WITH_SHA256)]);
-
-  const now = Date.now();
-  const notBefore = new Date(now - 60_000);
-  const notAfter = new Date(now + validDays * 24 * 60 * 60 * 1000);
-
-  const version = derTag(0xa0, derInteger(2)); // [0] EXPLICIT, v3
-  const serial = derInteger(serialBytes);
-  const issuer = derName(commonName);
-  const validity = derSequence([derTime(notBefore), derTime(notAfter)]);
-  const subject = derName(commonName);
-
-  const extList: Buffer[] = [derBasicConstraints(false), derExtKeyUsageServerAuth()];
-  if (dnsNames.length > 0 || ipAddresses.length > 0) {
-    extList.push(derSubjectAltName(dnsNames, ipAddresses));
-  }
-  const extensions = derTag(0xa3, derSequence(extList)); // [3] EXPLICIT
-
-  const tbsCertificate = derSequence([
-    version,
-    serial,
-    signatureAlgorithm,
-    issuer,
-    validity,
-    subject,
-    spkiDer,
-    extensions,
-  ]);
-
-  const signature = sign('sha256', tbsCertificate, {
-    key: privateKey,
-    dsaEncoding: 'der',
-  });
-  const signatureValue = derTag(0x03, Buffer.concat([Buffer.from([0]), signature]));
-
-  const certDer = derSequence([tbsCertificate, signatureAlgorithm, signatureValue]);
-
-  const certPem = toPem(certDer, 'CERTIFICATE');
-  const keyPem = privateKey.export({ format: 'pem', type: 'pkcs8' }) as string;
-
-  return { certPem, keyPem, spkiFp: computeSpkiFingerprint(certPem) };
 }
