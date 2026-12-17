@@ -1,0 +1,4 @@
+<resources>
+  <string name="app_name">Hextrail</string>
+  <string name="hextrail_widget_description">Read-only status summary for local coding agents</string>
+</resources>
