@@ -26,13 +26,13 @@ Screenshots use demo data from a local, temporary database. The agent monitor pr
 | --- | --- |
 | [![Overview](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Trace waterfall](docs/screenshots/traces.png)](docs/screenshots/traces.png) |
 
-| Skills Hub | Mobile Stats home (read-only monitor) |
+| Skills Hub | Add new skill |
 | --- | --- |
-| [![Skills Hub](docs/screenshots/skills.png)](docs/screenshots/skills.png) | [![Mobile Stats home](docs/screenshots/mobile-stats.png)](docs/screenshots/mobile-stats.png) |
+| [![Skills Hub](docs/screenshots/skills.png)](docs/screenshots/skills.png) | [![Add new skill](docs/screenshots/add-skill.png)](docs/screenshots/add-skill.png) |
 
-| Agent monitor (read-only phone + widget stats preview) |
-| --- |
-| [![Agent monitor](docs/screenshots/agent-widget.png)](docs/screenshots/agent-widget.png) |
+| Mobile Stats home (read-only monitor) | Agent monitor (read-only phone + widget stats preview) |
+| --- | --- |
+| [![Mobile Stats home](docs/screenshots/mobile-stats.png)](docs/screenshots/mobile-stats.png) | [![Agent monitor](docs/screenshots/agent-widget.png)](docs/screenshots/agent-widget.png) |
 
 The mobile Stats home preview shows the read-only Today / 7d / 30d stats view (`GET /api/stats?days=1..30`, full-scope bearer + DPoP); the agent monitor preview shows the read-only phone thread list and home-screen widget mockups with today's spend/token/cache aggregates (`GET /api/summary`). No approve/reject controls, prompt inputs, or remote command actions exist anywhere on the phone or widgets.
 
@@ -63,6 +63,7 @@ Useful CLI subcommands:
 hextrail stats                 # Summarize traces, tokens, USD cost, providers & models
 hextrail stats --days 7        # Filter stats to the last 7 days
 hextrail skills                # Scan local AI provider skills & check content drift
+hextrail skills add <source>   # Install local SKILL.md, folder, or git repo across providers
 hextrail sync                  # Trigger local session sync on a running server
 ```
 
