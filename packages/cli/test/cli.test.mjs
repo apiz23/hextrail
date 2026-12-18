@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI_ROOT = resolve(HERE, "..");
@@ -24,8 +32,12 @@ test("--help prints subcommands and options", () => {
   assert.match(out, /hextrail \[start\]/);
   assert.match(out, /hextrail stats/);
   assert.match(out, /hextrail skills/);
+  assert.match(out, /hextrail skills add <source>/);
   assert.match(out, /hextrail sync/);
   assert.match(out, /--password/);
+  assert.match(out, /--to <providers>/);
+  assert.match(out, /--overwrite/);
+  assert.match(out, /--dry-run/);
 });
 
 test("--version prints CLI version", () => {
@@ -422,3 +434,338 @@ test("stats --json reports cost, tokens, budget, top model/provider, and sync fr
 function roundTo4(value) {
   return Math.round(value * 10_000) / 10_000;
 }
+
+function makeIsolatedEnv(tempHome) {
+  return {
+    ...process.env,
+    HOME: tempHome,
+    USERPROFILE: tempHome,
+  };
+}
+
+function runCliCaptureFailure(args, options = {}) {
+  try {
+    runCli(args, options);
+    assert.fail(`Expected command to fail: ${args.join(" ")}`);
+  } catch (err) {
+    return {
+      status: err.status,
+      stdout: String(err.stdout ?? ""),
+      stderr: String(err.stderr ?? ""),
+    };
+  }
+}
+
+test("skills list preserves existing skills scan output", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-skills-list-home-"));
+  const tempCwd = mkdtempSync(join(tmpdir(), "hextrail-cli-skills-list-cwd-"));
+  try {
+    const claudeSkillDir = join(tempHome, ".claude", "skills", "alpha-skill");
+    mkdirSync(claudeSkillDir, { recursive: true });
+    writeFileSync(
+      join(claudeSkillDir, "SKILL.md"),
+      "---\nname: alpha-skill\n---\nAlpha instructions.\n",
+      "utf8",
+    );
+
+    const outDefault = runCli(["skills"], {
+      cwd: tempCwd,
+      env: makeIsolatedEnv(tempHome),
+    });
+    const outList = runCli(["skills", "list"], {
+      cwd: tempCwd,
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.equal(outList, outDefault);
+    assert.match(outList, /alpha-skill/);
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempCwd, { recursive: true, force: true });
+  }
+});
+
+test("skills add installs a local skill directory with companion files to default agents and --to agents,claude", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-add-dir-home-"));
+  const tempSrc = mkdtempSync(join(tmpdir(), "hextrail-cli-add-dir-src-"));
+  try {
+    const skillSrc = join(tempSrc, "my-helper");
+    mkdirSync(join(skillSrc, "scripts"), { recursive: true });
+    mkdirSync(join(skillSrc, ".git"), { recursive: true });
+    mkdirSync(join(skillSrc, "node_modules", "pkg"), { recursive: true });
+    writeFileSync(
+      join(skillSrc, "SKILL.md"),
+      "---\nname: my-helper\ndescription: Helper skill\n---\nUse helper.sh.\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(skillSrc, "scripts", "helper.sh"),
+      "#!/usr/bin/env sh\necho ok\n",
+      "utf8",
+    );
+    writeFileSync(join(skillSrc, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(join(skillSrc, "node_modules", "pkg", "index.js"), "module.exports = 1;\n", "utf8");
+    const outsideFile = join(tempSrc, "secret.txt");
+    writeFileSync(outsideFile, "secret", "utf8");
+    symlinkSync(outsideFile, join(skillSrc, "escape-link.txt"));
+
+    const outDefault = runCli(["skills", "add", skillSrc], {
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.match(outDefault, /my-helper\s+agents\s+installed/);
+
+    const agentsInstalled = join(tempHome, ".agents", "skills", "my-helper");
+    assert.equal(existsSync(join(agentsInstalled, "SKILL.md")), true);
+    assert.equal(
+      readFileSync(join(agentsInstalled, "scripts", "helper.sh"), "utf8"),
+      "#!/usr/bin/env sh\necho ok\n",
+    );
+    assert.equal(existsSync(join(agentsInstalled, ".git")), false);
+    assert.equal(existsSync(join(agentsInstalled, "node_modules")), false);
+    assert.equal(existsSync(join(agentsInstalled, "escape-link.txt")), false);
+
+    const outMulti = runCli(["skills", "add", skillSrc, "--to", "agents,claude"], {
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.match(outMulti, /my-helper\s+agents\s+exists/);
+    assert.match(outMulti, /my-helper\s+claude\s+installed/);
+
+    const claudeInstalled = join(tempHome, ".claude", "skills", "my-helper");
+    assert.equal(existsSync(join(claudeInstalled, "SKILL.md")), true);
+    assert.equal(existsSync(join(claudeInstalled, "scripts", "helper.sh")), true);
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempSrc, { recursive: true, force: true });
+  }
+});
+
+test("skills add installs selected skills from a multi-skill directory via --skill and rejects unknown --skill", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-add-multi-home-"));
+  const tempSrc = mkdtempSync(join(tmpdir(), "hextrail-cli-add-multi-src-"));
+  try {
+    const skillsRoot = join(tempSrc, "skills");
+    mkdirSync(join(skillsRoot, "first-skill"), { recursive: true });
+    mkdirSync(join(skillsRoot, "second-skill"), { recursive: true });
+    mkdirSync(join(skillsRoot, "third-skill"), { recursive: true });
+
+    writeFileSync(
+      join(skillsRoot, "first-skill", "SKILL.md"),
+      "---\nname: first-skill\n---\nFirst.\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(skillsRoot, "second-skill", "SKILL.md"),
+      "---\nname: Second Display\n---\nSecond.\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(skillsRoot, "third-skill", "SKILL.md"),
+      "---\nname: third-skill\n---\nThird.\n",
+      "utf8",
+    );
+
+    const outsideDir = mkdtempSync(join(tmpdir(), "hextrail-cli-outside-skill-"));
+    try {
+      mkdirSync(outsideDir, { recursive: true });
+      writeFileSync(
+        join(outsideDir, "SKILL.md"),
+        "---\nname: escaped-skill\n---\nEscaped.\n",
+        "utf8",
+      );
+      symlinkSync(outsideDir, join(skillsRoot, "escaped-skill"));
+
+      const out = runCli(
+        ["skills", "add", tempSrc, "--skill", "first-skill,Second Display"],
+        { env: makeIsolatedEnv(tempHome) },
+      );
+      assert.match(out, /first-skill\s+agents\s+installed/);
+      assert.match(out, /second-skill\s+agents\s+installed/);
+      assert.equal(existsSync(join(tempHome, ".agents", "skills", "first-skill", "SKILL.md")), true);
+      assert.equal(existsSync(join(tempHome, ".agents", "skills", "second-skill", "SKILL.md")), true);
+      assert.equal(existsSync(join(tempHome, ".agents", "skills", "third-skill")), false);
+      assert.equal(existsSync(join(tempHome, ".agents", "skills", "escaped-skill")), false);
+
+      const fail = runCliCaptureFailure(
+        ["skills", "add", tempSrc, "--skill", "does-not-exist"],
+        { env: makeIsolatedEnv(tempHome) },
+      );
+      assert.equal(fail.status, 1);
+      assert.match(fail.stderr, /not found/i);
+      assert.match(fail.stderr, /first-skill/);
+      assert.match(fail.stderr, /second-skill/);
+      assert.match(fail.stderr, /third-skill/);
+      assert.doesNotMatch(fail.stderr, /escaped-skill/);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempSrc, { recursive: true, force: true });
+  }
+});
+
+test("skills add installs a standalone SKILL.md file with --name and validates --name", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-add-file-home-"));
+  const tempSrc = mkdtempSync(join(tmpdir(), "hextrail-cli-add-file-src-"));
+  try {
+    const skillFile = join(tempSrc, "SKILL.md");
+    writeFileSync(
+      skillFile,
+      "---\nname: original-name\n---\nStandalone skill content.\n",
+      "utf8",
+    );
+    writeFileSync(join(tempSrc, "unrelated.txt"), "should not be copied", "utf8");
+
+    const out = runCli(
+      ["skills", "add", skillFile, "--name", "custom-slug", "--to", "codex"],
+      { env: makeIsolatedEnv(tempHome) },
+    );
+    assert.match(out, /custom-slug\s+codex\s+installed/);
+
+    const installedDir = join(tempHome, ".codex", "skills", "custom-slug");
+    assert.equal(
+      readFileSync(join(installedDir, "SKILL.md"), "utf8"),
+      "---\nname: original-name\n---\nStandalone skill content.\n",
+    );
+    assert.equal(existsSync(join(installedDir, "unrelated.txt")), false);
+
+    const invalidFail = runCliCaptureFailure(
+      ["skills", "add", skillFile, "--name", "../bad-slug"],
+      { env: makeIsolatedEnv(tempHome) },
+    );
+    assert.equal(invalidFail.status, 1);
+    assert.match(invalidFail.stderr, /Invalid --name/);
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempSrc, { recursive: true, force: true });
+  }
+});
+
+test("skills add --dry-run makes no filesystem writes", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-dryrun-home-"));
+  const tempSrc = mkdtempSync(join(tmpdir(), "hextrail-cli-dryrun-src-"));
+  try {
+    const skillSrc = join(tempSrc, "dry-skill");
+    mkdirSync(skillSrc, { recursive: true });
+    writeFileSync(join(skillSrc, "SKILL.md"), "---\nname: dry-skill\n---\nDry.\n", "utf8");
+
+    const out = runCli(["skills", "add", skillSrc, "--dry-run", "--to", "agents,cursor"], {
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.match(out, /Dry run: no files were modified/);
+    assert.match(out, /dry-skill\s+agents\s+would-install/);
+    assert.match(out, /dry-skill\s+cursor\s+would-install/);
+    assert.equal(existsSync(join(tempHome, ".agents")), false);
+    assert.equal(existsSync(join(tempHome, ".cursor")), false);
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempSrc, { recursive: true, force: true });
+  }
+});
+
+test("skills add skips existing by default, overwrites with --overwrite, and refuses --overwrite on non-skill dir or symlink", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-overwrite-home-"));
+  const tempSrc = mkdtempSync(join(tmpdir(), "hextrail-cli-overwrite-src-"));
+  try {
+    const skillSrc = join(tempSrc, "updatable");
+    mkdirSync(skillSrc, { recursive: true });
+    writeFileSync(join(skillSrc, "SKILL.md"), "---\nname: updatable\n---\nVersion 1\n", "utf8");
+
+    runCli(["skills", "add", skillSrc], { env: makeIsolatedEnv(tempHome) });
+
+    // Update source to Version 2
+    writeFileSync(join(skillSrc, "SKILL.md"), "---\nname: updatable\n---\nVersion 2\n", "utf8");
+
+    const skipOut = runCli(["skills", "add", skillSrc], {
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.match(skipOut, /updatable\s+agents\s+exists/);
+    const installedSkillMd = join(tempHome, ".agents", "skills", "updatable", "SKILL.md");
+    assert.match(readFileSync(installedSkillMd, "utf8"), /Version 1/);
+
+    const overwriteOut = runCli(["skills", "add", skillSrc, "--overwrite"], {
+      env: makeIsolatedEnv(tempHome),
+    });
+    assert.match(overwriteOut, /updatable\s+agents\s+overwritten/);
+    assert.match(readFileSync(installedSkillMd, "utf8"), /Version 2/);
+
+    // Non-skill directory in target (missing SKILL.md) must not be overwritten
+    const nonSkillTarget = join(tempHome, ".claude", "skills", "updatable");
+    mkdirSync(nonSkillTarget, { recursive: true });
+    writeFileSync(join(nonSkillTarget, "notes.txt"), "keep me safe", "utf8");
+
+    const failNonSkill = runCliCaptureFailure(
+      ["skills", "add", skillSrc, "--to", "claude", "--overwrite"],
+      { env: makeIsolatedEnv(tempHome) },
+    );
+    assert.equal(failNonSkill.status, 1);
+    assert.match(failNonSkill.stderr, /does not directly contain SKILL\.md/i);
+    assert.equal(readFileSync(join(nonSkillTarget, "notes.txt"), "utf8"), "keep me safe");
+
+    // Symlinked target skill directory must be rejected
+    const symlinkTargetRoot = join(tempHome, ".cursor", "skills");
+    mkdirSync(symlinkTargetRoot, { recursive: true });
+    const symlinkSkillTarget = join(symlinkTargetRoot, "updatable");
+    symlinkSync(skillSrc, symlinkSkillTarget);
+
+    const failSymlink = runCliCaptureFailure(
+      ["skills", "add", skillSrc, "--to", "cursor", "--overwrite"],
+      { env: makeIsolatedEnv(tempHome) },
+    );
+    assert.equal(failSymlink.status, 1);
+    assert.match(failSymlink.stderr, /symbolic link/i);
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempSrc, { recursive: true, force: true });
+  }
+});
+
+test("skills add clones and installs skills from a local git repository via file:// URL", () => {
+  const tempHome = mkdtempSync(join(tmpdir(), "hextrail-cli-git-home-"));
+  const tempRepo = mkdtempSync(join(tmpdir(), "hextrail-cli-git-repo-"));
+  try {
+    mkdirSync(join(tempRepo, "skills", "git-skill"), { recursive: true });
+    writeFileSync(
+      join(tempRepo, "skills", "git-skill", "SKILL.md"),
+      "---\nname: git-skill\ndescription: From git\n---\nGit skill instructions.\n",
+      "utf8",
+    );
+    writeFileSync(join(tempRepo, "README.md"), "# Skill Repo\n", "utf8");
+
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    execFileSync("git", ["init"], { cwd: tempRepo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["add", "."], { cwd: tempRepo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tempRepo, env: gitEnv, stdio: "ignore" });
+
+    // Pre-create ~/.claude and ~/.opencode so --to all targets detected providers
+    mkdirSync(join(tempHome, ".claude"), { recursive: true });
+    mkdirSync(join(tempHome, ".config", "opencode"), { recursive: true });
+
+    const repoUrl = pathToFileURL(tempRepo).href;
+    const out = runCli(["skills", "add", repoUrl, "--to", "all"], {
+      env: makeIsolatedEnv(tempHome),
+    });
+
+    assert.match(out, /git-skill\s+claude\s+installed/);
+    assert.match(out, /git-skill\s+opencode\s+installed/);
+    assert.equal(
+      readFileSync(join(tempHome, ".claude", "skills", "git-skill", "SKILL.md"), "utf8"),
+      "---\nname: git-skill\ndescription: From git\n---\nGit skill instructions.\n",
+    );
+    assert.equal(
+      readFileSync(
+        join(tempHome, ".config", "opencode", "skills", "git-skill", "SKILL.md"),
+        "utf8",
+      ),
+      "---\nname: git-skill\ndescription: From git\n---\nGit skill instructions.\n",
+    );
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+    rmSync(tempRepo, { recursive: true, force: true });
+  }
+});

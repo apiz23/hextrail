@@ -5,6 +5,7 @@ import {
   Activity,
   BarChart3,
   GitCompareArrows,
+  PlusCircle,
   Route,
   Smartphone,
   Terminal,
@@ -63,6 +64,18 @@ const SCREENS: readonly ShowcaseScreen[] = [
       "Scan Claude Code, Codex, Antigravity, Shared Agents, Cursor, OpenCode, and the current repo. Spot content drift and missing placements, compare diffs, and sync non-destructively.",
   },
   {
+    id: "add-skill",
+    label: "Add skill",
+    icon: PlusCircle,
+    url: "127.0.0.1:3737/skills → + Add skill",
+    badge: "Guided · Raw · Upload",
+    image: "/screenshots/add-skill.png",
+    alt: "Hextrail Skills Hub with the Add new skill drawer open, showing Guided form, Raw SKILL.md, and Upload local files tabs, Live Audit token and frontmatter checks, and multi-provider installation checkboxes.",
+    title: "Create or upload a skill once. Install everywhere.",
+    description:
+      "Open Skills Hub (/skills) and click Add skill to author a SKILL.md with guided frontmatter, paste raw markdown, or upload a local skill folder with companion scripts — then install atomically to Shared (~/.agents), Claude Code, Codex, Antigravity, Cursor, or OpenCode. Or use hextrail skills add from your terminal.",
+  },
+  {
     id: "monitor",
     label: "Agent monitor",
     icon: Smartphone,
@@ -96,7 +109,7 @@ export function ProductShowcase() {
     >
       <TabsPrimitive.List
         aria-label="Product screenshots"
-        className="flex w-full flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-card p-1.5 shadow-sm sm:inline-flex sm:w-fit sm:max-w-full sm:flex-nowrap sm:gap-1 sm:rounded-full sm:p-1"
+        className="flex w-full flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-card p-1.5 shadow-sm lg:inline-flex lg:w-fit lg:max-w-full lg:flex-nowrap lg:gap-1 lg:rounded-full lg:p-1"
       >
         {SCREENS.map((screen) => {
           const Icon = screen.icon;

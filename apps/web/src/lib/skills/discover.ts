@@ -13,6 +13,14 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+import {
+  estimateSkillTokens,
+  lintSkillFrontmatter,
+  parseSkillFrontmatter,
+} from "@/lib/skills/format";
+
+export { estimateSkillTokens, lintSkillFrontmatter, parseSkillFrontmatter };
+
 /**
  * Local-first AI provider & skills scanner.
  *
@@ -264,75 +272,6 @@ export function computeSkillContentHash(content: string): string {
   return createHash("sha256")
     .update(normalizeSkillContent(content), "utf8")
     .digest("hex");
-}
-
-export function estimateSkillTokens(content: string): number {
-  return Math.ceil(content.length / 4);
-}
-
-function extractFrontmatterBlock(content: string): string | null {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  return match ? match[1] : null;
-}
-
-function extractFrontmatterField(block: string, field: string): string {
-  const regex = new RegExp(`^${field}:\\s*(.*)$`, "m");
-  const match = regex.exec(block);
-  if (!match) return "";
-  const raw = match[1].trim();
-  if (raw === "|" || raw === ">") {
-    const lines = block.slice(match.index + match[0].length).split(/\r?\n/);
-    const collected: string[] = [];
-    for (const line of lines.slice(1)) {
-      if (/^[ \t]+/.test(line)) {
-        collected.push(line.trim());
-      } else if (line.trim() === "" && collected.length > 0) {
-        collected.push("");
-      } else {
-        break;
-      }
-    }
-    return collected.join(" ").trim();
-  }
-  return raw.replace(/^["']|["']$/g, "").trim();
-}
-
-/** Parses YAML frontmatter (`name`, `description`) from a `SKILL.md` file. */
-export function parseSkillFrontmatter(
-  content: string,
-  fallbackName: string,
-): { name: string; description: string | null } {
-  const block = extractFrontmatterBlock(content);
-  if (!block) return { name: fallbackName, description: null };
-
-  const name = extractFrontmatterField(block, "name") || fallbackName;
-  const desc = extractFrontmatterField(block, "description") || null;
-  return { name, description: desc };
-}
-
-/** Audits `SKILL.md` frontmatter completeness and prompt size. */
-export function lintSkillFrontmatter(
-  content: string,
-  estimatedTokens = estimateSkillTokens(content),
-): string[] {
-  const issues: string[] = [];
-  const block = extractFrontmatterBlock(content);
-  if (!block) {
-    issues.push("Missing YAML frontmatter (no name or description)");
-  } else {
-    if (!extractFrontmatterField(block, "name")) {
-      issues.push("Missing 'name' in frontmatter");
-    }
-    if (!extractFrontmatterField(block, "description")) {
-      issues.push("Missing 'description' in frontmatter");
-    }
-  }
-  if (estimatedTokens > 4000) {
-    issues.push(
-      `Large skill (${estimatedTokens} tokens exceeds 4000 token guideline)`,
-    );
-  }
-  return issues;
 }
 
 function collectAntigravitySkillDirs(home: string): string[] {

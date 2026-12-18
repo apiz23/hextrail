@@ -13,6 +13,7 @@ import {
   GitCompareArrows,
   Loader2,
   Minus,
+  Plus,
   Puzzle,
   Search,
   Sparkles,
@@ -53,6 +54,10 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RefreshButton } from "@/components/states/refresh-button";
 import { StatePanel } from "@/components/states/state-panel";
 import { SyncLocalButton } from "@/components/overview/sync-local-button";
+import {
+  AddSkillSheet,
+  type AddSkillCreatedResult,
+} from "@/components/skills/add-skill-sheet";
 import {
   SkillInspectorSheet,
   formatUsageSummary,
@@ -124,6 +129,7 @@ export function SkillsMatrixView({
     text: string;
   } | null>(null);
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [addSkillOpen, setAddSkillOpen] = useState(false);
 
   const activeProviders = useMemo(
     () => discovery.providers.filter((p) => p.detected),
@@ -200,6 +206,30 @@ export function SkillsMatrixView({
     } finally {
       setSyncingKey(null);
     }
+  }
+
+  function handleSkillCreated(result: AddSkillCreatedResult) {
+    const details: string[] = [];
+    if (result.skippedCount > 0) {
+      details.push(`${result.skippedCount} skipped`);
+    }
+    if (result.errorCount > 0) {
+      details.push(
+        `${result.errorCount} error${result.errorCount === 1 ? "" : "s"}`,
+      );
+    }
+    const detailPart = details.length > 0 ? ` (${details.join(", ")})` : "";
+    const errorSuffix =
+      result.errorMessages && result.errorMessages.length > 0
+        ? ` Issues: ${result.errorMessages.join("; ")}.`
+        : "";
+    setSyncNotice({
+      tone: "success",
+      text: `Created "${result.skillName}" in ${result.createdCount} provider${
+        result.createdCount === 1 ? "" : "s"
+      }${detailPart}.${errorSuffix} Start a new chat or reload the agent to load newly created skills.`,
+    });
+    router.refresh();
   }
 
   async function onBulkSync() {
@@ -381,7 +411,17 @@ export function SkillsMatrixView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SyncLocalButton variant="default" label="Sync sessions to Traces" />
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            className="h-9 gap-1.5 rounded-lg text-xs"
+            onClick={() => setAddSkillOpen(true)}
+          >
+            <Plus aria-hidden="true" className="size-3.5" />
+            Add skill
+          </Button>
+          <SyncLocalButton variant="outline" label="Sync sessions to Traces" />
           <RefreshButton label="Rescan" />
         </div>
       </div>
@@ -676,7 +716,24 @@ export function SkillsMatrixView({
             </span>
             <span>{activeProviders.length} providers</span>
           </div>
-          {filteredSkills.length === 0 ? (
+          {discovery.skills.length === 0 ? (
+            <StatePanel
+              icon={<Puzzle className="size-5" />}
+              title="No skills discovered yet"
+              description="Add a new SKILL.md skill or upload a local skill folder to install it across your AI providers."
+              action={
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5 rounded-lg text-xs"
+                  onClick={() => setAddSkillOpen(true)}
+                >
+                  <Plus aria-hidden="true" className="size-3.5" />
+                  Add skill
+                </Button>
+              }
+            />
+          ) : filteredSkills.length === 0 ? (
             <StatePanel
               icon={<Puzzle className="size-5" />}
               title="No matching skills"
@@ -883,6 +940,14 @@ export function SkillsMatrixView({
           if (!open) setSelectedSkillId(null);
         }}
         onRefresh={() => router.refresh()}
+      />
+
+      <AddSkillSheet
+        providers={discovery.providers}
+        providerColors={PROVIDER_COLORS}
+        open={addSkillOpen}
+        onOpenChange={setAddSkillOpen}
+        onCreated={handleSkillCreated}
       />
     </div>
   );

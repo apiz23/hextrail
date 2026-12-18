@@ -32,7 +32,10 @@ hextrail stats
 hextrail sync
 
 # Audit SKILL.md drift across Claude Code, Codex, OpenCode & more
-hextrail skills`,
+hextrail skills
+
+# Install local skills (file, folder, or repo) across providers
+hextrail skills add ./path/to/skill --to agents,claude`,
   },
   {
     id: "sdk",

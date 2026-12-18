@@ -11,6 +11,7 @@ import {
   GitCompare,
   GitPullRequest,
   Lock,
+  PlusCircle,
   ShieldCheck,
   Smartphone,
   Star,
@@ -469,12 +470,13 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:pb-24 sm:pt-14 md:px-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <h2 className="max-w-2xl text-balance text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-              One local flight recorder. Five views.
+              One local flight recorder. Six views.
             </h2>
             <p className="max-w-sm text-pretty text-base leading-relaxed text-muted-foreground">
-              Real screenshots of the local dashboard, trace waterfall, and
-              Skills Hub, plus the read-only agent monitor Stats-first phone,
-              thread list, and Phase 3 widget stats preview. Demo data shown.
+              Real screenshots of the local dashboard, trace waterfall, Skills
+              Hub, and Add Skill drawer, plus the read-only agent monitor
+              Stats-first phone, thread list, and Phase 3 widget stats preview.
+              Demo data shown.
             </p>
           </div>
 
@@ -972,6 +974,81 @@ node apps/daemon/dist/cli.js pair \\
                 </table>
               </div>
             </article>
+          </div>
+
+          {/* Add new skill snapshot */}
+          <div className="mt-6 overflow-hidden rounded-xl border border-border bg-card shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-3 font-mono text-xs text-muted-foreground sm:px-5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span aria-hidden="true" className="flex shrink-0 items-center gap-1.5">
+                  <span className="size-2.5 rounded-full bg-destructive/60" />
+                  <span className="size-2.5 rounded-full bg-warning/60" />
+                  <span className="size-2.5 rounded-full bg-success/60" />
+                </span>
+                <PlusCircle
+                  aria-hidden="true"
+                  className="ml-1 size-3.5 shrink-0 text-primary"
+                />
+                <span className="truncate text-foreground">
+                  127.0.0.1:3737/skills → + Add skill
+                </span>
+              </div>
+              <span className="rounded-full border border-border bg-background px-2.5 py-0.5 text-xs">
+                Guided · Raw SKILL.md · Folder upload
+              </span>
+            </div>
+
+            <div className="aspect-[16/10] bg-background">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/screenshots/add-skill.png"
+                alt="Hextrail Skills Hub with the Add new skill drawer open on /skills, showing Guided form, Raw SKILL.md, and Upload local files tabs, Live Audit token and frontmatter check, and multi-provider target selection."
+                width={1440}
+                height={900}
+                loading="lazy"
+                decoding="async"
+                className="block h-full w-full"
+              />
+            </div>
+
+            <div className="flex flex-col gap-3 border-t border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="space-y-1">
+                <h3 className="text-base font-semibold tracking-tight text-foreground">
+                  Where to add new skills
+                </h3>
+                <p className="max-w-[66ch] text-pretty text-sm leading-relaxed text-muted-foreground">
+                  Open{" "}
+                  <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    /skills
+                  </code>{" "}
+                  and click{" "}
+                  <strong className="font-medium text-foreground">
+                    + Add skill
+                  </strong>{" "}
+                  to create a skill with live frontmatter &amp; token auditing,
+                  paste raw{" "}
+                  <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    SKILL.md
+                  </code>
+                  , or upload a local skill folder across your providers — or run{" "}
+                  <code className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    hextrail skills add &lt;source&gt;
+                  </code>{" "}
+                  in your terminal.
+                </p>
+              </div>
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="btn-step shrink-0 gap-1.5 rounded-full bg-background px-4 text-xs"
+              >
+                <Link href="/skills">
+                  Open Skills Hub
+                  <ArrowRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              </Button>
+            </div>
           </div>
         </div>
       </section>
