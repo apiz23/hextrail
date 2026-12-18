@@ -754,14 +754,17 @@ test("skills add clones and installs skills from a local git repository via file
     assert.match(out, /git-skill\s+claude\s+installed/);
     assert.match(out, /git-skill\s+opencode\s+installed/);
     assert.equal(
-      readFileSync(join(tempHome, ".claude", "skills", "git-skill", "SKILL.md"), "utf8"),
+      readFileSync(join(tempHome, ".claude", "skills", "git-skill", "SKILL.md"), "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
       "---\nname: git-skill\ndescription: From git\n---\nGit skill instructions.\n",
     );
     assert.equal(
       readFileSync(
         join(tempHome, ".config", "opencode", "skills", "git-skill", "SKILL.md"),
         "utf8",
-      ),
+      ).replace(/\r\n/g, "\n"),
       "---\nname: git-skill\ndescription: From git\n---\nGit skill instructions.\n",
     );
   } finally {
