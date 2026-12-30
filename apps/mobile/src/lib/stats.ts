@@ -362,7 +362,8 @@ const PROVIDER_LABELS: Record<Provider, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   pty: 'PTY',
-  shell: 'Shell',
+  // The daemon reports agents without a protocol provider as `shell`.
+  shell: 'Antigravity, other',
   demo: 'Demo',
 };
 

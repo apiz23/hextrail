@@ -45,6 +45,7 @@ import {
   type StatsTotals,
   type SummaryItem,
   type SummaryResponse,
+  type SummaryTokensByDay,
   type T3PairPayload,
   type ThreadRow,
   type WsClientFrame,
@@ -250,6 +251,9 @@ export const statsModelRowSchema = statsTokenFieldsSchema.extend({
 
 export const statsDailyRowSchema = statsTokenFieldsSchema.extend({
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  byProvider: z
+    .array(z.object({ provider: providerSchema, totalTokens: nonNegativeInt }))
+    .optional(),
 }) satisfies z.ZodType<StatsDailyRow>;
 
 export const statsToolRowSchema = z.object({
@@ -278,12 +282,23 @@ export const statsResponseSchema = z.object({
   unpricedModels: z.array(nonEmptyString),
 }) satisfies z.ZodType<StatsResponse>;
 
+export const summaryTokensByDaySchema = z.object({
+  lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  totals: z.array(nonNegativeInt).min(1).max(7),
+  byProvider: z
+    .array(
+      z.object({ provider: providerSchema, totals: z.array(nonNegativeInt).min(1).max(7) }),
+    )
+    .optional(),
+}) satisfies z.ZodType<SummaryTokensByDay>;
+
 export const summaryResponseSchema = z.object({
   ts: nonNegativeInt,
   host: summaryHostSchema,
   counts: summaryCountsSchema,
   items: z.array(summaryItemSchema),
   stats: statsTotalsSchema.optional(),
+  tokensByDay: summaryTokensByDaySchema.optional(),
 }) satisfies z.ZodType<SummaryResponse>;
 
 /* ---------- Phase 2: Pairing & device key schemas ---------- */

@@ -6,6 +6,7 @@ import type { SQLInputValue } from "node:sqlite";
 import type { SessionUser } from "@/lib/auth/session";
 import {
   estimateCostWithOverrides,
+  readSyncedCost,
   getAllSettings,
   getDb,
   parseJsonSafe,
@@ -35,6 +36,7 @@ import type {
   TraceListItem,
   TraceStatus,
 } from "@/lib/queries/types";
+import { TRACE_TOTAL_TOKENS_SQL } from "@/lib/tokens";
 
 /**
  * Direct SQLite read/write queries for the dashboard.
@@ -816,6 +818,7 @@ export async function getActivity(
     label: new Date(sinceMs + index * bucketMs).toISOString(),
     traces: 0,
     errors: 0,
+    byProvider: {},
   }));
 
   const scopeResult = await resolveScope(user, params.projectId);
@@ -839,14 +842,16 @@ export async function getActivity(
              ),
              ?
            ) AS bucket_idx,
+           COALESCE(NULLIF(TRIM(t.provider), ''), 'unknown') AS provider,
            COUNT(*) AS traces,
            SUM(CASE WHEN t.status = 'error' THEN 1 ELSE 0 END) AS errors
          FROM hx_traces t
          WHERE ${whereSql}
-         GROUP BY bucket_idx`,
+         GROUP BY bucket_idx, 2`,
       )
       .all(params.since, bucketMs, buckets - 1, ...sqlParams) as {
       bucket_idx: number;
+      provider: string;
       traces: number;
       errors: number | null;
     }[];
@@ -854,8 +859,10 @@ export async function getActivity(
     for (const row of rows) {
       const idx = Number(row.bucket_idx);
       if (idx >= 0 && idx < points.length) {
-        points[idx].traces = Number(row.traces ?? 0);
-        points[idx].errors = Number(row.errors ?? 0);
+        const traces = Number(row.traces ?? 0);
+        points[idx].traces += traces;
+        points[idx].errors += Number(row.errors ?? 0);
+        points[idx].byProvider[row.provider] = traces;
       }
     }
 
@@ -909,10 +916,7 @@ export async function getProviderSeries(
            COALESCE(NULLIF(TRIM(t.provider), ''), 'unknown') AS provider,
            COUNT(*) AS traces,
            SUM(
-             COALESCE(t.total_input_tokens, 0) +
-             COALESCE(t.total_output_tokens, 0) +
-             COALESCE(t.total_cache_read_tokens, 0) +
-             COALESCE(t.total_cache_write_tokens, 0)
+             ${TRACE_TOTAL_TOKENS_SQL}
            ) AS tokens,
            SUM(COALESCE(t.total_cost_usd, 0)) AS cost_usd
          FROM hx_traces t
@@ -1109,7 +1113,12 @@ export async function getSpanAnalytics(
 
   const kindBuckets = new Map<
     SpanKind,
-    { count: number; totalMs: number; timed: number }
+    {
+      count: number;
+      totalMs: number;
+      timed: number;
+      byProvider: Record<string, number>;
+    }
   >();
   const modelBuckets = new Map<
     string,
@@ -1120,6 +1129,7 @@ export async function getSpanAnalytics(
       cacheReadTokens: number;
       cacheWriteTokens: number;
       costUsd: number;
+      tokensByProvider: Map<string, number>;
     }
   >();
   const providerBuckets = new Map<
@@ -1136,7 +1146,13 @@ export async function getSpanAnalytics(
   >();
   const toolBuckets = new Map<
     string,
-    { calls: number; errors: number; totalMs: number; timed: number }
+    {
+      calls: number;
+      errors: number;
+      totalMs: number;
+      timed: number;
+      byProvider: Record<string, number>;
+    }
   >();
 
   let totalInputTokens = 0;
@@ -1155,6 +1171,7 @@ export async function getSpanAnalytics(
       count: 0,
       totalMs: 0,
       timed: 0,
+      byProvider: {},
     };
     entry.count += 1;
     let durMs = -1;
@@ -1185,6 +1202,7 @@ export async function getSpanAnalytics(
         ? traceMeta.provider.trim()
         : null) ??
       "custom";
+    entry.byProvider[providerLabel] = (entry.byProvider[providerLabel] ?? 0) + 1;
 
     const explicitSkill =
       typeof attrs.skill === "string" && attrs.skill.trim()
@@ -1209,8 +1227,10 @@ export async function getSpanAnalytics(
         errors: 0,
         totalMs: 0,
         timed: 0,
+        byProvider: {},
       };
       tb.calls += 1;
+      tb.byProvider[providerLabel] = (tb.byProvider[providerLabel] ?? 0) + 1;
       if (row.status === "error") tb.errors += 1;
       if (durMs >= 0) {
         tb.totalMs += durMs;
@@ -1252,7 +1272,9 @@ export async function getSpanAnalytics(
         ? attrs.costUsd
         : typeof attrs.cost_usd === "number"
           ? attrs.cost_usd
-          : null;
+          : traceMeta.source === "local-sync"
+            ? readSyncedCost(attrs, model, customPricing)
+            : null;
 
     const hasUsage =
       model !== null ||
@@ -1292,8 +1314,13 @@ export async function getSpanAnalytics(
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
         costUsd: 0,
+        tokensByProvider: new Map<string, number>(),
       };
       m.calls += 1;
+      m.tokensByProvider.set(
+        providerLabel,
+        (m.tokensByProvider.get(providerLabel) ?? 0) + inputTokens + outputTokens,
+      );
       m.inputTokens += inputTokens;
       m.outputTokens += outputTokens;
       m.cacheReadTokens += cacheReadTokens;
@@ -1325,6 +1352,7 @@ export async function getSpanAnalytics(
     .map(([kind, b]) => ({
       kind,
       count: b.count,
+      byProvider: b.byProvider,
       avgMs: b.timed > 0 ? Math.round(b.totalMs / b.timed) : 0,
     }))
     .sort((a, b) => b.count - a.count);
@@ -1332,6 +1360,8 @@ export async function getSpanAnalytics(
   const modelUsage: ModelUsagePoint[] = Array.from(modelBuckets.entries())
     .map(([model, m]) => ({
       model,
+      provider:
+        [...m.tokensByProvider].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "custom",
       calls: m.calls,
       inputTokens: m.inputTokens,
       outputTokens: m.outputTokens,
@@ -1365,6 +1395,7 @@ export async function getSpanAnalytics(
     .map(([name, t]) => ({
       name,
       calls: t.calls,
+      byProvider: t.byProvider,
       errors: t.errors,
       avgMs: t.timed > 0 ? Math.round(t.totalMs / t.timed) : 0,
     }))

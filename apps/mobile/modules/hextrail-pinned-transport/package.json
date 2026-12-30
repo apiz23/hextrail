@@ -1,0 +1,8 @@
+{
+  "name": "hextrail-pinned-transport",
+  "version": "0.1.0",
+  "description": "Local Expo module providing SPKI-pinned HTTPS and WSS connections from the Hextrail app to its paired agentd host.",
+  "license": "MIT",
+  "private": true,
+  "main": "index.ts"
+}

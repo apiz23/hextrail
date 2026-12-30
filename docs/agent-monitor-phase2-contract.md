@@ -169,6 +169,9 @@ Shape of pairing endpoints (JSON; all errors `{error: ERROR_CODES.*, message}`):
   `/api/admin/pair/pending` (e.g. 500 ms), on pending prints
   `Pair <deviceName>? Code: <sasCode> [y/N]`, reads confirm (or auto-approves with
   `--yes` for tests), calls confirm, prints result. Ctrl-C/`n` → reject.
+- `agentd start --allowed-host <host[:port]>` (repeatable) extends the Host allowlist, and
+  `--tls-cert <pem>` + `--tls-key <pem>` replace the generated identity. `agentd pair
+  --tls-cert <pem>` pins that certificate by SPKI without a hostname check (loopback only).
 - Update `agentd --help` text.
 
 ### 6. Tests (vitest, temp dirs, ephemeral ports, never non-loopback bind)

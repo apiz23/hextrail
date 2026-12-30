@@ -579,6 +579,41 @@ export function estimateCostWithOverrides(
   );
 }
 
+/**
+ * Cost that local sync stored on a span, or null when it does not apply.
+ *
+ * Sync prices every request on its own (prompt length, cache duration). A span
+ * can sum many requests, so its token totals alone cannot give that cost. A
+ * custom price wins over it.
+ */
+export function readSyncedCost(
+  attrs: Record<string, unknown>,
+  model: string | null,
+  customPricing: Record<string, CustomModelPrice>,
+): number | null {
+  const cost = attrs.estimatedCostUsd;
+  return typeof cost === "number" &&
+    Number.isFinite(cost) &&
+    cost >= 0 &&
+    !hasCustomPrice(model, customPricing)
+    ? cost
+    : null;
+}
+
+function hasCustomPrice(
+  model: string | null,
+  customPricing: Record<string, CustomModelPrice>,
+): boolean {
+  const name = model?.toLowerCase();
+  return (
+    name !== undefined &&
+    Object.keys(customPricing).some((pattern) => {
+      const needle = pattern.trim().toLowerCase();
+      return needle.length > 0 && name.includes(needle);
+    })
+  );
+}
+
 function extractTraceSummaries(
   params: IngestTraceParams,
   customPricing: Record<string, CustomModelPrice>,
@@ -666,6 +701,9 @@ function extractTraceSummaries(
         : typeof attrs.cost_usd === "number"
           ? attrs.cost_usd
           : null;
+    const syncedCost = params.allowUpdate
+      ? readSyncedCost(attrs, model, customPricing)
+      : null;
 
     totalInputTokens += Math.round(inputTokens);
     totalOutputTokens += Math.round(outputTokens);
@@ -677,7 +715,7 @@ function extractTraceSummaries(
       outputTokens,
       cacheReadTokens,
       cacheWriteTokens,
-      explicitCost,
+      explicitCost ?? syncedCost,
       customPricing,
     );
   }

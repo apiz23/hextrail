@@ -1,8 +1,11 @@
 package dev.hextrail.mobile.widget
 
-import android.net.Uri
+import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 /**
@@ -21,6 +24,7 @@ object HextrailWidgetConfigKeys {
     const val KEY_ETAG = "hextrail.widget.etag"
     const val KEY_LAST_SUMMARY_JSON = "hextrail.widget.lastSummaryJson"
     const val KEY_LAST_FETCHED_AT_MS = "hextrail.widget.lastFetchedAtMs"
+    const val KEY_OFF_NETWORK = "hextrail.widget.offNetwork"
     const val KEY_AUTH_FAILED = "hextrail.widget.authFailed"
 
     const val URL_SCHEME = "t3app"
@@ -41,6 +45,9 @@ enum class ThreadStatus(
     INTERRUPTED("interrupted", 4, "Interrupted"),
     ARCHIVED("archived", 5, "Archived"),
     UNKNOWN("unknown", 6, "Status");
+
+    val isActive: Boolean
+        get() = this == WAITING_APPROVAL || this == RUNNING || this == ERROR
 
     companion object {
         fun fromWire(raw: String?): ThreadStatus =
@@ -109,12 +116,84 @@ data class WidgetStats(
     }
 }
 
+/** Tokens of one provider; `provider` is the protocol id, such as `claude_code`. */
+data class ProviderTokens(val provider: String, val tokens: Long)
+
+/**
+ * One UTC day; `tokens` is null for a day the saved summary does not cover. `parts` is empty
+ * when the host does not send a split by provider.
+ */
+data class DayTokens(
+    val weekday: String,
+    val tokens: Long?,
+    val parts: List<ProviderTokens> = emptyList(),
+)
+
+/** Total tokens per consecutive UTC day, oldest first, ending on `lastDay` (YYYY-MM-DD). */
+data class TokensByDay(
+    val lastDayMs: Long,
+    val totals: List<Long>,
+    val byProvider: Map<String, List<Long>> = emptyMap(),
+) {
+
+    /**
+     * The seven days ending today. A summary saved on an earlier day shifts left, so days that
+     * passed without a refresh stay unknown instead of showing old numbers as current.
+     */
+    fun lastSevenDays(nowMs: Long): List<DayTokens> {
+        val today = nowMs / DAY_MS
+        val lastDay = lastDayMs / DAY_MS
+        val weekday = utcFormat("EEE")
+        return (today - 6..today).map { day ->
+            val index = (totals.lastIndex - (lastDay - day)).toInt()
+            DayTokens(
+                weekday = weekday.format(Date(day * DAY_MS)),
+                tokens = totals.getOrNull(index),
+                parts = byProvider.mapNotNull { (provider, values) ->
+                    values.getOrNull(index)?.takeIf { it > 0L }?.let { ProviderTokens(provider, it) }
+                },
+            )
+        }
+    }
+
+    companion object {
+        private const val DAY_MS = 86_400_000L
+
+        private fun utcFormat(pattern: String) =
+            SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+
+        fun fromJson(obj: JSONObject?): TokensByDay? {
+            val totals = obj?.optJSONArray("totals") ?: return null
+            if (totals.length() == 0) return null
+            val lastDay = runCatching { utcFormat("yyyy-MM-dd").parse(obj.getString("lastDay")) }
+                .getOrNull() ?: return null
+            val split = obj.optJSONArray("byProvider")
+            return TokensByDay(
+                lastDayMs = lastDay.time,
+                totals = totals.toTokenList(),
+                byProvider = buildMap {
+                    for (i in 0 until (split?.length() ?: 0)) {
+                        val row = split?.optJSONObject(i) ?: continue
+                        val values = row.optJSONArray("totals")?.toTokenList() ?: continue
+                        // Rows must cover the same days as `totals`.
+                        if (values.size == totals.length()) put(row.optString("provider"), values)
+                    }
+                },
+            )
+        }
+
+        private fun JSONArray.toTokenList(): List<Long> =
+            List(length()) { optLong(it, 0L).coerceAtLeast(0L) }
+    }
+}
+
 data class SummaryResponse(
     val ts: Long,
     val host: SummaryHost,
     val counts: SummaryCounts,
     val items: List<SummaryItem>,
     val stats: WidgetStats? = null,
+    val tokensByDay: TokensByDay? = null,
 )
 
 object FreshnessThresholds {
@@ -130,27 +209,14 @@ enum class FreshnessState {
     UNCONFIGURED,
 }
 
-enum class HeroTone {
-    WARNING,
-    RUNNING,
-    ERROR,
-    IDLE,
-    MUTED,
-}
-
-data class HeroDisplay(
-    val text: String,
-    val tone: HeroTone,
-    val showPausedIndicator: Boolean,
-    val allowRunningAnimation: Boolean,
-)
-
 data class WidgetSnapshot(
     val summary: SummaryResponse? = null,
     val fallbackHostName: String = "Host",
     val lastFetchedAtMs: Long? = null,
     val connectionRefused: Boolean = false,
     val authRequired: Boolean = false,
+    /** The last refresh was skipped because the phone was not on the host's local network. */
+    val offNetwork: Boolean = false,
 ) {
     val hostDisplayName: String
         get() {
@@ -161,7 +227,7 @@ data class WidgetSnapshot(
 
     fun freshness(nowMs: Long): FreshnessState {
         if (authRequired) return FreshnessState.UNCONFIGURED
-        if (connectionRefused) return FreshnessState.ASLEEP
+        if (connectionRefused || offNetwork) return FreshnessState.ASLEEP
         val currentSummary = summary ?: return FreshnessState.ASLEEP
         val fetchedAt = lastFetchedAtMs ?: return FreshnessState.ASLEEP
         if (!currentSummary.host.online) return FreshnessState.ASLEEP
@@ -174,97 +240,19 @@ data class WidgetSnapshot(
         }
     }
 
-    fun sortedItems(): List<SummaryItem> {
-        if (authRequired) return emptyList()
-        val items = summary?.items ?: return emptyList()
-        return WidgetFormatting.sortSummaryItems(items)
+    fun isLive(nowMs: Long): Boolean =
+        freshness(nowMs).let { it == FreshnessState.FRESH || it == FreshnessState.STALE }
+
+    /** Why the numbers are not current, with their age when there are any. */
+    fun offlineLabel(nowMs: Long): String {
+        if (authRequired) return "Open app to pair"
+        val fetchedAt = lastFetchedAtMs
+            ?: return if (offNetwork) "Not on host network" else "Host asleep"
+        return WidgetFormatting.formatLastSeen((nowMs - fetchedAt).coerceAtLeast(0L), true)
     }
 
-    /**
-     * Returns today's aggregate stats only when the host is reachable/fresh or stale
-     * (hidden on `HOST ASLEEP` and fail-closed `PAIR REQUIRED`).
-     */
-    fun visibleStats(nowMs: Long): WidgetStats? {
-        val state = freshness(nowMs)
-        if (state != FreshnessState.FRESH && state != FreshnessState.STALE) {
-            return null
-        }
-        return summary?.stats
-    }
-
-    fun hero(nowMs: Long): HeroDisplay {
-        return when (val state = freshness(nowMs)) {
-            FreshnessState.UNCONFIGURED -> HeroDisplay(
-                text = "PAIR REQUIRED",
-                tone = HeroTone.MUTED,
-                showPausedIndicator = false,
-                allowRunningAnimation = false,
-            )
-
-            FreshnessState.ASLEEP -> HeroDisplay(
-                text = "HOST ASLEEP",
-                tone = HeroTone.MUTED,
-                showPausedIndicator = false,
-                allowRunningAnimation = false,
-            )
-
-            FreshnessState.FRESH, FreshnessState.STALE -> {
-                val counts = summary?.counts ?: SummaryCounts()
-                val isStale = state == FreshnessState.STALE
-                when {
-                    counts.waitingApproval > 0 -> HeroDisplay(
-                        text = "${counts.waitingApproval} NEEDS APPROVAL",
-                        tone = if (isStale) HeroTone.MUTED else HeroTone.WARNING,
-                        showPausedIndicator = isStale,
-                        allowRunningAnimation = false,
-                    )
-
-                    counts.running > 0 -> HeroDisplay(
-                        text = "${counts.running} RUNNING",
-                        tone = if (isStale) HeroTone.MUTED else HeroTone.RUNNING,
-                        showPausedIndicator = isStale,
-                        allowRunningAnimation = !isStale,
-                    )
-
-                    counts.error > 0 -> HeroDisplay(
-                        text = if (counts.error == 1) "1 ERROR" else "${counts.error} ERRORS",
-                        tone = if (isStale) HeroTone.MUTED else HeroTone.ERROR,
-                        showPausedIndicator = isStale,
-                        allowRunningAnimation = false,
-                    )
-
-                    else -> HeroDisplay(
-                        text = "ALL IDLE",
-                        tone = if (isStale) HeroTone.MUTED else HeroTone.IDLE,
-                        showPausedIndicator = isStale,
-                        allowRunningAnimation = false,
-                    )
-                }
-            }
-        }
-    }
-
-    fun freshnessFooter(nowMs: Long): String {
-        val state = freshness(nowMs)
-        if (state == FreshnessState.UNCONFIGURED) {
-            return "Open Hextrail to pair"
-        }
-        val fetchedAt = lastFetchedAtMs ?: return "Offline"
-        val ageMs = (nowMs - fetchedAt).coerceAtLeast(0L)
-        return WidgetFormatting.formatLastSeen(ageMs, isStaleOrAsleep = state != FreshnessState.FRESH)
-    }
-
-    fun primaryDeepLink(nowMs: Long): String {
-        if (freshness(nowMs) == FreshnessState.UNCONFIGURED) {
-            return WidgetDeepLinks.PAIR_URI
-        }
-        val top = sortedItems().firstOrNull()
-        return if (top != null) {
-            WidgetDeepLinks.threadUri(top.id)
-        } else {
-            WidgetDeepLinks.THREADS_URI
-        }
-    }
+    fun homeUri(): String =
+        if (authRequired) WidgetDeepLinks.PAIR_URI else WidgetDeepLinks.STATS_URI
 
     companion object {
         fun unconfigured(hostName: String = "Hextrail"): WidgetSnapshot = WidgetSnapshot(
@@ -290,13 +278,6 @@ data class WidgetSnapshot(
 }
 
 object WidgetFormatting {
-    fun sortSummaryItems(items: List<SummaryItem>): List<SummaryItem> =
-        items.sortedWith(
-            compareBy<SummaryItem> { it.status.sortRank }
-                .thenByDescending { it.updatedAt }
-                .thenBy { it.id },
-        )
-
     fun formatLastSeen(ageMs: Long, isStaleOrAsleep: Boolean): String {
         val ageSeconds = (ageMs / 1000L).coerceAtLeast(0L)
         if (ageSeconds < 60L && !isStaleOrAsleep) {
@@ -310,7 +291,10 @@ object WidgetFormatting {
             return "Last seen ${minutes}m ago"
         }
         val hours = minutes / 60L
-        return "Last seen ${hours}h ago"
+        if (hours < 48L) {
+            return "Last seen ${hours}h ago"
+        }
+        return "Last seen ${hours / 24L}d ago"
     }
 
     /**
@@ -327,17 +311,6 @@ object WidgetFormatting {
             return cleaned
         }
         return cleaned.substring(0, maxLength - 1) + "…"
-    }
-
-    fun repoBranchLine(repo: String, branch: String): String {
-        val safeRepo = sanitizeDisplayText(repo, 28)
-        val safeBranch = sanitizeDisplayText(branch, 28)
-        return when {
-            safeRepo.isEmpty() && safeBranch.isEmpty() -> ""
-            safeBranch.isEmpty() -> safeRepo
-            safeRepo.isEmpty() -> safeBranch
-            else -> "$safeRepo · $safeBranch"
-        }
     }
 
     /** Formats token counts compactly (e.g., `0`, `850`, `1.2K`, `45.6K`, `1.2M`, `1.5B`). */
@@ -378,14 +351,6 @@ object WidgetFormatting {
         return "${(clamped * 100.0).roundToInt()}%"
     }
 
-    /** Compact Small (2x2) footer stats line: `Today $0.42 · 1.2M tok`. */
-    fun formatSmallStatsLine(stats: WidgetStats): String =
-        "Today ${formatUsd(stats.totalCostUsd)} · ${formatCompactTokens(stats.totalTokens)} tok"
-
-    /** Compact Medium (4x2) stats strip: `Today $0.42 · 1.2M tok · 68% cache`. */
-    fun formatMediumStatsLine(stats: WidgetStats): String =
-        "Today ${formatUsd(stats.totalCostUsd)} · ${formatCompactTokens(stats.totalTokens)} tok · ${formatPercent(stats.cacheHitRate)} cache"
-
     private fun formatScaled(value: Double, suffix: String): String {
         if (value >= 100.0) {
             return String.format(Locale.US, "%.0f%s", value, suffix)
@@ -397,15 +362,6 @@ object WidgetFormatting {
 }
 
 object WidgetDeepLinks {
-    const val THREADS_URI = "${HextrailWidgetConfigKeys.URL_SCHEME}://threads"
+    const val STATS_URI = "${HextrailWidgetConfigKeys.URL_SCHEME}://stats"
     const val PAIR_URI = "${HextrailWidgetConfigKeys.URL_SCHEME}://pair"
-
-    fun threadUri(id: String): String {
-        val trimmed = id.trim()
-        if (trimmed.isEmpty() || trimmed.contains('/')) {
-            return THREADS_URI
-        }
-        val encoded = Uri.encode(trimmed)
-        return "${HextrailWidgetConfigKeys.URL_SCHEME}://thread/$encoded"
-    }
 }

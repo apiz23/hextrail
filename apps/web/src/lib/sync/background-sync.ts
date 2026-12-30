@@ -3,14 +3,17 @@ import "server-only";
 import { ensureLocalUser, type SessionUser } from "@/lib/auth/session";
 import {
   getAllSettings,
+  getSetting,
   ingestTrace,
   listSyncStates,
   pruneOldTraces,
+  setSetting,
   upsertSyncState,
 } from "@/lib/db";
 import { redactRecord } from "@/lib/ingestion/redact";
 import { createProject, listProjects } from "@/lib/queries/traces";
 import {
+  SYNC_PARSER_VERSION,
   scanLocalAgentSessions,
   type SyncProvider,
 } from "@/lib/sync/local-sessions";
@@ -54,6 +57,7 @@ interface BackgroundSyncState {
   intervalHandle: ReturnType<typeof setInterval> | null;
 }
 
+const PARSER_VERSION_KEY = "syncParserVersion";
 const GLOBAL_SYNC_KEY = "__hextrailBackgroundSyncState__" as const;
 const DEFAULT_SYNC_INTERVAL_MS = 30_000;
 const MIN_SYNC_INTERVAL_MS = 5_000;
@@ -147,7 +151,9 @@ export async function syncLocalSessionsForUser(
   }
 
   let sinceMtimeByPath: Map<string, number> | undefined;
-  if (!options.force) {
+  // Sessions imported by an older parser are all read again, once.
+  const parserOutdated = getSetting(PARSER_VERSION_KEY) !== SYNC_PARSER_VERSION;
+  if (!options.force && !parserOutdated) {
     const existingStates = listSyncStates();
     sinceMtimeByPath = new Map(
       existingStates.map((entry) => [entry.filePath, entry.mtimeMs]),
@@ -156,7 +162,9 @@ export async function syncLocalSessionsForUser(
 
   const discovered = scanLocalAgentSessions({
     home: options.home,
-    maxFilesPerProvider: options.maxFilesPerProvider,
+    maxFilesPerProvider: parserOutdated
+      ? Number.MAX_SAFE_INTEGER
+      : options.maxFilesPerProvider,
     sinceMtimeByPath,
   });
 
@@ -231,6 +239,10 @@ export async function syncLocalSessionsForUser(
       skipped += 1;
       byProvider[provider].skipped += 1;
     }
+  }
+
+  if (parserOutdated) {
+    setSetting(PARSER_VERSION_KEY, SYNC_PARSER_VERSION);
   }
 
   const state = getGlobalSyncState();

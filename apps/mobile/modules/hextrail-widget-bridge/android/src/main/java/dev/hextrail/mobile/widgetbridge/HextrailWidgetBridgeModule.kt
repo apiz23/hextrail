@@ -1,7 +1,6 @@
 package dev.hextrail.mobile.widgetbridge
 
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -58,6 +57,9 @@ class HextrailWidgetBridgeModule : Module() {
       writeEncryptedToken(ctx, validToken)
 
       val prefs = metadataPrefs(ctx)
+      // The app syncs on every start. Keep the saved summary unless the host changed, so
+      // widgets still have data when the phone is away from the host network.
+      val hostChanged = prefs.getString(KEY_SPKI_FP, null) != validSpkiFp
       val committed = prefs.edit()
         .putString(KEY_TS_URL, validTsUrl)
         .apply {
@@ -70,9 +72,13 @@ class HextrailWidgetBridgeModule : Module() {
         .putString(KEY_HOST_NAME, validHostName)
         .putString(KEY_SPKI_FP, validSpkiFp)
         .putBoolean(KEY_AUTH_FAILED, false)
-        .remove(KEY_LAST_SUMMARY_JSON)
-        .remove(KEY_ETAG)
-        .remove(KEY_LAST_FETCHED_AT_MS)
+        .apply {
+          if (hostChanged) {
+            remove(KEY_LAST_SUMMARY_JSON)
+            remove(KEY_ETAG)
+            remove(KEY_LAST_FETCHED_AT_MS)
+          }
+        }
         .commit()
 
       if (!committed) {
@@ -107,10 +113,13 @@ class HextrailWidgetBridgeModule : Module() {
 
     AsyncFunction("reloadWidgets") {
       val ctx = context
-      val receiver = ComponentName(ctx.packageName, WIDGET_RECEIVER_CLASS)
       val appWidgetManager = AppWidgetManager.getInstance(ctx)
-      val appWidgetIds = appWidgetManager.getAppWidgetIds(receiver)
-      if (appWidgetIds.isNotEmpty()) {
+      val receivers = appWidgetManager.installedProviders
+        .map { it.provider }
+        .filter { it.packageName == ctx.packageName }
+      for (receiver in receivers) {
+        val appWidgetIds = appWidgetManager.getAppWidgetIds(receiver)
+        if (appWidgetIds.isEmpty()) continue
         val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
           component = receiver
           putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, appWidgetIds)
@@ -202,8 +211,6 @@ class HextrailWidgetBridgeModule : Module() {
     private const val KEY_LAST_SUMMARY_JSON = "hextrail.widget.lastSummaryJson"
     private const val KEY_LAST_FETCHED_AT_MS = "hextrail.widget.lastFetchedAtMs"
     private const val KEY_AUTH_FAILED = "hextrail.widget.authFailed"
-
-    private const val WIDGET_RECEIVER_CLASS = "dev.hextrail.mobile.widget.HextrailWidgetReceiver"
 
     private val SPKI_FP_REGEX = Regex("^sha256:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 

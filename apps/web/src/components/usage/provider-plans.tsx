@@ -27,6 +27,8 @@ import type {
 } from "@/lib/queries/provider-quota";
 import type { ProviderUsagePoint } from "@/lib/queries/types";
 import { cn } from "@/lib/utils";
+import { totalTokens } from "@/lib/tokens";
+import { providerChartColor } from "@/components/usage/provider-colors";
 
 const PROVIDER_KEYS: readonly { key: ProviderKey; matches: string[] }[] = [
   { key: "claude", matches: ["claude"] },
@@ -57,15 +59,6 @@ function providerLabel(raw: string): string {
   return raw.trim() || "Unknown provider";
 }
 
-function pointTokens(point: ProviderUsagePoint): number {
-  return (
-    point.inputTokens +
-    point.outputTokens +
-    point.cacheReadTokens +
-    point.cacheWriteTokens
-  );
-}
-
 interface WindowMetrics {
   costUsd: number;
   tokens: number;
@@ -79,7 +72,7 @@ function emptyMetrics(): WindowMetrics {
 
 function addPointMetrics(target: WindowMetrics, point: ProviderUsagePoint): void {
   target.costUsd += point.costUsd;
-  target.tokens += pointTokens(point);
+  target.tokens += totalTokens(point);
   target.calls += point.calls;
   target.sessions += point.traces;
 }
@@ -198,11 +191,13 @@ function PlanWindowRow({
   quotaWindow,
   usage,
   nowMs,
+  color,
 }: {
   label: string;
   quotaWindow: PlanWindow | null;
   usage: WindowMetrics;
   nowMs: number;
+  color: string;
 }) {
   const hasQuota = quotaWindow !== null && quotaWindow.usedPercent !== null;
 
@@ -247,9 +242,12 @@ function PlanWindowRow({
         <div
           className={cn(
             "h-full rounded-full transition-[width]",
-            highUsage ? "bg-destructive" : "bg-primary",
+            highUsage && "bg-destructive",
           )}
-          style={{ width: `${used}%` }}
+          style={{
+            width: `${used}%`,
+            backgroundColor: highUsage ? undefined : color,
+          }}
         />
       </div>
 
@@ -527,12 +525,14 @@ export function ProviderPlansGrid({
                   quotaWindow={entry.quota?.fiveHour ?? null}
                   usage={entry.fiveHourUsage}
                   nowMs={nowMs}
+                  color={providerChartColor(entry.rawName)}
                 />
                 <PlanWindowRow
                   label="Weekly"
                   quotaWindow={entry.quota?.weekly ?? null}
                   usage={entry.weeklyUsage}
                   nowMs={nowMs}
+                  color={providerChartColor(entry.rawName)}
                 />
                 {isOpenCode ? (
                   <OpenCodeDailyCap

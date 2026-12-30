@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,12 +149,12 @@ describe("scanLocalAgentSessions", () => {
     const codex = sessions.find((s) => s.provider === "codex");
     expect(codex?.envelope.trace.traceId).toBe("local_codex_codex-1");
     expect(codex?.totalInputTokens).toBe(900);
-    expect(codex?.totalOutputTokens).toBe(300); // 250 + 50 reasoning
+    expect(codex?.totalOutputTokens).toBe(250); // Reasoning (50) is already part of the 250.
     expect(codex?.totalCacheReadTokens).toBe(400);
     expect(codex?.envelope.spans[0].attributes).toMatchObject({
       model: "gpt-4o",
       inputTokens: 900,
-      outputTokens: 300,
+      outputTokens: 250,
       cachedInputTokens: 400,
       reasoningOutputTokens: 50,
     });
@@ -355,6 +355,151 @@ describe("scanLocalAgentSessions", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("counts usage once when Claude Code logs one reply as several lines", () => {
+    tempHome = mkdtempSync(join(tmpdir(), "hx-sync-dup-"));
+    const dir = join(tempHome, ".claude", "projects", "repo");
+    mkdirSync(dir, { recursive: true });
+    const reply = (id: string, second: number, block: Record<string, unknown>) =>
+      JSON.stringify({
+        type: "assistant",
+        timestamp: `2026-12-06T09:00:0${second}.000Z`,
+        message: {
+          id,
+          model: "claude-sonnet-4",
+          usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 },
+          content: [block],
+        },
+      });
+    writeFileSync(
+      join(dir, "s.jsonl"),
+      [
+        reply("msg_1", 0, { type: "text", text: "a" }),
+        reply("msg_1", 1, { type: "tool_use", name: "Read" }),
+        reply("msg_1", 2, { type: "tool_use", name: "Bash" }),
+        reply("msg_2", 3, { type: "text", text: "b" }),
+      ].join("\n"),
+    );
+
+    const [session] = scanLocalAgentSessions({ home: tempHome });
+    expect(session.totalInputTokens).toBe(220);
+    expect(session.totalOutputTokens).toBe(10);
+    expect(session.envelope.trace.metadata).toMatchObject({ llmTurns: 2, toolCalls: 2 });
+  });
+
+  it("prices each Codex request with its own model and prompt length", () => {
+    tempHome = mkdtempSync(join(tmpdir(), "hx-sync-codex-cost-"));
+    const dir = join(tempHome, ".codex", "sessions", "2026", "12", "06");
+    mkdirSync(dir, { recursive: true });
+    const line = (type: string, payload: Record<string, unknown>) =>
+      JSON.stringify({ type, timestamp: "2026-12-06T09:00:00.000Z", payload });
+    const usage = (input_tokens: number, output_tokens: number) => ({ input_tokens, output_tokens });
+    const tokens = (total: [number, number], last: [number, number]) =>
+      line("event_msg", {
+        type: "token_count",
+        info: { total_token_usage: usage(...total), last_token_usage: usage(...last) },
+      });
+    writeFileSync(
+      join(dir, "rollout-cost.jsonl"),
+      [
+        line("turn_context", { model: "gpt-6-luna" }),
+        tokens([200_000, 1_000], [200_000, 1_000]),
+        tokens([200_000, 1_000], [200_000, 1_000]), // Repeated event.
+        line("turn_context", { model: "gpt-6.2-sol" }),
+        tokens([500_000, 2_000], [300_000, 1_000]), // Above 272K: long-prompt rates.
+      ].join("\n"),
+    );
+
+    const [session] = scanLocalAgentSessions({ home: tempHome });
+    const luna = 0.2 * 0.1 + 0.001 * 0.5;
+    const sol = 0.3 * 4 + 0.001 * 15;
+    expect(session.totalInputTokens).toBe(500_000);
+    expect(session.totalOutputTokens).toBe(2_000);
+    expect(session.totalCostUsd).toBeCloseTo(luna + sol, 6);
+    expect(session.envelope.trace.metadata?.modelBreakdown).toMatchObject({
+      "gpt-6-luna": { calls: 1, inputTokens: 200_000 },
+      "gpt-6.2-sol": { calls: 1, inputTokens: 300_000 },
+    });
+    expect(session.envelope.spans.map((s) => s.attributes?.model)).toEqual([
+      "gpt-6-luna",
+      "gpt-6.2-sol",
+    ]);
+  });
+
+  it("keeps a Codex subagent log apart from its parent session", () => {
+    tempHome = mkdtempSync(join(tmpdir(), "hx-sync-codex-sub-"));
+    const dir = join(tempHome, ".codex", "sessions", "2026", "12", "06");
+    mkdirSync(dir, { recursive: true });
+    const line = (type: string, payload: Record<string, unknown>) =>
+      JSON.stringify({ type, timestamp: "2026-12-06T09:00:00.000Z", payload });
+    const tokens = (input_tokens: number) =>
+      line("event_msg", { type: "token_count", info: { total_token_usage: { input_tokens } } });
+    const parentMeta = line("session_meta", { id: "parent", session_id: "parent" });
+    writeFileSync(join(dir, "rollout-a.jsonl"), [parentMeta, tokens(5_000)].join("\n"));
+    writeFileSync(
+      join(dir, "rollout-b.jsonl"),
+      [line("session_meta", { id: "child", session_id: "parent" }), parentMeta, tokens(70)].join("\n"),
+    );
+
+    const byId = Object.fromEntries(
+      scanLocalAgentSessions({ home: tempHome }).map((s) => [
+        s.envelope.trace.traceId,
+        s.totalInputTokens,
+      ]),
+    );
+    expect(byId).toEqual({ local_codex_parent: 5_000, local_codex_child: 70 });
+  });
+
+  it("prices 1-hour Claude cache writes apart from 5-minute writes", () => {
+    tempHome = mkdtempSync(join(tmpdir(), "hx-sync-cache-1h-"));
+    const dir = join(tempHome, ".claude", "projects", "repo");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "s.jsonl"),
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-06T09:00:00.000Z",
+        message: {
+          id: "msg_1",
+          model: "claude-opus-5-6",
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 100_000,
+            cache_creation: {
+              ephemeral_5m_input_tokens: 40_000,
+              ephemeral_1h_input_tokens: 60_000,
+            },
+          },
+        },
+      }),
+    );
+    const [session] = scanLocalAgentSessions({ home: tempHome });
+    expect(session.totalCostUsd).toBeCloseTo(0.04 * 5 + 0.06 * 8, 6);
+  });
+
+  it("re-reads a large growing file only after the resync delay", () => {
+    tempHome = mkdtempSync(join(tmpdir(), "hx-sync-large-"));
+    const dir = join(tempHome, ".claude", "projects", "repo");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "s.jsonl");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-06T09:00:00.000Z",
+        message: { id: "msg_1", model: "claude-sonnet-4", usage: { input_tokens: 10 } },
+      }) + "\n",
+    );
+    truncateSync(file, 26 * 1024 * 1024); // Sparse padding, above the large-file size.
+
+    const home = tempHome;
+    const scan = (known: number) =>
+      scanLocalAgentSessions({ home, sinceMtimeByPath: new Map([[file, known]]) });
+    expect(scanLocalAgentSessions({ home: tempHome })).toHaveLength(1);
+    expect(scan(Date.now() - 60_000)).toHaveLength(0);
+    expect(scan(Date.now() - 6 * 60_000)).toHaveLength(1);
   });
 
   it("extracts skill slugs from SKILL.md paths and skill tool calls without leaking prompt text", () => {

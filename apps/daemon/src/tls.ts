@@ -1,4 +1,4 @@
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, X509Certificate } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import os from 'node:os';
@@ -75,6 +75,35 @@ export async function loadOrCreateTlsIdentity(
     key: pems.private,
     spkiFingerprint: computeSpkiFingerprint(pems.cert),
   };
+}
+
+/**
+ * Loads an operator-supplied PEM certificate + private key (for example from
+ * `tailscale cert`). Unlike `loadOrCreateTlsIdentity`, never generates or writes.
+ */
+export function loadTlsIdentityFromFiles(certPath: string, keyPath: string): TlsIdentity {
+  const cert = readPem(certPath, 'certificate');
+  const key = readPem(keyPath, 'private key');
+  const spkiFingerprint = computeSpkiFingerprint(cert);
+
+  let matches: boolean;
+  try {
+    matches = new X509Certificate(cert).checkPrivateKey(createPrivateKey(key));
+  } catch {
+    throw new Error(`Invalid TLS private key at ${keyPath}`);
+  }
+  if (!matches) {
+    throw new Error(`TLS private key ${keyPath} does not match certificate ${certPath}`);
+  }
+  return { cert, key, spkiFingerprint };
+}
+
+function readPem(filePath: string, label: string): string {
+  try {
+    return readFileSync(path.resolve(filePath), 'utf8');
+  } catch {
+    throw new Error(`Unable to read TLS ${label} at ${filePath}`);
+  }
 }
 
 function buildSubjectAltNames(extraHosts?: string[]) {

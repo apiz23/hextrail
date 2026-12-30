@@ -68,8 +68,8 @@ describe("pricing", () => {
       expect(estimateSpanCostUsd("claude-3-5-sonnet", 1_000_000, 1_000_000)).toBeCloseTo(18.0, 6);
       expect(estimateSpanCostUsd("claude-3-5-haiku", 1_000_000, 1_000_000)).toBeCloseTo(4.8, 6);
       expect(estimateSpanCostUsd("claude-haiku-4-5", 1_000_000, 1_000_000)).toBeCloseTo(6.0, 6);
-      expect(estimateSpanCostUsd("claude-opus", 1_000_000, 1_000_000)).toBeCloseTo(90.0, 6);
-      expect(estimateSpanCostUsd("claude-sonnet", 1_000_000, 1_000_000)).toBeCloseTo(18.0, 6);
+      expect(estimateSpanCostUsd("claude-opus", 1_000_000, 1_000_000)).toBeCloseTo(24.0, 6);
+      expect(estimateSpanCostUsd("claude-sonnet", 1_000_000, 1_000_000)).toBeCloseTo(12.0, 6);
     });
 
     it("matches Google Gemini 1.5, 2.0, 2.5, 3, and 4 models", () => {
@@ -77,7 +77,7 @@ describe("pricing", () => {
         0.5,
         6,
       );
-      expect(estimateSpanCostUsd("gemini-2.5-flash", 1_000_000, 1_000_000)).toBeCloseTo(0.75, 6);
+      expect(estimateSpanCostUsd("gemini-2.5-flash", 1_000_000, 1_000_000)).toBeCloseTo(2.8, 6);
       expect(estimateSpanCostUsd("gemini-2.5-pro", 1_000_000, 1_000_000)).toBeCloseTo(11.25, 6);
       expect(estimateSpanCostUsd("gemini-2.0-flash", 1_000_000, 1_000_000)).toBeCloseTo(0.5, 6);
       expect(estimateSpanCostUsd("gemini-1.5-pro", 1_000_000, 1_000_000)).toBeCloseTo(6.25, 6);
@@ -164,6 +164,66 @@ describe("pricing", () => {
       expect(estimateSpanCostUsd("model-[unclosed-v1", 1_000_000, 0, null, 0, 0, customRates)).toBe(
         5.0,
       );
+    });
+  });
+
+  describe("published rates", () => {
+    // [model, input, output, cache read, cache write] in USD per 1M tokens.
+    it.each([
+      ["claude-fable-5-2", 8, 40, 0.2, 10],
+      ["claude-fable-5-1", 10, 50, 0.25, 12.5],
+      ["claude-fable-5", 10, 50, 1, 12.5],
+      ["claude-opus-5-6", 4, 20, 0.2, 5],
+      ["claude-opus-5-5", 4, 20, 0.2, 5],
+      ["claude-opus-5", 5, 25, 0.5, 6.25],
+      ["claude-opus-4-5-20251101", 5, 25, 0.5, 6.25],
+      ["claude-opus-4-1", 15, 75, 1.5, 18.75],
+      ["claude-opus-4-20250514", 15, 75, 1.5, 18.75],
+      ["claude-sonnet-5-6", 2, 10, 0.1, 2.5],
+      ["claude-sonnet-5", 2, 10, 0.2, 2.5],
+      ["claude-sonnet-4-6", 3, 15, 0.3, 3.75],
+      ["claude-haiku-5-5", 0.1, 0.5, 0.01, 0.125],
+      ["claude-haiku-4-5", 1, 5, 0.1, 1.25],
+      ["gpt-6.3-astra", 8, 40, 0.4, 10],
+      ["gpt-6.2-sol", 2, 10, 0.1, 2.5],
+      ["gpt-6.1-sol", 2, 10, 0.1, 2.5],
+      ["gpt-6-sol", 2, 10, 0.2, 2.5],
+      ["gpt-6.1-terra", 1, 5, 0.05, 1.25],
+      ["gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
+      ["gpt-5.4-mini", 0.75, 4.5, 0.075, 0.75],
+      ["gpt-5.3-codex", 1.75, 14, 0.175, 1.75],
+      ["gpt-5-codex", 1.25, 10, 0.125, 1.25],
+      ["gemini-4-carbon-high", 4, 20, 0.2, 4],
+      ["gemini-4-neon-xhigh", 3, 15, 0.15, 3],
+      ["gemini-4-hydrogen-low", 1.5, 7.5, 0.075, 1.5],
+      ["gemini-helium-high", 1.5, 7.5, 0.075, 1.5],
+      ["gemini-3.1-pro-preview", 2, 12, 0.2, 2],
+      ["deepseek-flash", 0.15, 0.6, 0.003, 0.15],
+    ])("prices %s", (model, input, output, cacheRead, cacheWrite) => {
+      const M = 1_000_000;
+      expect(estimateSpanCostUsd(model, M, 0)).toBeCloseTo(input, 6);
+      expect(estimateSpanCostUsd(model, 0, M)).toBeCloseTo(output, 6);
+      expect(estimateSpanCostUsd(model, M, 0, null, M, 0)).toBeCloseTo(cacheRead, 6);
+      expect(estimateSpanCostUsd(model, M, 0, null, 0, M)).toBeCloseTo(cacheWrite, 6);
+    });
+
+    it("applies long-prompt rates to a single request only", () => {
+      const cost = (model: string, input: number, singleRequest: boolean) =>
+        estimateSpanCostUsd(model, input, 10_000, null, 0, 0, undefined, { singleRequest });
+
+      expect(cost("claude-haiku-5-5", 100_000, true)).toBeCloseTo(0.01 + 0.005, 6);
+      expect(cost("claude-haiku-5-5", 200_000, true)).toBeCloseTo(0.1 + 0.025, 6);
+      expect(cost("claude-haiku-5-5", 200_000, false)).toBeCloseTo(0.02 + 0.005, 6);
+      expect(cost("gpt-6.2-sol", 272_000, true)).toBeCloseTo(0.544 + 0.1, 6);
+      expect(cost("gpt-6.2-sol", 300_000, true)).toBeCloseTo(1.2 + 0.15, 6);
+      expect(cost("claude-opus-5-6", 500_000, true)).toBeCloseTo(2 + 0.2, 6);
+    });
+
+    it("prices 1-hour cache writes at twice the input rate", () => {
+      const cost = estimateSpanCostUsd("claude-opus-5-6", 100_000, 0, null, 0, 100_000, undefined, {
+        cacheWrite1hTokens: 60_000,
+      });
+      expect(cost).toBeCloseTo(0.04 * 5 + 0.06 * 8, 6);
     });
   });
 

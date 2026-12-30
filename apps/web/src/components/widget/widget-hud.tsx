@@ -20,6 +20,7 @@ import {
 } from "@/components/usage/provider-colors";
 import type { WidgetSnapshot, WidgetWindow } from "@/lib/queries/widget";
 import { cn } from "@/lib/utils";
+import { totalTokens } from "@/lib/tokens";
 
 const WINDOWS: readonly WidgetWindow[] = ["1h", "24h", "7d", "30d"];
 const POLL_INTERVAL_MS = 15_000;
@@ -317,11 +318,12 @@ export function WidgetHud({
   }
 
   // Derived metrics
-  const totalTokens =
-    snapshot.tokens.input +
-    snapshot.tokens.output +
-    snapshot.tokens.cacheRead +
-    snapshot.tokens.cacheWrite;
+  const tokenSum = totalTokens({
+    inputTokens: snapshot.tokens.input,
+    outputTokens: snapshot.tokens.output,
+    cacheReadTokens: snapshot.tokens.cacheRead,
+    cacheWriteTokens: snapshot.tokens.cacheWrite,
+  });
   const overBudget =
     showBudget && snapshot.budget.dailyUsd > 0 && snapshot.budget.usedPct >= 90;
   const highError = snapshot.traces.errorRate > 0.1;
@@ -404,6 +406,10 @@ export function WidgetHud({
   const budgetScale = Math.min(1, Math.max(0, snapshot.budget.usedPct / 100));
   const cacheScale = Math.min(1, Math.max(0, snapshot.cacheHitPct / 100));
 
+  // Spend is a total, so it takes the color of the provider that leads it.
+  const spendColor = snapshot.topProvider
+    ? providerChartColor(snapshot.topProvider.name)
+    : "var(--primary)";
   const topProviders = snapshot.providers.slice(0, 3);
   const topModels = snapshot.models.slice(0, 3);
 
@@ -603,12 +609,12 @@ export function WidgetHud({
               <linearGradient id="hx-hud-area" x1="0" y1="0" x2="0" y2="1">
                 <stop
                   offset="0%"
-                  stopColor={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                  stopColor={alertState ? "var(--destructive)" : spendColor}
                   stopOpacity="0.34"
                 />
                 <stop
                   offset="100%"
-                  stopColor={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                  stopColor={alertState ? "var(--destructive)" : spendColor}
                   stopOpacity="0.01"
                 />
               </linearGradient>
@@ -642,7 +648,7 @@ export function WidgetHud({
               <path
                 d={linePath}
                 fill="none"
-                stroke={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                stroke={alertState ? "var(--destructive)" : spendColor}
                 strokeWidth="2.2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -656,7 +662,7 @@ export function WidgetHud({
                 cy={chartPoints[peakIdx].y}
                 r="2.5"
                 fill="var(--background)"
-                stroke={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                stroke={alertState ? "var(--destructive)" : spendColor}
                 strokeWidth="1.8"
               />
             ) : null}
@@ -688,14 +694,14 @@ export function WidgetHud({
                   cx={0}
                   cy={activePoint.y}
                   r={scrubIdx !== null ? 7 : 5.5}
-                  fill={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                  fill={alertState ? "var(--destructive)" : spendColor}
                   opacity="0.22"
                 />
                 <circle
                   cx={0}
                   cy={activePoint.y}
                   r={scrubIdx !== null ? 3.5 : 3}
-                  fill={alertState ? "var(--destructive)" : "var(--chart-2)"}
+                  fill={alertState ? "var(--destructive)" : spendColor}
                   stroke="var(--card)"
                   strokeWidth="1.5"
                 />
@@ -755,9 +761,12 @@ export function WidgetHud({
             <div
               className={cn(
                 "h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
-                overBudget ? "bg-destructive" : "bg-chart-2",
+                overBudget && "bg-destructive",
               )}
-              style={{ transform: `scaleX(${budgetScale})` }}
+              style={{
+                transform: `scaleX(${budgetScale})`,
+                backgroundColor: overBudget ? undefined : spendColor,
+              }}
             />
           </div>
         </div>
@@ -846,7 +855,7 @@ export function WidgetHud({
                       <div
                         className="hx-bar-enter h-full w-full origin-left rounded-full transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
                         style={{
-                          backgroundColor: `var(--chart-${Math.min(5, idx + 2)})`,
+                          backgroundColor: providerChartColor(item.provider ?? item.name),
                           transform: `scaleX(${Math.max(0.03, Math.min(1, item.sharePct / 100))})`,
                           transitionDelay: `${idx * 35}ms`,
                         }}
@@ -875,7 +884,7 @@ export function WidgetHud({
           {Math.round(snapshot.cacheHitPct)}% hit
         </span>
         <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-          · {formatCompact(totalTokens)} tok
+          · {formatCompact(tokenSum)} tok
         </span>
       </div>
 
@@ -916,7 +925,7 @@ export function WidgetHud({
                 <div className="rounded-lg border border-border bg-card px-2 py-1.5">
                   <div className="text-[10px] text-muted-foreground">Tokens</div>
                   <div className="font-medium text-foreground">
-                    {formatCompact(totalTokens)}
+                    {formatCompact(tokenSum)}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
                     prev {formatCompact(snapshot.comparison.prevTokens)}

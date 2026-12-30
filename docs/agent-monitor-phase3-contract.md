@@ -54,7 +54,8 @@ Already implemented in `apps/daemon/src/server.ts` (`handleSummary`) and typed i
   - Response: `Content-Type: application/json; charset=utf-8`, `ETag: "<24-hex>"`, `Cache-Control: no-store`.
 - **Transport security:**
   - HTTPS only (`https://` scheme required; cleartext `http://` URLs MUST be rejected by widget clients).
-  - Dual-endpoint fallback: when `lanUrl` is configured, try `lanUrl` first with a short timeout (`2.5s`), then fall back to `tsUrl` (`7s` timeout).
+  - **Android, same network only:** a request is sent only when the phone's Wi-Fi or Ethernet network has the endpoint's address in its own subnet, and it is bound to that network. Mobile data and VPN routes (Tailscale included) never qualify. Elsewhere nothing is sent and widgets show the last saved summary with its age.
+  - iOS dual-endpoint fallback: when `lanUrl` is configured, try `lanUrl` first with a short timeout (`2.5s`), then fall back to `tsUrl` (`7s` timeout).
   - SPKI certificate pinning against `hextrail.widget.spkiFp` (`sha256:<base64url>`) is required before production release with self-signed `agentd tls init` certificates (see §10).
 
 ### Response Payload (`200 OK`)
@@ -88,11 +89,12 @@ Already implemented in `apps/daemon/src/server.ts` (`handleSummary`) and typed i
 ### Size Cap & Lock-Screen Redaction
 - Daemon enforces `< 1536` bytes (`MAX_SUMMARY_BYTES = 1536`) by trimming lowest-priority trailing items. Clients defensively cap accepted response bodies (e.g., `<= 2048` bytes).
 - Daemon applies `redactSecrets(...)` and length truncation (`host.name` ≤ 64, `title` ≤ 80, `repo` basename only ≤ 48, `branch` ≤ 48).
+- Optional `tokensByDay` (`{ lastDay, totals, byProvider? }`, last 7 UTC days) carries token totals only; `byProvider` splits `totals` per provider for chart colors. See `docs/agent-monitor-stats-contract.md`.
 - **Zero code, file paths, or raw commands** appear anywhere in `/api/summary` or on widget surfaces.
 - Widget clients additionally sanitize displayed strings (strip control chars/newlines, truncate safely) and never render unredacted error bodies from the network.
 
 ### Conditional Requests (`ETag` / `304 Not Modified`)
-- Daemon computes `ETag` as `"<first 24 hex chars of SHA-256(JSON({ host, counts, items }))>"` (excluding `ts`, so unchanged state returns `304` even as wall-clock time advances).
+- Daemon computes `ETag` as `"<first 24 hex chars of SHA-256(JSON({ host, counts, items, stats, tokensByDay }))>"` (excluding `ts`, so unchanged state returns `304` even as wall-clock time advances).
 - On `304 Not Modified`:
   - Body is empty.
   - Widget keeps its cached `SummaryResponse`, updates `lastFetchedAtMs = now`, and updates stored `ETag` if present.
@@ -186,7 +188,7 @@ Matches `apps/mobile/app.json` (`"scheme": "t3app"`):
 
 - **Baseline ($0, zero cloud):** OS-scheduled polling every **15–30 minutes**:
   - **iOS:** WidgetKit `TimelineProvider` requests reload after `15 minutes` (system budget typically delivers 15–30 min cadence).
-  - **Android:** `WorkManager` `PeriodicWorkRequest` with `15 minute` repeat interval (`NetworkType.CONNECTED`) plus `appwidget-provider` `updatePeriodMillis="1800000"` (30 min OS fallback).
+  - **Android:** `WorkManager` `PeriodicWorkRequest` with `15 minute` repeat interval (`NetworkType.CONNECTED`, host network only, see §3) plus `appwidget-provider` `updatePeriodMillis="1800000"` (30 min OS fallback).
 - **Bandwidth efficiency:** Every poll sends `If-None-Match` with the last `ETag`; unchanged hosts reply `304 Not Modified` with an empty body.
 - **Foreground sync:** When the user opens the main Hextrail app, the app may refresh config/cache and trigger `WidgetCenter.shared.reloadAllTimelines()` (iOS) or `HextrailGlanceWidget().updateAll(context)` (Android).
 - **Future (Phase 4):** Optional stateless push worker (`{ "wake": true }`) may trigger near-real-time widget reloads without changing the `/api/summary` contract.
@@ -195,7 +197,7 @@ Matches `apps/mobile/app.json` (`"scheme": "t3app"`):
 
 ## 8. Shared Config & Secret Storage Contract
 
-The Expo/React Native companion app writes these keys upon successful pairing and **clears all of them** upon local revoke, re-pair, or sign-out.
+The Expo/React Native companion app writes these keys upon successful pairing and **clears all of them** upon local revoke or sign-out. Android keeps the saved summary across app starts and drops it when the paired host's SPKI fingerprint changes.
 
 ### Non-Secret Metadata & Cache Keys (Identical on iOS & Android)
 
@@ -208,6 +210,7 @@ The Expo/React Native companion app writes these keys upon successful pairing an
 | `hextrail.widget.etag` | `string?` | Last `ETag` returned by `GET /api/summary` |
 | `hextrail.widget.lastSummaryJson` | `string?` | Last redacted `SummaryResponse` JSON payload |
 | `hextrail.widget.lastFetchedAtMs` | `int64` | Epoch milliseconds of last successful `200` or `304` response |
+| `hextrail.widget.offNetwork` | `bool` | Android only. `true` when the last refresh was skipped because the phone was not on the host's network |
 | `hextrail.widget.authFailed` | `bool` | `true` after `401`/`403` until main app re-pairs |
 
 ### Platform Storage Containers

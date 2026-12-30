@@ -1,9 +1,8 @@
 /**
  * Distinct chart colors per provider.
  *
- * The shared --chart-1..5 ramp is monochrome blue, which makes multi-provider
- * series hard to tell apart. Brand-ish hue tokens live in globals.css so charts
- * can use one stable color per provider in light and dark mode.
+ * The hue tokens live in globals.css, so a provider keeps one stable color in
+ * every chart, in light and dark mode.
  */
 
 const PROVIDER_MATCHES: readonly {
@@ -35,15 +34,27 @@ export function providerLabel(raw: string): string {
   return raw;
 }
 
+/** Normalized series key for a raw provider id; unknown providers share "other". */
+export function providerKey(raw: string): string {
+  const value = raw.trim().toLowerCase();
+  return (
+    PROVIDER_MATCHES.find((entry) =>
+      entry.matches.some((match) => value.includes(match)),
+    )?.key ?? "other"
+  );
+}
+
+/** Stack and legend order for provider series. */
+export const PROVIDER_KEYS = [...PROVIDER_MATCHES.map((entry) => entry.key), "other"];
+
+/** Label for a key returned by `providerKey`. */
+export function providerKeyLabel(key: string): string {
+  return key === "other" ? "Other" : providerLabel(key);
+}
+
 /** Color for a raw provider id ("claude-code", "antigravity", ...). */
 export function providerChartColor(raw: string): string {
-  const value = raw.trim().toLowerCase();
-  for (const entry of PROVIDER_MATCHES) {
-    if (entry.matches.some((match) => value.includes(match))) {
-      return `var(--chart-provider-${entry.key})`;
-    }
-  }
-  return "var(--chart-provider-other)";
+  return `var(--chart-provider-${providerKey(raw)})`;
 }
 
 /** Color for an already-normalized series key ("claude", "codex", ...). */

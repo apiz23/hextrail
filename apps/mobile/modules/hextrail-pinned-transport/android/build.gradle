@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.hextrail.mobile'
+version = '0.1.0'
+
+android {
+  namespace "dev.hextrail.mobile.pinnedtransport"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // OkHttp comes from React Native, so both always use the same version.
+  implementation 'com.facebook.react:react-android'
+}

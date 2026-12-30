@@ -63,6 +63,16 @@ function isWildcardHost(hostname: string): boolean {
   return hostname === '0.0.0.0' || hostname === '::' || hostname === '0:0:0:0:0:0:0:0';
 }
 
+/**
+ * Validates an operator-supplied allowed host (`host` or `host:port`) and returns
+ * its bare hostname, or null when `HostAllowlist` would silently ignore it.
+ */
+export function parseAllowedHost(raw: string): string | null {
+  const parsed = parseHostHeaderValue(raw);
+  if (!parsed || isWildcardHost(parsed.hostname)) return null;
+  return parsed.hostname;
+}
+
 export class HostAllowlist {
   private readonly allowedHostnames = new Set<string>();
   private readonly allowedHostPorts = new Set<string>();

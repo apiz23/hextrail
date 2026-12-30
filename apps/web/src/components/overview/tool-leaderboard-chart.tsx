@@ -11,28 +11,25 @@ import {
 } from "@/components/ui/card";
 import {
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import { stackByProvider } from "@/components/usage/provider-stack";
 import type { ToolLeaderboardPoint } from "@/lib/queries/types";
-
-const chartConfig = {
-  calls: {
-    label: "Calls",
-    color: "var(--chart-2)",
-  },
-  errors: {
-    label: "Errors",
-    color: "var(--destructive)",
-  },
-} satisfies ChartConfig;
 
 export function ToolLeaderboardChart({
   data,
 }: {
   data: readonly ToolLeaderboardPoint[];
 }) {
+  const { keys, config, data: rows } = stackByProvider(data);
+  const chartConfig: ChartConfig = {
+    ...config,
+    errors: { label: "Errors", color: "var(--destructive)" },
+  };
   const totalCalls = data.reduce((sum, item) => sum + item.calls, 0);
 
   return (
@@ -58,9 +55,9 @@ export function ToolLeaderboardChart({
             No tool or skill telemetry in range yet
           </div>
         ) : (
-          <ChartContainer config={chartConfig} className="h-56 w-full">
+          <ChartContainer config={chartConfig} className="h-72 w-full">
             <BarChart
-              data={[...data]}
+              data={rows}
               layout="vertical"
               margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
             >
@@ -87,18 +84,21 @@ export function ToolLeaderboardChart({
                 cursor={{ fill: "var(--muted)", opacity: 0.35 }}
                 content={<ChartTooltipContent />}
               />
-              <Bar
-                dataKey="calls"
-                fill="var(--color-calls)"
-                radius={0}
-                barSize={18}
-              />
-              <Bar
-                dataKey="errors"
-                fill="var(--color-errors)"
-                radius={0}
-                barSize={18}
-              />
+              <ChartLegend content={<ChartLegendContent />} />
+              {keys.map((key) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="providers"
+                  fill={`var(--color-${key})`}
+                  stroke="var(--card)"
+                  strokeWidth={1}
+                  barSize={14}
+                />
+              ))}
+              {data.some((point) => point.errors > 0) ? (
+                <Bar dataKey="errors" fill="var(--color-errors)" barSize={4} />
+              ) : null}
             </BarChart>
           </ChartContainer>
         )}

@@ -36,7 +36,9 @@ import {
   MIN_STATS_WINDOW_DAYS,
   MS_PER_DAY,
   buildStatsResponse,
+  splitDailyByProvider,
 } from './stats.js';
+import type { DashboardUsageReader, ImportedUsage } from './dashboard-usage.js';
 import { sha256Hex, type DaemonStore } from './store.js';
 import {
   ThreadNotFoundError,
@@ -46,6 +48,7 @@ import {
 import { loadOrCreateTlsIdentity, type TlsIdentity } from './tls.js';
 
 const MAX_SUMMARY_BYTES = 1536;
+const SUMMARY_TOKEN_DAYS = 7;
 const MAX_BODY_BYTES = 64 * 1024;
 const VALID_PROVIDERS = new Set<string>(PROVIDERS);
 
@@ -76,6 +79,8 @@ export interface DaemonServerOptions {
   pairingTtlMs?: number;
   now?: () => number;
   pushWake?: { wake(): Promise<boolean> | boolean };
+  /** Adds sessions imported by the web dashboard to stats. Off when omitted. */
+  dashboardUsage?: DashboardUsageReader;
 }
 
 interface WsClientState {
@@ -107,6 +112,7 @@ export class DaemonServer {
   private readonly dpopReplayCache: DpopReplayCache;
   private readonly pairing: PairingManager;
   private readonly pushWake?: { wake(): Promise<boolean> | boolean };
+  private readonly dashboardUsage?: DashboardUsageReader;
 
   private httpServer: Server | HttpsServer | null = null;
   private wss: WebSocketServer | null = null;
@@ -130,6 +136,7 @@ export class DaemonServer {
     this.hostAllowlist = new HostAllowlist(this.host, options.allowedHosts);
     this.dpopReplayCache = createDpopReplayCache(this.now);
     this.pushWake = options.pushWake;
+    this.dashboardUsage = options.dashboardUsage;
     this.pairing = new PairingManager({
       store: this.store,
       pairingTtlMs: options.pairingTtlMs,
@@ -559,6 +566,7 @@ export class DaemonServer {
       threads,
       now,
       windowDays,
+      imported: this.importedUsage(windowStart, threads),
     });
 
     const body = JSON.stringify(redactValue(stats));
@@ -570,15 +578,36 @@ export class DaemonServer {
     res.end(body);
   }
 
+  /** Threads run by `agentd` are also imported by the dashboard, so skip them. */
+  private importedUsage(
+    sinceMs: number,
+    threads: ReadonlyArray<ThreadRow>,
+  ): ImportedUsage | undefined {
+    const ownSessions = new Set<string>();
+    for (const thread of threads) {
+      if (thread.provider_session_id) ownSessions.add(thread.provider_session_id);
+    }
+    return this.dashboardUsage?.read(sinceMs, ownSessions);
+  }
+
   private handleSummary(req: IncomingMessage, res: ServerResponse): void {
     const now = this.now();
     const threads = this.store.listThreads();
+    const weekStart = Math.max(0, now - SUMMARY_TOKEN_DAYS * MS_PER_DAY);
+    const daily = buildStatsResponse({
+      events: this.store.listStatsEvents(weekStart),
+      threads,
+      now,
+      windowDays: SUMMARY_TOKEN_DAYS,
+      imported: this.importedUsage(weekStart, threads),
+    }).daily.slice(-SUMMARY_TOKEN_DAYS);
     const windowStart = Math.max(0, now - MS_PER_DAY);
     const todayStats = buildStatsResponse({
       events: this.store.listStatsEvents(windowStart),
       threads,
       now,
       windowDays: 1,
+      imported: this.importedUsage(windowStart, threads),
     });
     const counts = todayStats.statusCounts;
 
@@ -606,6 +635,11 @@ export class DaemonServer {
       counts,
       items,
       stats: todayStats.totals,
+      tokensByDay: {
+        lastDay: daily[daily.length - 1]!.day,
+        totals: daily.map((row) => row.totalTokens),
+        byProvider: splitDailyByProvider(daily),
+      },
     };
 
     while (
@@ -621,6 +655,7 @@ export class DaemonServer {
         counts: payload.counts,
         items: payload.items,
         stats: payload.stats,
+        tokensByDay: payload.tokensByDay,
       }),
     ).slice(0, 24);
     const etag = `"${stateHash}"`;

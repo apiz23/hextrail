@@ -25,6 +25,7 @@ import {
   type ProviderSeriesPoint,
 } from "@/lib/queries/traces";
 import type {
+  ActivityPoint,
   OverviewAnalytics,
   OverviewStats,
   ProjectSummary,
@@ -166,7 +167,7 @@ export async function loadTraceDetail(
 export async function loadActivity(
   context: DashboardContext,
 ): Promise<{
-  points: { label: string; traces: number; errors: number }[];
+  points: ActivityPoint[];
   error: QueryError | null;
 }> {
   const buckets =

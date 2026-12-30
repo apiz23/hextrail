@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Linking, StyleSheet, Text, View } from 'react-native';
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import {
-  safeParseSummaryResponse,
-  type ThreadRow,
-} from '@hextrail/protocol';
+import { safeParseSummaryResponse } from '@hextrail/protocol';
+import { parseAppLink } from './src/lib/app-link.js';
 import { createDpopHeader } from './src/lib/dpop.js';
+import { getDaemonTransport } from './src/lib/pinned-transport.js';
 import { probeDaemonEndpoints, type ProbeResult } from './src/lib/probe.js';
 import { CredentialStore, type PairedCredentials } from './src/lib/storage.js';
 import { createWidgetBridge, type WidgetBridge } from './src/lib/widget-bridge.js';
@@ -18,16 +18,21 @@ import { BottomNav, type BottomNavTab } from './src/components/BottomNav.js';
 import { PairingScreen } from './src/screens/PairingScreen.js';
 import { SettingsScreen } from './src/screens/SettingsScreen.js';
 import { StatsScreen } from './src/screens/StatsScreen.js';
-import { ThreadDetailScreen } from './src/screens/ThreadDetailScreen.js';
-import { ThreadsScreen } from './src/screens/ThreadsScreen.js';
-import { COLORS } from './src/theme.js';
+import { COLORS, FONTS } from './src/theme.js';
+
+// Bundled with the app, so no font is ever fetched over the network.
+const FONT_ASSETS = {
+  [FONTS.heading]: require('./assets/fonts/SpaceGrotesk_600SemiBold.ttf'),
+  [FONTS.regular]: require('./assets/fonts/Inter_400Regular.ttf'),
+  [FONTS.medium]: require('./assets/fonts/Inter_500Medium.ttf'),
+  [FONTS.semibold]: require('./assets/fonts/Inter_600SemiBold.ttf'),
+  [FONTS.mono]: require('./assets/fonts/GeistMono_400Regular.ttf'),
+  [FONTS.monoMedium]: require('./assets/fonts/GeistMono_500Medium.ttf'),
+};
 
 type Route =
   | { name: 'Pairing' }
-  | { name: 'Stats' }
-  | { name: 'Threads' }
-  | { name: 'ThreadDetail'; threadId: string }
-  | { name: 'Settings'; returnTo?: 'Stats' | 'Threads' };
+  | { name: BottomNavTab };
 
 function normalizeBaseUrl(url: string): string {
   return url.replace(/\/+$/, '');
@@ -44,16 +49,19 @@ export default function App() {
     widgetBridgeRef.current = createWidgetBridge();
   }
 
+  const initialLinkHandledRef = useRef(false);
+
+  const [fontsLoaded, fontError] = useFonts(FONT_ASSETS);
   const [booting, setBooting] = useState(true);
   const [credentials, setCredentials] = useState<PairedCredentials | null>(null);
   const [route, setRoute] = useState<Route>({ name: 'Pairing' });
   const [notice, setNotice] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
 
   const wsRef = useRef<WsController | null>(null);
   if (!wsRef.current) {
     wsRef.current = new WsController({
+      wsFactory: getDaemonTransport().wsFactory,
       onRevoked: (reason) => {
         void widgetBridgeRef.current?.clear();
         void credentialStoreRef.current?.clear();
@@ -80,6 +88,7 @@ export default function App() {
   const hydrateFromHost = useCallback(async (creds: PairedCredentials, baseUrl: string) => {
     const controller = wsRef.current!;
     const cleanBase = normalizeBaseUrl(baseUrl);
+    const daemonFetch = getDaemonTransport().fetchFor(creds.spkiFp);
 
     try {
       const summaryDpop = createDpopHeader({
@@ -88,7 +97,7 @@ export default function App() {
         accessToken: creds.widgetToken,
         privateKey: creds.privateKeyJwk,
       });
-      const summaryRes = await fetch(`${cleanBase}/api/summary`, {
+      const summaryRes = await daemonFetch(`${cleanBase}/api/summary`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${creds.widgetToken}`,
@@ -104,32 +113,7 @@ export default function App() {
         }
       }
     } catch {
-      // Summary hydration is best-effort; WS replay_batch is authoritative
-    }
-
-    try {
-      const dpop = createDpopHeader({
-        method: 'GET',
-        path: '/api/threads',
-        accessToken: creds.bearerToken,
-        privateKey: creds.privateKeyJwk,
-      });
-      const threadsRes = await fetch(`${cleanBase}/api/threads`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${creds.bearerToken}`,
-          DPoP: dpop,
-          Accept: 'application/json',
-        },
-      });
-      if (threadsRes.ok) {
-        const json = (await threadsRes.json()) as { threads?: ThreadRow[] };
-        if (Array.isArray(json.threads)) {
-          controller.hydrateThreads(json.threads);
-        }
-      }
-    } catch {
-      // Best-effort metadata hydration
+      // Summary hydration is best-effort
     }
   }, []);
 
@@ -150,6 +134,8 @@ export default function App() {
             tsUrl: creds.tsUrl,
             lanUrl: creds.lanUrl,
             expectedSpkiFp: creds.spkiFp,
+            probeFn: getDaemonTransport().probeFn,
+            requireVerifiedSpki: getDaemonTransport().pinned,
           });
           chosenUrl = probe.url;
           chosenTransport = probe.kind;
@@ -211,16 +197,6 @@ export default function App() {
     [connectWithCredentials],
   );
 
-  const handleRefresh = useCallback(() => {
-    if (!credentials) return;
-    setRefreshing(true);
-    setStatsRefreshKey((k) => k + 1);
-    void widgetBridgeRef.current?.reload();
-    void connectWithCredentials(credentials).finally(() => {
-      setRefreshing(false);
-    });
-  }, [connectWithCredentials, credentials]);
-
   const handleReconnect = useCallback(() => {
     if (!credentials) return;
     wsRef.current!.reconnectNow();
@@ -241,29 +217,54 @@ export default function App() {
   }, []);
 
   const handleSelectTab = useCallback((tab: BottomNavTab) => {
-    if (tab === 'Stats') {
-      setRoute({ name: 'Stats' });
-    } else if (tab === 'Threads') {
-      setRoute({ name: 'Threads' });
-    } else {
-      setRoute({ name: 'Settings' });
-    }
+    setRoute({ name: tab });
   }, []);
 
-  if (booting) {
+  // Android system Back walks up the route tree and leaves the app from Stats.
+  const hasCredentials = credentials !== null;
+  useEffect(() => {
+    const parent: Route | null =
+      route.name === 'Settings' || (route.name === 'Pairing' && hasCredentials)
+        ? { name: 'Stats' }
+        : null;
+    if (!parent) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setRoute(parent);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [route.name, hasCredentials]);
+
+  // Widget taps open a read-only screen, but only once a phone is paired.
+  useEffect(() => {
+    if (!hasCredentials) return;
+    let cancelled = false;
+    const open = (url: string | null | undefined) => {
+      const link = parseAppLink(url);
+      if (link && !cancelled) setRoute(link);
+    };
+    if (!initialLinkHandledRef.current) {
+      initialLinkHandledRef.current = true;
+      void Linking.getInitialURL().then(open, () => undefined);
+    }
+    const subscription = Linking.addEventListener('url', ({ url }) => open(url));
+    return () => {
+      cancelled = true;
+      subscription.remove();
+    };
+  }, [hasCredentials]);
+
+  if (booting || (!fontsLoaded && !fontError)) {
     return (
       <SafeAreaProvider>
         <StatusBar style="light" />
         <View style={styles.bootContainer}>
-          <ActivityIndicator size="large" color={COLORS.accent} />
+          <ActivityIndicator size="large" color={COLORS.foreground} />
           <Text style={styles.bootText}>Loading Hextrail…</Text>
         </View>
       </SafeAreaProvider>
     );
   }
-
-  const isTabRoute =
-    route.name === 'Stats' || route.name === 'Threads' || route.name === 'Settings';
 
   return (
     <SafeAreaProvider>
@@ -274,14 +275,6 @@ export default function App() {
           onCancel={credentials ? () => setRoute({ name: 'Stats' }) : undefined}
           notice={notice}
         />
-      ) : route.name === 'ThreadDetail' ? (
-        <ThreadDetailScreen
-          thread={wsState.threads.find((t) => t.id === route.threadId) ?? null}
-          events={wsState.eventsByThread[route.threadId] ?? []}
-          pendingApprovals={wsState.pendingApprovalsByThread[route.threadId] ?? []}
-          connected={wsState.connectionStatus === 'connected'}
-          onBack={() => setRoute({ name: 'Threads' })}
-        />
       ) : (
         <View style={styles.appShell}>
           <View style={styles.screenArea}>
@@ -291,16 +284,7 @@ export default function App() {
                 baseUrl={wsState.endpointUrl ?? credentials?.tsUrl ?? ''}
                 wsState={wsState}
                 refreshKey={statsRefreshKey}
-                onOpenThreads={() => setRoute({ name: 'Threads' })}
                 onReconnect={handleReconnect}
-              />
-            ) : route.name === 'Threads' ? (
-              <ThreadsScreen
-                state={wsState}
-                refreshing={refreshing}
-                onRefresh={handleRefresh}
-                onReconnect={handleReconnect}
-                onSelectThread={(threadId) => setRoute({ name: 'ThreadDetail', threadId })}
               />
             ) : (
               <SettingsScreen
@@ -312,13 +296,7 @@ export default function App() {
               />
             )}
           </View>
-          {isTabRoute ? (
-            <BottomNav
-              activeTab={route.name}
-              onSelectTab={handleSelectTab}
-              waitingApprovalCount={wsState.counts.waitingApproval}
-            />
-          ) : null}
+          <BottomNav activeTab={route.name} onSelectTab={handleSelectTab} />
         </View>
       )}
     </SafeAreaProvider>
@@ -328,20 +306,20 @@ export default function App() {
 const styles = StyleSheet.create({
   appShell: {
     flex: 1,
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.background,
   },
   screenArea: {
     flex: 1,
   },
   bootContainer: {
     flex: 1,
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.background,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
   },
   bootText: {
-    color: COLORS.textSecondary,
+    color: COLORS.mutedForeground,
     fontSize: 14,
   },
 });

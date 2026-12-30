@@ -96,6 +96,18 @@ describe('dual-probe', () => {
     expect(result.url).toBe('https://mbp.local:8443');
   });
 
+  it('probes once and reports LAN when both URLs are the same address', async () => {
+    const result = await probeDaemonEndpoints({
+      tsUrl: 'https://192.168.1.20:8443/',
+      lanUrl: 'https://192.168.1.20:8443',
+      expectedSpkiFp: EXPECTED_FP,
+      probeFn: async () => ({ ok: true, status: 401, spkiFp: EXPECTED_FP }),
+    });
+
+    expect(result.kind).toBe('lan');
+    expect(result.attempts).toHaveLength(1);
+  });
+
   it('throws ProbeError when all endpoints fail or SPKI mismatches', async () => {
     const probeFn: ProbeFetchFn = async () => ({
       ok: true,

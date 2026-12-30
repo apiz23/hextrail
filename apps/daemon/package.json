@@ -1,7 +1,7 @@
 {
   "name": "@hextrail/daemon",
   "version": "0.1.0",
-  "description": "agentd — local-first coding agent monitor daemon (Phase 1, loopback only).",
+  "description": "agentd — local-first coding agent monitor daemon (loopback by default).",
   "license": "MIT",
   "private": true,
   "type": "module",

@@ -6,6 +6,8 @@
     "orientation": "portrait",
     "scheme": "t3app",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#171717",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "dev.hextrail.mobile",
@@ -15,8 +17,15 @@
     },
     "android": {
       "package": "dev.hextrail.mobile",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0A0A0A"
+      },
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_NETWORK_STATE"
       ]
     },
     "plugins": [

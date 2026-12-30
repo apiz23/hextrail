@@ -19,6 +19,7 @@ import {
   formatTokenCount,
   formatUsd,
 } from "@/components/usage/provider-charts";
+import { totalTokens } from "@/lib/tokens";
 
 export interface WindowTotals {
   key: "24h" | "7d" | "30d" | "90d";
@@ -30,15 +31,6 @@ export interface WindowTotals {
   cacheWriteTokens: number;
   calls: number;
   sessions: number;
-}
-
-function rowTotalTokens(row: WindowTotals): number {
-  return (
-    row.inputTokens +
-    row.outputTokens +
-    row.cacheReadTokens +
-    row.cacheWriteTokens
-  );
 }
 
 function relativePercent(value: number, max: number): number {
@@ -56,7 +48,7 @@ export function WindowTotalsCard({
     0,
   );
   const maxTokens = windows.reduce(
-    (max, row) => Math.max(max, rowTotalTokens(row)),
+    (max, row) => Math.max(max, totalTokens(row)),
     0,
   );
 
@@ -84,9 +76,9 @@ export function WindowTotalsCard({
           </TableHeader>
           <TableBody>
             {windows.map((row) => {
-              const totalTokens = rowTotalTokens(row);
+              const rowTokens = totalTokens(row);
               const costPct = relativePercent(row.costUsd, maxCost);
-              const tokensPct = relativePercent(totalTokens, maxTokens);
+              const tokensPct = relativePercent(rowTokens, maxTokens);
 
               return (
                 <TableRow key={row.key}>
@@ -106,7 +98,7 @@ export function WindowTotalsCard({
                     </div>
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs tabular-nums">
-                    <div>{formatTokenCount(totalTokens)}</div>
+                    <div>{formatTokenCount(rowTokens)}</div>
                     <div
                       aria-hidden="true"
                       className="mt-1 ml-auto h-1 w-full max-w-24 overflow-hidden rounded-full bg-muted"

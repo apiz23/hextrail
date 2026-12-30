@@ -355,6 +355,46 @@ describe("native SQLite backend", () => {
     expect(fallbackWithCache).toBeCloseTo(0.84, 6);
   });
 
+  it("keeps the per-request cost of synced sessions unless a custom price applies", () => {
+    const db = openSqliteDatabase(":memory:");
+    const { projectId } = seedProject(db);
+    const storedCost = (externalTraceId: string, allowUpdate: boolean) => {
+      const at = new Date().toISOString();
+      const { traceId } = ingestTrace(
+        {
+          projectId,
+          externalTraceId,
+          name: "synced",
+          status: "ok",
+          startedAt: at,
+          endedAt: at,
+          allowUpdate,
+          spans: [
+            {
+              externalSpanId: "s1",
+              name: "llm",
+              kind: "llm",
+              status: "ok",
+              startedAt: at,
+              endedAt: at,
+              attributes: { model: "gpt-6.2-sol", inputTokens: 1_000_000, estimatedCostUsd: 3.5 },
+            },
+          ],
+        },
+        db,
+      );
+      const row = db
+        .prepare(`SELECT total_cost_usd AS cost FROM hx_traces WHERE id = ?`)
+        .get(traceId) as { cost: number };
+      return row.cost;
+    };
+
+    expect(storedCost("synced", true)).toBeCloseTo(3.5, 6);
+    expect(storedCost("api", false)).toBeCloseTo(2, 6); // Only local sync is trusted.
+    updateSettings({ customPricing: { "GPT-6.2": { inputPer1M: 7, outputPer1M: 7 } } }, db);
+    expect(storedCost("custom", true)).toBeCloseTo(7, 6);
+  });
+
   it("merges metadata.skills and metadata.skillsUsed and scopes pruneOldTraces by userId", () => {
     const db = openSqliteDatabase(":memory:");
     const userA = seedProject(db);

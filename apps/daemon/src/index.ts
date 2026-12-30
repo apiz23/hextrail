@@ -61,6 +61,13 @@ export {
   type DaemonTlsOptions,
 } from './server.js';
 export {
+  DashboardUsageSource,
+  defaultDashboardDbPath,
+  type DashboardUsageReader,
+  type ImportedUsage,
+  type ImportedUsageRow,
+} from './dashboard-usage.js';
+export {
   MAX_BY_MODEL_ROWS,
   MAX_BY_TOOL_ROWS,
   MAX_STATS_WINDOW_DAYS,
@@ -100,6 +107,7 @@ export {
 export {
   defaultTlsDir,
   loadOrCreateTlsIdentity,
+  loadTlsIdentityFromFiles,
   type TlsIdentity,
   type TlsIdentityOptions,
 } from './tls.js';
