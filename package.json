@@ -26,8 +26,13 @@
   },
   "pnpm": {
     "overrides": {
-      "cross-spawn": ">=7.1.1",
-      "postcss": "^8.5.23"
+      "cross-spawn": "^7.1.1",
+      "postcss": "^8.5.23",
+      "es-toolkit": "^1.53.1",
+      "node-forge": "~1.5.0",
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.0"
     }
   }
 }
