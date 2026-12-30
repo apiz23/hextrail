@@ -25,15 +25,12 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import { stackByProvider } from "@/components/usage/provider-stack";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TimeRangeKey } from "@/lib/data/time-ranges";
 import type { ActivityPoint } from "@/lib/queries/types";
 
-const chartConfig = {
-  traces: {
-    label: "Traces",
-    color: "var(--chart-1)",
-  },
+const ERROR_CONFIG = {
   errors: {
     label: "Errors",
     color: "var(--destructive)",
@@ -61,10 +58,13 @@ export function ActivityChart({
 }) {
   const [mode, setMode] = useState<"area" | "bar">("area");
 
-  const data = points.map((point) => ({
-    ...point,
-    label: formatBucketLabel(point.label, range),
-  }));
+  const { keys, config, data } = stackByProvider(
+    points.map((point) => ({
+      ...point,
+      label: formatBucketLabel(point.label, range),
+    })),
+  );
+  const chartConfig: ChartConfig = { ...config, ...ERROR_CONFIG };
 
   const total = data.reduce((sum, point) => sum + point.traces, 0);
   const errors = data.reduce((sum, point) => sum + point.errors, 0);
@@ -102,32 +102,6 @@ export function ActivityChart({
               data={data}
               margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
             >
-              <defs>
-                <linearGradient id="fillTraces" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="5%"
-                    stopColor="var(--color-traces)"
-                    stopOpacity={0.32}
-                  />
-                  <stop
-                    offset="95%"
-                    stopColor="var(--color-traces)"
-                    stopOpacity={0.02}
-                  />
-                </linearGradient>
-                <linearGradient id="fillErrors" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="5%"
-                    stopColor="var(--color-errors)"
-                    stopOpacity={0.35}
-                  />
-                  <stop
-                    offset="95%"
-                    stopColor="var(--color-errors)"
-                    stopOpacity={0.02}
-                  />
-                </linearGradient>
-              </defs>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
               <XAxis
                 dataKey="label"
@@ -146,20 +120,28 @@ export function ActivityChart({
               />
               <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
               <ChartLegend content={<ChartLegendContent />} />
-              <Area
-                dataKey="traces"
-                type="monotone"
-                fill="url(#fillTraces)"
-                stroke="var(--color-traces)"
-                strokeWidth={2}
-              />
-              <Area
-                dataKey="errors"
-                type="monotone"
-                fill="url(#fillErrors)"
-                stroke="var(--color-errors)"
-                strokeWidth={2}
-              />
+              {keys.map((key) => (
+                <Area
+                  key={key}
+                  dataKey={key}
+                  type="monotone"
+                  stackId="providers"
+                  fill={`var(--color-${key})`}
+                  fillOpacity={0.3}
+                  stroke={`var(--color-${key})`}
+                  strokeWidth={2}
+                />
+              ))}
+              {errors > 0 ? (
+                <Area
+                  dataKey="errors"
+                  type="monotone"
+                  fill="none"
+                  stroke="var(--color-errors)"
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                />
+              ) : null}
             </AreaChart>
           ) : (
             <BarChart
@@ -184,16 +166,19 @@ export function ActivityChart({
               />
               <ChartTooltip content={<ChartTooltipContent />} />
               <ChartLegend content={<ChartLegendContent />} />
-              <Bar
-                dataKey="traces"
-                fill="var(--color-traces)"
-                radius={0}
-              />
-              <Bar
-                dataKey="errors"
-                fill="var(--color-errors)"
-                radius={0}
-              />
+              {keys.map((key) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="providers"
+                  fill={`var(--color-${key})`}
+                  stroke="var(--card)"
+                  strokeWidth={1}
+                />
+              ))}
+              {errors > 0 ? (
+                <Bar dataKey="errors" fill="var(--color-errors)" />
+              ) : null}
             </BarChart>
           )}
         </ChartContainer>

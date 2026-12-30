@@ -24,11 +24,19 @@
   --border: oklch(0.95 0 0);
   --input: oklch(0.97 0 0);
   --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.81 0.1 252);
-  --chart-2: oklch(0.62 0.19 260);
-  --chart-3: oklch(0.55 0.22 263);
-  --chart-4: oklch(0.49 0.22 264);
-  --chart-5: oklch(0.42 0.18 266);
+  /* One hue per provider. The set is checked for color-blind separation. */
+  --chart-provider-claude: #f47230;
+  --chart-provider-codex: #00b894;
+  --chart-provider-antigravity: #6a4ce2;
+  --chart-provider-gemini: #f2a600;
+  --chart-provider-cursor: #257de0;
+  --chart-provider-opencode: #ee7fac;
+  --chart-provider-other: #737373;
+  --chart-1: var(--chart-provider-claude);
+  --chart-2: var(--chart-provider-codex);
+  --chart-3: var(--chart-provider-antigravity);
+  --chart-4: var(--chart-provider-gemini);
+  --chart-5: var(--chart-provider-opencode);
   /* Status colors carry meaning: success / warning / error only. */
   --success: oklch(0.45 0.14 155);
   --warning: oklch(0.5 0.14 70);
@@ -84,11 +92,18 @@
   --border: oklch(0.269 0 0);
   --input: oklch(0.269 0 0);
   --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.81 0.1 252);
-  --chart-2: oklch(0.62 0.19 260);
-  --chart-3: oklch(0.55 0.22 263);
-  --chart-4: oklch(0.49 0.22 264);
-  --chart-5: oklch(0.42 0.18 266);
+  --chart-provider-claude: #e76624;
+  --chart-provider-codex: #00a888;
+  --chart-provider-antigravity: #9887ef;
+  --chart-provider-gemini: #d28e05;
+  --chart-provider-cursor: #338ced;
+  --chart-provider-opencode: #e24d8b;
+  --chart-provider-other: #8a8a8a;
+  --chart-1: var(--chart-provider-claude);
+  --chart-2: var(--chart-provider-codex);
+  --chart-3: var(--chart-provider-antigravity);
+  --chart-4: var(--chart-provider-gemini);
+  --chart-5: var(--chart-provider-opencode);
   --success: oklch(0.75 0.16 156);
   --warning: oklch(0.82 0.14 82);
   --sidebar: oklch(0.269 0 0);
@@ -115,8 +130,8 @@
 }
 
 @theme inline {
-  --font-heading: var(--font-dm-sans);
-  --font-sans: var(--font-dm-sans);
+  --font-heading: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
 

@@ -3,6 +3,7 @@ export {
   DbConstraintError,
   consumeRateLimit,
   estimateCostWithOverrides,
+  readSyncedCost,
   getAllSettings,
   getDb,
   getDbPath,

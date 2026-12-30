@@ -31,6 +31,7 @@ import {
   WindowTotalsCard,
   type WindowTotals,
 } from "@/components/usage/window-totals";
+import { providerChartColor } from "@/components/usage/provider-colors";
 import type { TimeRangeKey } from "@/lib/data/time-ranges";
 import type {
   OpenCodeUsage,
@@ -42,6 +43,7 @@ import type {
   ProviderUsagePoint,
 } from "@/lib/queries/types";
 import { cn } from "@/lib/utils";
+import { promptTokens, totalTokens } from "@/lib/tokens";
 
 export interface UsageViewProps {
   analytics: OverviewAnalytics;
@@ -77,18 +79,14 @@ export function UsageView({
   const { providerUsage, modelUsage } = analytics;
   const isEmpty = providerUsage.length === 0 && modelUsage.length === 0;
 
-  const totalTokens =
-    analytics.totalInputTokens +
-    analytics.totalOutputTokens +
-    analytics.totalCacheReadTokens +
-    analytics.totalCacheWriteTokens;
+  const windowCounts = {
+    inputTokens: analytics.totalInputTokens,
+    outputTokens: analytics.totalOutputTokens,
+    cacheReadTokens: analytics.totalCacheReadTokens,
+    cacheWriteTokens: analytics.totalCacheWriteTokens,
+  };
 
-  const cacheDenominator = Math.max(
-    1,
-    analytics.totalInputTokens +
-      analytics.totalCacheReadTokens +
-      analytics.totalCacheWriteTokens,
-  );
+  const cacheDenominator = Math.max(1, promptTokens(windowCounts));
   const cacheReadSharePct =
     (analytics.totalCacheReadTokens / cacheDenominator) * 100;
 
@@ -127,7 +125,7 @@ export function UsageView({
     },
     {
       label: "Total tokens",
-      value: formatTokenCount(totalTokens),
+      value: formatTokenCount(totalTokens(windowCounts)),
       footnote: `${formatTokenCount(analytics.totalInputTokens)} in · ${formatTokenCount(analytics.totalOutputTokens)} out`,
       icon: Cpu,
       alert: false,
@@ -257,11 +255,7 @@ export function UsageView({
                   </TableHeader>
                   <TableBody>
                     {topModels.map((row) => {
-                      const rowTokens =
-                        row.inputTokens +
-                        row.outputTokens +
-                        (row.cacheReadTokens ?? 0) +
-                        (row.cacheWriteTokens ?? 0);
+                      const rowTokens = totalTokens(row);
                       const sharePct =
                         costDenominator > 0
                           ? Math.min(
@@ -276,6 +270,11 @@ export function UsageView({
                             className="max-w-[260px] truncate font-mono text-xs font-medium text-foreground"
                             title={row.model}
                           >
+                            <span
+                              aria-hidden="true"
+                              className="mr-2 inline-block size-2 rounded-full"
+                              style={{ backgroundColor: providerChartColor(row.provider) }}
+                            />
                             {row.model}
                           </TableCell>
                           <TableCell className="text-right font-mono text-xs tabular-nums">
@@ -294,8 +293,11 @@ export function UsageView({
                                 className="h-1.5 w-20 overflow-hidden rounded-full bg-muted"
                               >
                                 <div
-                                  className="h-full rounded-full bg-primary"
-                                  style={{ width: `${sharePct}%` }}
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${sharePct}%`,
+                                    backgroundColor: providerChartColor(row.provider),
+                                  }}
                                 />
                               </div>
                               <span className="w-12 text-right font-mono text-xs text-muted-foreground tabular-nums">

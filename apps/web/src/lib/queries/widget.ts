@@ -9,6 +9,7 @@ import {
   ownedProjectIds,
 } from "@/lib/queries/traces";
 import type { QueryResult } from "@/lib/queries/types";
+import { TRACE_TOTAL_TOKENS_SQL, totalTokens } from "@/lib/tokens";
 
 /**
  * Compact usage snapshot for thin clients (menu bar widgets, TUIs).
@@ -40,6 +41,8 @@ export interface WidgetBreakdownItem {
   costUsd: number;
   tokens: number;
   sharePct: number;
+  /** Raw provider id, set on models. */
+  provider?: string;
 }
 
 export interface WidgetSnapshot {
@@ -178,10 +181,7 @@ function readPreviousWindowTotals(
          COUNT(*) AS traces,
          SUM(COALESCE(t.total_cost_usd, 0)) AS cost_usd,
          SUM(
-           COALESCE(t.total_input_tokens, 0) +
-           COALESCE(t.total_output_tokens, 0) +
-           COALESCE(t.total_cache_read_tokens, 0) +
-           COALESCE(t.total_cache_write_tokens, 0)
+           ${TRACE_TOTAL_TOKENS_SQL}
          ) AS tokens
        FROM hx_traces t
        WHERE t.project_id IN (${sqlInPlaceholders(projectIds)})
@@ -230,10 +230,7 @@ function readWindowSeries(
          COUNT(*) AS traces,
          SUM(COALESCE(t.total_cost_usd, 0)) AS cost_usd,
          SUM(
-           COALESCE(t.total_input_tokens, 0) +
-           COALESCE(t.total_output_tokens, 0) +
-           COALESCE(t.total_cache_read_tokens, 0) +
-           COALESCE(t.total_cache_write_tokens, 0)
+           ${TRACE_TOTAL_TOKENS_SQL}
          ) AS tokens
        FROM hx_traces t
        WHERE t.project_id IN (${sqlInPlaceholders(projectIds)})
@@ -341,11 +338,12 @@ export async function buildWidgetSnapshot(
   const span = analytics.data;
   const costUsd = span.totalCostUsd;
   const todayCostUsd = (todayAnalytics?.data ?? span).todayCostUsd;
-  const totalTokens =
-    span.totalInputTokens +
-    span.totalOutputTokens +
-    span.totalCacheReadTokens +
-    span.totalCacheWriteTokens;
+  const windowTokens = totalTokens({
+    inputTokens: span.totalInputTokens,
+    outputTokens: span.totalOutputTokens,
+    cacheReadTokens: span.totalCacheReadTokens,
+    cacheWriteTokens: span.totalCacheWriteTokens,
+  });
   const totalTraces = aggregates.data.stats.totalTraces;
 
   const statusCount = (status: "ok" | "error" | "running") =>
@@ -358,11 +356,7 @@ export async function buildWidgetSnapshot(
     span.providerUsage,
     (point) => point.provider,
     (point) => point.costUsd,
-    (point) =>
-      point.inputTokens +
-      point.outputTokens +
-      point.cacheReadTokens +
-      point.cacheWriteTokens,
+    totalTokens,
     costUsd,
   );
 
@@ -370,12 +364,12 @@ export async function buildWidgetSnapshot(
     span.modelUsage,
     (point) => point.model,
     (point) => point.costUsd,
-    (point) =>
-      point.inputTokens +
-      point.outputTokens +
-      (point.cacheReadTokens ?? 0) +
-      (point.cacheWriteTokens ?? 0),
+    totalTokens,
     costUsd,
+  );
+
+  const modelProviders = new Map(
+    span.modelUsage.map((point) => [point.model, point.provider]),
   );
 
   return {
@@ -430,11 +424,14 @@ export async function buildWidgetSnapshot(
         prevTraces: prevTotals.traces,
         tracesDeltaPct: deltaPct(totalTraces, prevTotals.traces),
         prevTokens: prevTotals.tokens,
-        tokensDeltaPct: deltaPct(totalTokens, prevTotals.tokens),
+        tokensDeltaPct: deltaPct(windowTokens, prevTotals.tokens),
       },
       series,
       providers,
-      models,
+      models: models.map((item) => ({
+        ...item,
+        provider: modelProviders.get(item.name),
+      })),
       syncedAt,
       stale: isStale(syncedAt, now),
     },

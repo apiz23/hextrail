@@ -104,6 +104,8 @@ export interface ActivityPoint {
   label: string;
   traces: number;
   errors: number;
+  /** Traces per raw provider id. */
+  byProvider: Record<string, number>;
 }
 
 export interface StatusBreakdownPoint {
@@ -120,12 +122,16 @@ export interface AgentLatencyPoint {
 
 export interface SpanKindPoint {
   kind: SpanKind;
+  /** Spans per raw provider id. */
+  byProvider: Record<string, number>;
   count: number;
   avgMs: number;
 }
 
 export interface ModelUsagePoint {
   model: string;
+  /** Raw id of the provider with the most tokens on this model. */
+  provider: string;
   calls: number;
   inputTokens: number;
   outputTokens: number;
@@ -158,6 +164,8 @@ export interface SkillUsagePoint {
 export interface ToolLeaderboardPoint {
   name: string;
   calls: number;
+  /** Calls per raw provider id. */
+  byProvider: Record<string, number>;
   errors: number;
   avgMs: number;
 }

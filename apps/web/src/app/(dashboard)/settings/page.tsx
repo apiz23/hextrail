@@ -1,6 +1,15 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { ApiKeysCard } from "@/components/api-keys/api-keys-card";
 import { LocalStorageCard } from "@/components/settings/local-storage-card";
@@ -80,6 +89,21 @@ export default async function SettingsPage({
       />
 
       <PricingOverridesCard initialCustomPricing={settings.customPricing} />
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Projects</CardTitle>
+          <CardDescription>
+            Optional. Keep the usage of another app apart from this
+            computer&apos;s sessions.
+          </CardDescription>
+          <CardAction>
+            <Button variant="outline" size="sm" className="rounded-lg" asChild>
+              <Link href="/projects">Manage projects</Link>
+            </Button>
+          </CardAction>
+        </CardHeader>
+      </Card>
 
       <ApiKeysCard
         initialKeys={keys}

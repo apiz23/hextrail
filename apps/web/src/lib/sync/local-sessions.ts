@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { SpanRecord, TraceEnvelope } from "@hextrail/sdk";
 
-import { estimateSpanCostUsd } from "@/lib/queries/pricing";
+import { estimateSpanCostUsd, type CostOptions } from "@/lib/queries/pricing";
 
 /**
  * Privacy-safe local session importer for Claude Code, Codex, Antigravity,
@@ -64,7 +64,13 @@ interface FileEntry {
 }
 
 const DEFAULT_MAX_FILES_PER_PROVIDER = 100;
-const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB safety guard
+const MAX_FILE_BYTES = 256 * 1024 * 1024; // Safety guard; long sessions reach 90 MB.
+/** Files above this size are re-read at most every `LARGE_FILE_RESYNC_MS` while they grow. */
+const LARGE_FILE_BYTES = 25 * 1024 * 1024;
+const LARGE_FILE_RESYNC_MS = 5 * 60_000;
+
+/** Raise when a parser change must correct sessions that are already imported. */
+export const SYNC_PARSER_VERSION = 4;
 const MAX_SPANS_PER_SESSION = 60;
 const MAX_INDIVIDUAL_SPANS_PER_SESSION = 55;
 
@@ -227,6 +233,7 @@ function recordModelTurn(
   cacheReadTokens: number,
   cacheWriteTokens: number,
   explicitCostUsd?: number | null,
+  options: CostOptions = { singleRequest: true },
 ): number {
   const costUsd = estimateSpanCostUsd(
     model,
@@ -235,6 +242,8 @@ function recordModelTurn(
     explicitCostUsd,
     cacheReadTokens,
     cacheWriteTokens,
+    undefined,
+    options,
   );
   const key = model ?? "unknown";
   const bucket = buckets.get(key) ?? {
@@ -411,6 +420,7 @@ function parseClaudeSessionDetailed(filePath: string): ParsedSession | null {
   let totalCacheReadTokens = 0;
   let totalCacheWriteTokens = 0;
   let totalCostUsd = 0;
+  const countedMessageIds = new Set<string>();
 
   for (const line of lines) {
     extractSkillsFromPathOrText(line, skillsSet);
@@ -443,6 +453,10 @@ function parseClaudeSessionDetailed(filePath: string): ParsedSession | null {
       const uncachedInput = num(usage?.input_tokens);
       const cacheRead = num(usage?.cache_read_input_tokens);
       const cacheWrite = num(usage?.cache_creation_input_tokens);
+      const cacheWriteByDuration =
+        usage?.cache_creation && typeof usage.cache_creation === "object"
+          ? (usage.cache_creation as Record<string, unknown>)
+          : null;
       const inputTokens = uncachedInput + cacheRead + cacheWrite;
       const outputTokens = num(usage?.output_tokens);
       const explicitCost =
@@ -450,7 +464,13 @@ function parseClaudeSessionDetailed(filePath: string): ParsedSession | null {
           ? obj.costUSD
           : null;
 
-      if (model || inputTokens > 0 || outputTokens > 0) {
+      // A reply is logged as one line per content block, each repeating the usage
+      // of the whole reply, so usage counts once per message id.
+      const messageId = typeof msg.id === "string" && msg.id ? msg.id : null;
+      const alreadyCounted = messageId !== null && countedMessageIds.has(messageId);
+      if (messageId !== null) countedMessageIds.add(messageId);
+
+      if (!alreadyCounted && (model || inputTokens > 0 || outputTokens > 0)) {
         llmTurns += 1;
         totalInputTokens += inputTokens;
         totalOutputTokens += outputTokens;
@@ -465,6 +485,10 @@ function parseClaudeSessionDetailed(filePath: string): ParsedSession | null {
           cacheRead,
           cacheWrite,
           explicitCost,
+          {
+            singleRequest: true,
+            cacheWrite1hTokens: num(cacheWriteByDuration?.ephemeral_1h_input_tokens),
+          },
         );
         totalCostUsd += turnCost;
 
@@ -605,20 +629,20 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
   const modelBuckets = new Map<string, ModelBreakdownBucket>();
 
   let sessionId = fallbackId;
+  let sawSessionMeta = false;
   let repoName = "workspace";
   let model: string | null = null;
   let minTs = Infinity;
   let maxTs = 0;
 
-  let totalInput = 0;
-  let totalOutput = 0;
-  let cachedInput = 0;
-  let reasoningOutput = 0;
-  let sawTotalUsage = false;
-  let fallbackInput = 0;
-  let fallbackOutput = 0;
-  let fallbackCached = 0;
-  let fallbackReasoning = 0;
+  /** Cumulative session usage from the latest `total_token_usage`. */
+  let seen = { input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: 0 };
+  let finalInput = 0;
+  let finalOutput = 0;
+  let finalCacheRead = 0;
+  let finalCacheWrite = 0;
+  let finalReasoning = 0;
+  let totalCostUsd = 0;
 
   let turnCount = 0;
   let toolCount = 0;
@@ -648,10 +672,14 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
     if (!payload) continue;
 
     if (obj.type === "session_meta") {
-      if (typeof payload.session_id === "string" && payload.session_id) {
-        sessionId = payload.session_id;
-      } else if (typeof payload.id === "string" && payload.id) {
-        sessionId = payload.id;
+      // The first record describes this file. A subagent log also holds its parent's
+      // record and shares its `session_id`; only `id` is unique per log.
+      if (!sawSessionMeta) {
+        const ownId = [payload.id, payload.session_id].find(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        sessionId = ownId ?? sessionId;
+        sawSessionMeta = true;
       }
       if (typeof payload.cwd === "string" && payload.cwd) {
         repoName = crossPlatformBasename(payload.cwd) || repoName;
@@ -682,19 +710,54 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
           ? (info.last_token_usage as Record<string, unknown>)
           : null;
 
+      // Usage per request: the growth of the session total. An event can repeat the
+      // same total, which adds nothing. Codex already includes reasoning tokens in
+      // `output_tokens`.
+      let request: typeof seen | null = null;
       if (totalUsage) {
-        sawTotalUsage = true;
-        totalInput = Math.max(totalInput, num(totalUsage.input_tokens));
-        cachedInput = Math.max(cachedInput, num(totalUsage.cached_input_tokens));
-        const turnReasoning = num(totalUsage.reasoning_output_tokens);
-        reasoningOutput = Math.max(reasoningOutput, turnReasoning);
-        totalOutput = Math.max(totalOutput, num(totalUsage.output_tokens) + turnReasoning);
+        const next = {
+          input: Math.max(seen.input, num(totalUsage.input_tokens)),
+          output: Math.max(seen.output, num(totalUsage.output_tokens)),
+          cached: Math.max(seen.cached, num(totalUsage.cached_input_tokens)),
+          cacheWrite: Math.max(seen.cacheWrite, num(totalUsage.cache_write_input_tokens)),
+          reasoning: Math.max(seen.reasoning, num(totalUsage.reasoning_output_tokens)),
+        };
+        request = {
+          input: next.input - seen.input,
+          output: next.output - seen.output,
+          cached: next.cached - seen.cached,
+          cacheWrite: next.cacheWrite - seen.cacheWrite,
+          reasoning: next.reasoning - seen.reasoning,
+        };
+        seen = next;
       } else if (lastUsage) {
-        const turnReasoning = num(lastUsage.reasoning_output_tokens);
-        fallbackInput += num(lastUsage.input_tokens);
-        fallbackCached += num(lastUsage.cached_input_tokens);
-        fallbackReasoning += turnReasoning;
-        fallbackOutput += num(lastUsage.output_tokens) + turnReasoning;
+        request = {
+          input: num(lastUsage.input_tokens),
+          output: num(lastUsage.output_tokens),
+          cached: num(lastUsage.cached_input_tokens),
+          cacheWrite: num(lastUsage.cache_write_input_tokens),
+          reasoning: num(lastUsage.reasoning_output_tokens),
+        };
+      }
+
+      if (request && (request.input > 0 || request.output > 0 || request.cached > 0)) {
+        const input = Math.max(request.input, request.cached + request.cacheWrite);
+        finalInput += input;
+        finalOutput += request.output;
+        finalCacheRead += request.cached;
+        finalCacheWrite += request.cacheWrite;
+        finalReasoning += request.reasoning;
+        totalCostUsd += recordModelTurn(
+          modelBuckets,
+          model ?? "codex",
+          input,
+          request.output,
+          request.cached,
+          request.cacheWrite,
+          null,
+          // Without `last_token_usage` the growth can cover several requests.
+          { singleRequest: lastUsage !== null },
+        );
       }
     }
 
@@ -724,50 +787,51 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
     }
   }
 
-  const finalRawInput = sawTotalUsage ? totalInput : fallbackInput;
-  const finalCacheRead = sawTotalUsage ? cachedInput : fallbackCached;
-  const finalInput = Math.max(finalRawInput, finalCacheRead);
-  const finalOutput = sawTotalUsage ? totalOutput : fallbackOutput;
-  const finalReasoning = sawTotalUsage ? reasoningOutput : fallbackReasoning;
-
   if (finalInput === 0 && finalOutput === 0 && toolCount === 0) return null;
   if (!Number.isFinite(minTs)) minTs = Date.now();
   if (maxTs < minTs) maxTs = minTs;
 
   const resolvedModel = model ?? "codex";
   const llmTurns = Math.max(turnCount, finalInput > 0 || finalOutput > 0 ? 1 : 0);
-  const totalCostUsd = recordModelTurn(
-    modelBuckets,
-    resolvedModel,
-    finalInput,
-    finalOutput,
-    finalCacheRead,
-    0,
-  );
   const skillsUsed = [...skillsSet].sort();
 
   const spans: SpanRecord[] = [];
-  if (finalInput > 0 || finalOutput > 0 || model) {
+  // One summary span per model, so a session that switches model keeps its split.
+  const modelRows: Array<[string, Omit<ModelBreakdownBucket, "calls">]> =
+    modelBuckets.size > 0
+      ? [...modelBuckets]
+      : model
+        ? [
+            [
+              model,
+              { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+            ],
+          ]
+        : [];
+  for (const [index, [rowModel, bucket]] of modelRows.entries()) {
     spans.push({
-      spanId: "spn_llm_summary",
-      name: model ? `llm.${model}` : "llm.codex",
+      spanId: index === 0 ? "spn_llm_summary" : `spn_llm_summary_${index + 1}`,
+      name: `llm.${rowModel}`,
       kind: "llm",
       startedAt: new Date(minTs).toISOString(),
       endedAt: new Date(maxTs).toISOString(),
       status: anyError ? "error" : "ok",
       attributes: {
         provider: "codex",
-        model: resolvedModel,
-        inputTokens: finalInput,
-        outputTokens: finalOutput,
-        cachedInputTokens: finalCacheRead,
-        cacheReadTokens: finalCacheRead,
-        ...(finalReasoning > 0 ? { reasoningOutputTokens: finalReasoning } : {}),
-        estimatedCostUsd: totalCostUsd,
+        model: rowModel,
+        inputTokens: bucket.inputTokens,
+        outputTokens: bucket.outputTokens,
+        cachedInputTokens: bucket.cacheReadTokens,
+        cacheReadTokens: bucket.cacheReadTokens,
+        cacheWriteTokens: bucket.cacheWriteTokens,
+        ...(finalReasoning > 0 && modelRows.length === 1
+          ? { reasoningOutputTokens: finalReasoning }
+          : {}),
+        estimatedCostUsd: bucket.costUsd,
       },
     });
   }
-  spans.push(...toolSpans);
+  spans.push(...toolSpans.slice(0, MAX_SPANS_PER_SESSION - spans.length));
 
   const envelope: TraceEnvelope = {
     schemaVersion: 1,
@@ -788,7 +852,7 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
         totalInputTokens: finalInput,
         totalOutputTokens: finalOutput,
         totalCacheReadTokens: finalCacheRead,
-        totalCacheWriteTokens: 0,
+        totalCacheWriteTokens: finalCacheWrite,
         ...(finalReasoning > 0 ? { reasoningOutputTokens: finalReasoning } : {}),
         totalCostUsd,
         skillsUsed,
@@ -803,7 +867,7 @@ function parseCodexSessionDetailed(filePath: string): ParsedSession | null {
     totalInputTokens: finalInput,
     totalOutputTokens: finalOutput,
     totalCacheReadTokens: finalCacheRead,
-    totalCacheWriteTokens: 0,
+    totalCacheWriteTokens: finalCacheWrite,
     totalCostUsd,
     skillsUsed,
   };
@@ -1306,7 +1370,9 @@ export function scanLocalAgentSessions(
   const shouldSkip = (file: FileEntry): boolean => {
     if (!sinceMtimeByPath) return false;
     const knownMtime = sinceMtimeByPath.get(file.path);
-    return knownMtime !== undefined && file.mtimeMs <= knownMtime;
+    if (knownMtime === undefined) return false;
+    if (file.mtimeMs <= knownMtime) return true;
+    return file.size > LARGE_FILE_BYTES && Date.now() - knownMtime < LARGE_FILE_RESYNC_MS;
   };
 
   // 1. Claude Code

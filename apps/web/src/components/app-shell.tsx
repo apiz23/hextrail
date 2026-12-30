@@ -78,6 +78,12 @@ function NavigationChrome({
   authRequired: boolean;
 }) {
   const pathname = usePathname();
+  const { projects } = useProject();
+  // One project holds everything by default, so the page earns a menu entry only
+  // once there is something to separate. Settings always links to it.
+  const navItems = NAV_ITEMS.filter(
+    (item) => item.href !== "/projects" || projects.length > 1,
+  );
 
   return (
     <aside
@@ -106,7 +112,7 @@ function NavigationChrome({
         aria-label="Main navigation"
         className="flex items-center justify-around gap-0.5 overflow-x-auto px-1.5 py-1.5 [scrollbar-width:none] md:flex-1 md:flex-col md:justify-start md:gap-1 md:overflow-visible md:p-2 lg:p-3 [&::-webkit-scrollbar]:hidden"
       >
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const active = isActivePath(pathname, item.href);
           const Icon = item.icon;
           return (

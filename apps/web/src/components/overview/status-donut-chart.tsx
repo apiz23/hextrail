@@ -19,7 +19,7 @@ import type { StatusBreakdownPoint } from "@/lib/queries/types";
 const chartConfig = {
   ok: {
     label: "Succeeded",
-    color: "var(--chart-2)",
+    color: "var(--success)",
   },
   error: {
     label: "Failed",
@@ -27,7 +27,7 @@ const chartConfig = {
   },
   running: {
     label: "Running",
-    color: "var(--chart-3)",
+    color: "var(--warning)",
   },
 } satisfies ChartConfig;
 

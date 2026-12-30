@@ -126,7 +126,7 @@ function extractSpanMetrics(attrs: Record<string, unknown>) {
     "cache_creation_tokens",
     "gen_ai.usage.cache_creation_input_tokens",
   ]);
-  const explicitCost = readNumberAttr(attrs, ["costUsd", "cost_usd"]);
+  const explicitCost = readNumberAttr(attrs, ["costUsd", "cost_usd", "estimatedCostUsd"]);
 
   const hasUsage =
     model !== null ||

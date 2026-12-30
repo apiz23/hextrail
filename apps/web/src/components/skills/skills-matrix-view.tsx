@@ -647,7 +647,7 @@ export function SkillsMatrixView({
                 className="h-8 rounded-lg pl-8 text-xs"
               />
             </div>
-            <div className="max-w-full overflow-x-auto">
+            <div className="max-w-full overflow-x-auto overflow-y-hidden">
               <Tabs
                 value={filter}
                 onValueChange={(v) =>
@@ -740,7 +740,9 @@ export function SkillsMatrixView({
               description="Try clearing the search box or switching the filter tab."
             />
           ) : (
-            <div className="max-h-[70vh] overflow-auto rounded-md border">
+            // `relative` keeps the absolutely positioned `sr-only` labels inside this
+            // scroll area. Without it they stretch the whole page.
+            <div className="relative max-h-[70vh] overflow-auto rounded-md border">
               <table className="w-full caption-bottom text-sm">
                 <TableHeader className="sticky top-0 z-20 bg-card">
                   <TableRow>

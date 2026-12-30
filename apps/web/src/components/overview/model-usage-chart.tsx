@@ -1,6 +1,6 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -17,17 +17,18 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import { formatUsd } from "@/lib/queries/pricing";
+import { providerChartColor } from "@/components/usage/provider-colors";
+import { formatTokenCount, formatUsd } from "@/lib/queries/pricing";
 import type { ModelUsagePoint } from "@/lib/queries/types";
 
 const chartConfig = {
   inputTokens: {
-    label: "Input tokens",
-    color: "var(--chart-1)",
+    label: "Input tokens (solid)",
+    color: "var(--foreground)",
   },
   outputTokens: {
-    label: "Output tokens",
-    color: "var(--chart-2)",
+    label: "Output tokens (faint)",
+    color: "color-mix(in oklab, var(--foreground) 45%, transparent)",
   },
 } satisfies ChartConfig;
 
@@ -75,7 +76,7 @@ export function ModelUsageChart({
                   tickMargin={8}
                   fontSize={11}
                   tickFormatter={(value: string) =>
-                    value.length > 14 ? `${value.slice(0, 13)}…` : value
+                    value.length > 20 ? `${value.slice(0, 19)}…` : value
                   }
                 />
                 <YAxis
@@ -84,6 +85,7 @@ export function ModelUsageChart({
                   width={44}
                   allowDecimals={false}
                   fontSize={11}
+                  tickFormatter={(v) => formatTokenCount(Number(v))}
                 />
                 <ChartTooltip
                   cursor={{ fill: "var(--muted)", opacity: 0.35 }}
@@ -96,14 +98,30 @@ export function ModelUsageChart({
                   fill="var(--color-inputTokens)"
                   radius={0}
                   maxBarSize={48}
-                />
+                >
+                  {data.map((m) => (
+                    <Cell
+                      key={m.model}
+                      fill={providerChartColor(m.provider)}
+                      fillOpacity={1}
+                    />
+                  ))}
+                </Bar>
                 <Bar
                   dataKey="outputTokens"
                   stackId="tokens"
                   fill="var(--color-outputTokens)"
                   radius={0}
                   maxBarSize={48}
-                />
+                >
+                  {data.map((m) => (
+                    <Cell
+                      key={m.model}
+                      fill={providerChartColor(m.provider)}
+                      fillOpacity={0.45}
+                    />
+                  ))}
+                </Bar>
               </BarChart>
             </ChartContainer>
 
@@ -113,6 +131,11 @@ export function ModelUsageChart({
                   key={m.model}
                   className="flex items-center gap-2 rounded-lg border bg-muted/30 px-2.5 py-1 text-xs"
                 >
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: providerChartColor(m.provider) }}
+                  />
                   <span className="font-mono font-medium text-foreground">
                     {m.model}
                   </span>
