@@ -62,6 +62,12 @@ describe('StatsResponse schema', () => {
         totals: { ...response.totals, cacheHitRate: 1.2 },
       }),
     ).toBe(false);
+    const split = (provider: string) => ({
+      ...response,
+      daily: [{ day: '2026-12-16', ...tokens, byProvider: [{ provider, totalTokens: 1 }] }],
+    });
+    expect(isStatsResponse(split('codex'))).toBe(true);
+    expect(isStatsResponse(split('unknown-agent'))).toBe(false);
     expect(isStatsResponse({ ...response, daily: [{ day: '2026/12/16', ...tokens }] })).toBe(
       false,
     );

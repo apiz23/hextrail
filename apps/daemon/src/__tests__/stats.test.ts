@@ -391,6 +391,19 @@ describe('stats unit tests', () => {
       ).toBeGreaterThan(0);
     }
 
+    const rates = (model: string) => {
+      const p = findModelPricing(model);
+      return p && [p.inputPer1M, p.outputPer1M, p.cacheReadPer1M, p.cacheWritePer1M];
+    };
+    expect(rates('claude-fable-5-2')).toEqual([8, 40, 0.2, 10]);
+    expect(rates('claude-opus-5-6')).toEqual([4, 20, 0.2, 5]);
+    expect(rates('claude-opus-5')).toEqual([5, 25, 0.5, 6.25]);
+    expect(rates('claude-opus-4-20250514')).toEqual([15, 75, 1.5, 18.75]);
+    expect(rates('claude-sonnet-5-6')).toEqual([2, 10, 0.1, 2.5]);
+    expect(rates('claude-haiku-5-5')).toEqual([0.1, 0.5, 0.01, 0.125]);
+    expect(rates('gpt-6-luna')).toEqual([0.1, 0.5, 0.01, 0.125]);
+    expect(rates('gpt-6.2-sol')).toEqual([2, 10, 0.1, 2.5]);
+
     expect(findModelPricing('unknown')).toBeNull();
     expect(findModelPricing('local-custom-llm-7b')).toBeNull();
 
@@ -645,6 +658,12 @@ describe('stats unit tests', () => {
     ]);
     expect(stats7.daily.find((d) => d.day === '2026-12-11')?.totalTokens).toBe(150);
     expect(stats7.daily.find((d) => d.day === '2026-12-12')?.totalTokens).toBe(0);
+    expect(stats7.daily.find((d) => d.day === '2026-12-12')?.byProvider).toEqual([]);
+    for (const row of stats7.daily) {
+      expect((row.byProvider ?? []).reduce((sum, p) => sum + p.totalTokens, 0)).toBe(
+        row.totalTokens,
+      );
+    }
     expect(stats7.daily.find((d) => d.day === '2026-12-16')?.totalTokens).toBe(400);
 
     // 30-day window must never exceed 30 rows
@@ -959,6 +978,14 @@ describe('HTTP /api/stats and /api/summary stats tests', () => {
     expect(summary1.stats?.cacheHitRate).toBe(0.5);
     expect(summary1.stats?.totalCostUsd).toBe(0.02);
     expect(summary1.stats?.turns).toBe(1);
+    expect(summary1.tokensByDay?.lastDay).toBe(new Date(NOW).toISOString().slice(0, 10));
+    expect(summary1.tokensByDay?.totals).toHaveLength(7);
+    expect(summary1.tokensByDay?.totals.reduce((a, b) => a + b, 0)).toBe(2500);
+    const split = summary1.tokensByDay?.byProvider ?? [];
+    expect(split.length).toBeGreaterThan(0);
+    summary1.tokensByDay?.totals.forEach((total, day) => {
+      expect(split.reduce((sum, row) => sum + row.totals[day]!, 0)).toBe(total);
+    });
     // Items were trimmed to stay under 1536 bytes while preserving stats
     expect(summary1.items.length).toBeLessThan(21);
     // No provider/model/tool breakdown keys in summary

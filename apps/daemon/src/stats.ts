@@ -12,6 +12,7 @@ import {
   type StatsTotals,
   type ThreadStatus,
 } from '@hextrail/protocol';
+import type { ImportedUsage } from './dashboard-usage.js';
 import { redactSecrets } from './redact.js';
 
 export const MS_PER_DAY = 86_400_000;
@@ -41,6 +42,8 @@ export interface BuildStatsInput {
   threads: ReadonlyArray<StatsThreadInput>;
   now: number;
   windowDays: number;
+  /** Sessions imported by the web dashboard, already limited to the window. */
+  imported?: ImportedUsage;
 }
 
 export interface ExtractedUsage {
@@ -72,154 +75,86 @@ export interface ModelPricing {
   cacheWritePer1M: number;
 }
 
+function price(
+  id: string,
+  pattern: RegExp,
+  inputPer1M: number,
+  outputPer1M: number,
+  cacheReadPer1M: number,
+  cacheWritePer1M: number,
+): ModelPricing {
+  return { id, pattern, inputPer1M, outputPer1M, cacheReadPer1M, cacheWritePer1M };
+}
+
 /**
  * Compact, local-only approximate pricing catalog (USD per 1M tokens).
  * Ordered most-specific first. Used only when an event does not carry a
  * provider-reported `totalCostUsd` / `total_cost_usd`.
  *
+ * One event covers a whole turn, so rates that depend on the size of a single
+ * prompt (long context) are not applied. Unlisted Claude versions use the rate of
+ * the current model in the family.
+ *
  * Unknown models remain unpriced (tokens are still counted, estimated cost is 0,
  * and the model name is surfaced in `unpricedModels`).
  */
 export const MODEL_PRICING_CATALOG: readonly ModelPricing[] = [
-  // Anthropic Claude (approximate per-1M rates)
-  {
-    id: 'claude-opus',
-    pattern: /claude.*opus/i,
-    inputPer1M: 15,
-    outputPer1M: 75,
-    cacheReadPer1M: 1.5,
-    cacheWritePer1M: 18.75,
-  },
-  {
-    id: 'claude-sonnet',
-    pattern: /claude.*sonnet/i,
-    inputPer1M: 3,
-    outputPer1M: 15,
-    cacheReadPer1M: 0.3,
-    cacheWritePer1M: 3.75,
-  },
-  {
-    id: 'claude-haiku',
-    pattern: /claude.*haiku/i,
-    inputPer1M: 0.8,
-    outputPer1M: 4,
-    cacheReadPer1M: 0.08,
-    cacheWritePer1M: 1.0,
-  },
+  // Anthropic Claude: https://platform.claude.com/docs/en/about-claude/pricing
+  price('claude-fable-5.2', /claude.*(?:fable|mythos)-5[.-]2\b/i, 8, 40, 0.2, 10),
+  price('claude-fable-5.1', /claude.*(?:fable|mythos)-5[.-]1\b/i, 10, 50, 0.25, 12.5),
+  price('claude-fable-5', /claude.*(?:fable|mythos)-5(?![.-]\d\b)/i, 10, 50, 1, 12.5),
+  price('claude-fable', /claude.*(?:fable|mythos)/i, 8, 40, 0.2, 10),
+  price('claude-opus-5', /claude.*opus-5(?![.-]\d\b)/i, 5, 25, 0.5, 6.25),
+  price('claude-opus-4.5', /claude.*(?:opus-4[.-][5-8]\b|4[.-][5-8]-opus)/i, 5, 25, 0.5, 6.25),
+  price('claude-opus-4', /claude.*(?:opus-4|4(?:[.-]\d+)?-opus)/i, 15, 75, 1.5, 18.75),
+  price('claude-opus', /claude.*opus/i, 4, 20, 0.2, 5),
+  price('claude-sonnet-5', /claude.*sonnet-5(?![.-]\d\b)/i, 2, 10, 0.2, 2.5),
+  price('claude-sonnet-4', /claude.*(?:sonnet-4|[34](?:[.-]\d+)?-sonnet)/i, 3, 15, 0.3, 3.75),
+  price('claude-sonnet', /claude.*sonnet/i, 2, 10, 0.1, 2.5),
+  price('claude-haiku-4', /claude.*(?:haiku-4|4(?:[.-]\d+)?-haiku)/i, 1, 5, 0.1, 1.25),
+  price('claude-haiku-3.5', /claude.*3[.-]5-haiku/i, 0.8, 4, 0.08, 1),
+  price('claude-haiku', /claude.*haiku/i, 0.1, 0.5, 0.01, 0.125),
 
-  // OpenAI GPT-5 / GPT-6 / Luna (approximate per-1M rates)
-  {
-    id: 'gpt-5-mini',
-    pattern: /gpt[-_.]?5(?:[._-]\d+)?[-_.]?(?:mini|nano)/i,
-    inputPer1M: 0.25,
-    outputPer1M: 2,
-    cacheReadPer1M: 0.025,
-    cacheWritePer1M: 0.25,
-  },
-  {
-    id: 'gpt-5',
-    pattern: /gpt[-_.]?5(?:$|[-_.])/i,
-    inputPer1M: 1.25,
-    outputPer1M: 10,
-    cacheReadPer1M: 0.125,
-    cacheWritePer1M: 1.25,
-  },
-  {
-    id: 'gpt-6',
-    pattern: /gpt[-_.]?6(?:$|[-_.])/i,
-    inputPer1M: 2.5,
-    outputPer1M: 15,
-    cacheReadPer1M: 0.25,
-    cacheWritePer1M: 2.5,
-  },
-  {
-    id: 'luna',
-    pattern: /(?:^|[-_/.])luna(?:$|[-_.\d])/i,
-    inputPer1M: 1.5,
-    outputPer1M: 10,
-    cacheReadPer1M: 0.15,
-    cacheWritePer1M: 1.5,
-  },
+  // OpenAI: https://developers.openai.com/api/docs/pricing
+  price('gpt-6.2-astra', /gpt[-_.]?6\.[23]-astra/i, 8, 40, 0.4, 10),
+  price('gpt-6-astra', /gpt[-_.]?6.*astra/i, 10, 50, 1, 12.5),
+  price('gpt-6-terra', /gpt[-_.]?6.*terra/i, 1, 5, 0.05, 1.25),
+  price('gpt-6-luna', /gpt[-_.]?6.*luna/i, 0.1, 0.5, 0.01, 0.125),
+  price('gpt-6-sol', /gpt[-_.]?6-sol/i, 2, 10, 0.2, 2.5),
+  price('gpt-6', /gpt[-_.]?6(?:$|[-_.])/i, 2, 10, 0.1, 2.5),
+  price('gpt-5.6-terra', /gpt[-_.]?5\.6-terra/i, 2, 12, 0.2, 2.5),
+  price('gpt-5.6-luna', /gpt[-_.]?5\.6-luna/i, 0.2, 1.2, 0.02, 0.25),
+  price('gpt-5.6', /gpt[-_.]?5\.6/i, 5, 30, 0.5, 6.25),
+  price('gpt-5.4-pro', /gpt[-_.]?5\.[45]-pro/i, 30, 180, 30, 30),
+  price('gpt-5.5', /gpt[-_.]?5\.5/i, 5, 30, 0.5, 5),
+  price('gpt-5.4-mini', /gpt[-_.]?5\.4-mini/i, 0.75, 4.5, 0.075, 0.75),
+  price('gpt-5.4-nano', /gpt[-_.]?5\.4-nano/i, 0.2, 1.25, 0.02, 0.2),
+  price('gpt-5.4', /gpt[-_.]?5\.4/i, 2.5, 15, 0.25, 2.5),
+  price('gpt-5.2-pro', /gpt[-_.]?5\.2-pro/i, 21, 168, 21, 21),
+  price('gpt-5.2', /gpt[-_.]?5\.[23]/i, 1.75, 14, 0.175, 1.75),
+  price('gpt-5-pro', /gpt[-_.]?5-pro/i, 15, 120, 15, 15),
+  price('gpt-5-nano', /gpt[-_.]?5[-_.]?nano/i, 0.05, 0.4, 0.005, 0.05),
+  price('gpt-5-mini', /gpt[-_.]?5(?:\.1)?(?:-codex)?[-_.]?mini/i, 0.25, 2, 0.025, 0.25),
+  price('gpt-5', /gpt[-_.]?5(?:$|[-_.])/i, 1.25, 10, 0.125, 1.25),
+  price('luna', /(?:^|[-_/.])luna(?:$|[-_.\d])/i, 0.1, 0.5, 0.01, 0.125),
+  price('o4-mini', /(?:^|[-_/.])o4[-_.]?mini/i, 1.1, 4.4, 0.275, 1.1),
+  price('o3-pro', /(?:^|[-_/.])o3[-_.]?pro/i, 20, 80, 20, 20),
+  price('o3-mini', /(?:^|[-_/.])o3[-_.]?mini/i, 1.1, 4.4, 0.55, 1.1),
+  price('o3', /(?:^|[-_/.])o3(?:$|[-_.])/i, 2, 8, 0.5, 2),
+  price('gpt-4.1-nano', /gpt[-_.]?4\.1[-_.]?nano/i, 0.1, 0.4, 0.025, 0.1),
+  price('gpt-4.1-mini', /gpt[-_.]?4\.1[-_.]?mini/i, 0.4, 1.6, 0.1, 0.4),
+  price('gpt-4.1', /gpt[-_.]?4\.1(?:$|[-_.])/i, 2, 8, 0.5, 2),
+  price('gpt-4o-mini', /gpt[-_.]?4o[-_.]?mini/i, 0.15, 0.6, 0.075, 0.15),
+  price('gpt-4o', /gpt[-_.]?4o(?:$|[-_.])/i, 2.5, 10, 1.25, 2.5),
 
-  // OpenAI o3 / o4 reasoning series (approximate per-1M rates)
-  {
-    id: 'o4-mini',
-    pattern: /(?:^|[-_/.])o4[-_.]?mini/i,
-    inputPer1M: 1.1,
-    outputPer1M: 4.4,
-    cacheReadPer1M: 0.275,
-    cacheWritePer1M: 1.1,
-  },
-  {
-    id: 'o4',
-    pattern: /(?:^|[-_/.])o4(?:$|[-_.])/i,
-    inputPer1M: 2,
-    outputPer1M: 8,
-    cacheReadPer1M: 0.5,
-    cacheWritePer1M: 2,
-  },
-  {
-    id: 'o3-mini',
-    pattern: /(?:^|[-_/.])o3[-_.]?mini/i,
-    inputPer1M: 1.1,
-    outputPer1M: 4.4,
-    cacheReadPer1M: 0.55,
-    cacheWritePer1M: 1.1,
-  },
-  {
-    id: 'o3',
-    pattern: /(?:^|[-_/.])o3(?:$|[-_.])/i,
-    inputPer1M: 2,
-    outputPer1M: 8,
-    cacheReadPer1M: 0.5,
-    cacheWritePer1M: 2,
-  },
+  // DeepSeek, off-peak: https://api-docs.deepseek.com/quick_start/pricing
+  price('deepseek-v4-pro', /deepseek[-_.]?v4-pro/i, 0.66, 1.98, 0.022, 0.66),
+  price('deepseek-reasoner', /deepseek[-_.]?(?:r1|reasoner)/i, 0.55, 2.19, 0.14, 0.55),
+  price('deepseek-v3', /deepseek[-_.]?(?:v3|chat)/i, 0.27, 1.1, 0.07, 0.27),
+  price('deepseek', /deepseek/i, 0.15, 0.6, 0.003, 0.15),
 
-  // OpenAI GPT-4o / GPT-4.1 fallback (approximate per-1M rates)
-  {
-    id: 'gpt-4-mini',
-    pattern: /gpt[-_.]?(?:4o|4\.1)[-_.]?(?:mini|nano)/i,
-    inputPer1M: 0.15,
-    outputPer1M: 0.6,
-    cacheReadPer1M: 0.075,
-    cacheWritePer1M: 0.15,
-  },
-  {
-    id: 'gpt-4',
-    pattern: /gpt[-_.]?(?:4o|4\.1)(?:$|[-_.])/i,
-    inputPer1M: 2.5,
-    outputPer1M: 10,
-    cacheReadPer1M: 1.25,
-    cacheWritePer1M: 2.5,
-  },
-
-  // DeepSeek (approximate per-1M rates)
-  {
-    id: 'deepseek-reasoner',
-    pattern: /deepseek[-_.]?(?:r1|reasoner)/i,
-    inputPer1M: 0.55,
-    outputPer1M: 2.19,
-    cacheReadPer1M: 0.14,
-    cacheWritePer1M: 0.55,
-  },
-  {
-    id: 'deepseek',
-    pattern: /deepseek/i,
-    inputPer1M: 0.27,
-    outputPer1M: 1.1,
-    cacheReadPer1M: 0.07,
-    cacheWritePer1M: 0.27,
-  },
-
-  // Qwen (approximate per-1M rates)
-  {
-    id: 'qwen',
-    pattern: /qwen/i,
-    inputPer1M: 0.4,
-    outputPer1M: 1.2,
-    cacheReadPer1M: 0.1,
-    cacheWritePer1M: 0.4,
-  },
+  // Qwen (approximate; depends on the host)
+  price('qwen', /qwen/i, 0.4, 1.2, 0.1, 0.4),
 ];
 
 export function findModelPricing(model: string): ModelPricing | null {
@@ -339,6 +274,7 @@ export function buildStatsResponse(input: BuildStatsInput): StatsResponse {
 
   // Prepare zero-filled UTC day buckets from windowStart through now (at most 30 rows, ascending).
   const dailyMap = new Map<string, MutableTokenBucket>();
+  const dailyProviderTokens = new Map<string, Map<Provider, MutableTokenBucket>>();
   const endDayMs = utcDayStartMs(ts);
   const rawStartDayMs = utcDayStartMs(windowStart);
   const minStartDayMs = endDayMs - (MAX_STATS_WINDOW_DAYS - 1) * MS_PER_DAY;
@@ -346,6 +282,41 @@ export function buildStatsResponse(input: BuildStatsInput): StatsResponse {
   for (let dayMs = startDayMs; dayMs <= endDayMs; dayMs += MS_PER_DAY) {
     dailyMap.set(formatUtcDay(dayMs), createMutableTokenBucket());
   }
+
+  const recordUsage = (
+    provider: Provider,
+    model: string,
+    createdAt: number,
+    delta: UsageDelta,
+  ): void => {
+    addToBucket(totalsAcc, delta);
+
+    let providerBucket = byProviderMap.get(provider);
+    if (!providerBucket) {
+      providerBucket = createMutableTokenBucket();
+      byProviderMap.set(provider, providerBucket);
+    }
+    addToBucket(providerBucket, delta);
+
+    const modelKey = `${provider}\0${model}`;
+    let modelEntry = byModelMap.get(modelKey);
+    if (!modelEntry) {
+      modelEntry = { provider, model, bucket: createMutableTokenBucket() };
+      byModelMap.set(modelKey, modelEntry);
+    }
+    addToBucket(modelEntry.bucket, delta);
+
+    const dailyBucket = dailyMap.get(formatUtcDay(createdAt));
+    if (dailyBucket) {
+      addToBucket(dailyBucket, delta);
+      const day = formatUtcDay(createdAt);
+      const providers = dailyProviderTokens.get(day) ?? new Map<Provider, MutableTokenBucket>();
+      dailyProviderTokens.set(day, providers);
+      const dayProviderBucket = providers.get(provider) ?? createMutableTokenBucket();
+      providers.set(provider, dayProviderBucket);
+      addToBucket(dayProviderBucket, delta);
+    }
+  };
 
   // Track tool_call correlation IDs (e.g. Claude `toolUseId`, Codex `itemId`) per thread
   // so failed `tool_result` events without an inline tool name attribute to the right tool.
@@ -458,28 +429,32 @@ export function buildStatsResponse(input: BuildStatsInput): StatsResponse {
         estimatedCostUsd,
       };
 
-      addToBucket(totalsAcc, delta);
+      recordUsage(provider, model, event.created_at, delta);
+    }
+  }
 
-      let providerBucket = byProviderMap.get(provider);
-      if (!providerBucket) {
-        providerBucket = createMutableTokenBucket();
-        byProviderMap.set(provider, providerBucket);
+  if (input.imported) {
+    toolCalls += input.imported.toolCalls;
+    errors += input.imported.errors;
+    for (const row of input.imported.tools) {
+      const toolEntry = getOrCreateTool(byToolMap, sanitizeLabel(row.tool));
+      toolEntry.calls += row.calls;
+      toolEntry.errors += row.errors;
+    }
+    for (const row of input.imported.usage) {
+      const model = sanitizeLabel(row.model ?? 'unknown');
+      if (row.estimatedCostUsd === 0) {
+        unpricedModelsSet.add(model);
       }
-      addToBucket(providerBucket, delta);
-
-      const modelKey = `${provider}\0${model}`;
-      let modelEntry = byModelMap.get(modelKey);
-      if (!modelEntry) {
-        modelEntry = { provider, model, bucket: createMutableTokenBucket() };
-        byModelMap.set(modelKey, modelEntry);
-      }
-      addToBucket(modelEntry.bucket, delta);
-
-      const dayKey = formatUtcDay(event.created_at);
-      const dailyBucket = dailyMap.get(dayKey);
-      if (dailyBucket) {
-        addToBucket(dailyBucket, delta);
-      }
+      recordUsage(resolveImportedProvider(row.provider), model, row.startedAt, {
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        cacheReadTokens: row.cacheReadTokens,
+        cacheWriteTokens: row.cacheWriteTokens,
+        turns: row.turns,
+        reportedCostUsd: 0,
+        estimatedCostUsd: row.estimatedCostUsd,
+      });
     }
   }
 
@@ -523,6 +498,12 @@ export function buildStatsResponse(input: BuildStatsInput): StatsResponse {
   const daily: StatsDailyRow[] = Array.from(dailyMap.entries()).map(([day, bucket]) => ({
     day,
     ...finalizeTokenBucket(bucket),
+    byProvider: Array.from(dailyProviderTokens.get(day) ?? [], ([provider, providerBucket]) => ({
+      provider,
+      totalTokens: finalizeTokenBucket(providerBucket).totalTokens,
+    }))
+      .filter((row) => row.totalTokens > 0)
+      .sort((a, b) => compareAscii(a.provider, b.provider)),
   }));
 
   const unpricedModels = Array.from(unpricedModelsSet).sort(compareAscii);
@@ -725,6 +706,15 @@ function resolveProvider(raw: string): Provider {
   return VALID_PROVIDERS.has(raw) ? (raw as Provider) : 'shell';
 }
 
+/**
+ * Maps dashboard provider labels to protocol providers. Agents the protocol does
+ * not know (Antigravity, Gemini CLI) fall back to `shell`: paired apps reject a
+ * response that carries an unknown provider.
+ */
+function resolveImportedProvider(raw: string): Provider {
+  return raw === 'claude' || raw === 'claude-code' ? 'claude_code' : resolveProvider(raw);
+}
+
 function sanitizeLabel(raw: string): string {
   const redacted = redactSecrets(raw).trim();
   return redacted.length > 0 ? redacted : 'unknown';
@@ -834,4 +824,19 @@ function safeParsePayload(raw: string): Record<string, unknown> | null {
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val);
+}
+
+/** Per-provider daily totals, aligned with `daily`; providers without tokens are left out. */
+export function splitDailyByProvider(
+  daily: readonly StatsDailyRow[],
+): { provider: Provider; totals: number[] }[] {
+  const providers = new Set(
+    daily.flatMap((row) => (row.byProvider ?? []).map((part) => part.provider)),
+  );
+  return [...providers].sort(compareAscii).map((provider) => ({
+    provider,
+    totals: daily.map(
+      (row) => row.byProvider?.find((part) => part.provider === provider)?.totalTokens ?? 0,
+    ),
+  }));
 }

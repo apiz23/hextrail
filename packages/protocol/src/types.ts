@@ -201,6 +201,17 @@ export interface SummaryResponse {
   items: SummaryItem[];
   /** Optional additive today stats (aggregates only, lock-screen safe). */
   stats?: StatsTotals;
+  /** Optional additive total tokens for the last 7 UTC calendar days. */
+  tokensByDay?: SummaryTokensByDay;
+}
+
+export interface SummaryTokensByDay {
+  /** UTC calendar day of the last entry in `totals`, YYYY-MM-DD. */
+  lastDay: string;
+  /** Total tokens per day, oldest first, one entry per consecutive day. */
+  totals: number[];
+  /** Split of `totals` per provider, same days. Absent on older hosts. */
+  byProvider?: { provider: Provider; totals: number[] }[];
 }
 
 /* ---------- Read-only stats monitoring ---------- */
@@ -233,9 +244,16 @@ export interface StatsModelRow extends StatsTokenFields {
   model: string;
 }
 
+export interface StatsDailyProviderTokens {
+  provider: Provider;
+  totalTokens: number;
+}
+
 export interface StatsDailyRow extends StatsTokenFields {
   /** UTC calendar day, YYYY-MM-DD. */
   day: string;
+  /** Tokens of the day per provider. Absent on hosts older than this field. */
+  byProvider?: StatsDailyProviderTokens[];
 }
 
 export interface StatsToolRow {
