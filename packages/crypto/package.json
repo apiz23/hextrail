@@ -1,0 +1,30 @@
+{
+  "name": "@hextrail/crypto",
+  "version": "0.1.0",
+  "description": "Pairing tokens, QR payloads, SPKI pinning, Ed25519 device keys, and DPoP-style request signing for the Hextrail local agent monitor.",
+  "license": "MIT",
+  "private": true,
+  "sideEffects": false,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "selfsigned": "^5.5.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.4"
+  }
+}

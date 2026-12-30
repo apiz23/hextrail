@@ -1,6 +1,6 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import {
   Card,
   CardContent,
@@ -14,7 +14,9 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import { providerChartColor } from "@/components/usage/provider-colors";
 import type { AgentLatencyPoint } from "@/lib/queries/types";
+import { formatDuration } from "@/lib/format";
 
 const chartConfig = {
   avgMs: {
@@ -22,6 +24,14 @@ const chartConfig = {
     color: "var(--chart-4)",
   },
 } satisfies ChartConfig;
+
+function formatAxisDuration(ms: number): string {
+  if (ms <= 0) return "0";
+  if (ms < 1_000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${Math.round(ms / 1_000)} s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min`;
+  return `${Math.round(ms / 3_600_000)} h`;
+}
 
 export function LatencyBarChart({
   data,
@@ -33,7 +43,7 @@ export function LatencyBarChart({
       <CardHeader className="pb-2">
         <CardTitle>Latency by agent</CardTitle>
         <CardDescription>
-          Slowest workflows by average duration (ms) in range.
+          Slowest workflows by average duration in range.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1 pt-2">
@@ -54,29 +64,40 @@ export function LatencyBarChart({
                 tickLine={false}
                 axisLine={false}
                 fontSize={11}
-                unit="ms"
+                tickFormatter={(value: number) => formatAxisDuration(value)}
               />
               <YAxis
                 type="category"
                 dataKey="name"
                 tickLine={false}
                 axisLine={false}
-                width={92}
+                width={150}
                 fontSize={11}
                 tickFormatter={(value: string) =>
-                  value.length > 13 ? `${value.slice(0, 12)}…` : value
+                  value.length > 24 ? `${value.slice(0, 23)}…` : value
                 }
               />
               <ChartTooltip
                 cursor={{ fill: "var(--muted)", opacity: 0.35 }}
-                content={<ChartTooltipContent />}
+                content={
+                  <ChartTooltipContent
+                    formatter={(value) => formatDuration(Number(value))}
+                  />
+                }
               />
               <Bar
                 dataKey="avgMs"
-                fill="var(--color-avgMs)"
-                radius={0}
+                radius={[0, 4, 4, 0]}
                 barSize={20}
-              />
+              >
+                {data.map((entry) => (
+                  <Cell
+                    key={entry.name}
+                    // Synced sessions are named "<provider> · <workspace>".
+                    fill={providerChartColor(entry.name.split(" · ")[0])}
+                  />
+                ))}
+              </Bar>
             </BarChart>
           </ChartContainer>
         )}

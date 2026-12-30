@@ -341,6 +341,10 @@ describe("real SQL aggregates beyond MAX_PAGE_SIZE (100)", () => {
     const sumErrors = activity.data.reduce((sum, p) => sum + p.errors, 0);
     expect(sumTraces).toBe(130);
     expect(sumErrors).toBe(10);
+    for (const point of activity.data) {
+      const split = Object.values(point.byProvider).reduce((a, b) => a + b, 0);
+      expect(split).toBe(point.traces);
+    }
 
     const spans = await getSpanAnalytics(USER_A, {
       projectId: PROJECT_A,
@@ -415,6 +419,57 @@ describe("real SQL aggregates beyond MAX_PAGE_SIZE (100)", () => {
     if (!analytics.ok) return;
     // uncached = 300k @ $10 ($3) + output = 100k @ $20 ($2) + cacheRead = 600k @ $2 ($1.2) + cacheWrite = 100k @ $4 ($0.4) = $6.6
     expect(analytics.data.totalCostUsd).toBeCloseTo(6.6, 6);
+  });
+
+  it("uses the cost stored by local sync, unless the trace is external or has a custom price", async () => {
+    const now = new Date().toISOString();
+    const ingest = (id: string, model: string, source?: string) =>
+      ingestTrace({
+        projectId: PROJECT_A,
+        externalTraceId: id,
+        name: id,
+        status: "ok",
+        startedAt: now,
+        endedAt: now,
+        provider: "codex",
+        metadata: source ? { source } : {},
+        spans: [
+          {
+            externalSpanId: `${id}_span`,
+            name: `llm.${model}`,
+            kind: "llm",
+            status: "ok",
+            startedAt: now,
+            endedAt: now,
+            attributes: {
+              model,
+              inputTokens: 1_000_000,
+              outputTokens: 0,
+              estimatedCostUsd: 7.5,
+            },
+          },
+        ],
+      });
+    updateSettings({
+      customPricing: {
+        "custom-a": { inputPer1M: 1, outputPer1M: 1 },
+        "custom-b": { inputPer1M: 2, outputPer1M: 2 },
+      },
+    });
+    ingest("synced", "gpt-4.1", "local-sync");
+    ingest("synced_custom", "custom-a", "local-sync");
+    ingest("external", "custom-b");
+
+    const analytics = await getSpanAnalytics(USER_A, { projectId: PROJECT_A });
+    expect(analytics.ok).toBe(true);
+    if (!analytics.ok) return;
+    const byModel = new Map(
+      analytics.data.modelUsage.map((point) => [point.model, point]),
+    );
+    expect(byModel.get("gpt-4.1")?.costUsd).toBeCloseTo(7.5, 6);
+    expect(byModel.get("gpt-4.1")?.provider).toBe("codex");
+    expect(byModel.get("custom-a")?.costUsd).toBeCloseTo(1, 6);
+    expect(byModel.get("custom-b")?.costUsd).toBeCloseTo(2, 6);
   });
 });
 

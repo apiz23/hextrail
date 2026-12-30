@@ -59,7 +59,9 @@ export default async function ProjectsPage({
         <div className="space-y-1">
           <h1 className="text-2xl font-extrabold tracking-tight">Projects</h1>
           <p className="text-sm text-muted-foreground">
-            Projects you own and the traces recorded against them.
+            Optional. Use a second project to keep the usage of another app
+            apart. Claude Code, Codex, Antigravity and Gemini sessions from this
+            computer stay in one project.
           </p>
         </div>
         <CreateProjectDialog />

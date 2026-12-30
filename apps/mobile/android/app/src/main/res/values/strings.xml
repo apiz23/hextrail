@@ -1,0 +1,9 @@
+<resources>
+  <string name="app_name">Hextrail</string>
+  <string name="hextrail_widget_label">Hextrail</string>
+  <string name="hextrail_widget_description">Spend, tokens, cache and turns over the last 24 hours</string>
+  <string name="hextrail_spend_widget_label">Spend today</string>
+  <string name="hextrail_spend_widget_description">Cost and tokens over the last 24 hours</string>
+  <string name="hextrail_tokens_widget_label">Tokens, 7 days</string>
+  <string name="hextrail_tokens_widget_description">Total tokens per day for the last 7 days</string>
+</resources>

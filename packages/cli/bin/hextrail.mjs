@@ -1,20 +1,33 @@
 #!/usr/bin/env node
 
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,12 +50,13 @@ function printHelp() {
   console.log(`hextrail v${version} — 100% local-first AI agent, token, and skills monitor
 
 Usage:
-  hextrail [start] [options]      Start the local dashboard & ingestion server
-  hextrail stats [options]        Show token, cost, provider & model stats from SQLite
-  hextrail skills                 Scan local AI provider skills and check drift
-  hextrail sync [options]         Trigger local session sync on a running server
-  hextrail --help                 Show this help message
-  hextrail --version              Show CLI version
+  hextrail [start] [options]         Start the local dashboard & ingestion server
+  hextrail stats [options]           Show token, cost, provider & model stats from SQLite
+  hextrail skills [list]             Scan local AI provider skills and check drift
+  hextrail skills add <source>       Install skill(s) from a local path or git URL
+  hextrail sync [options]            Trigger local session sync on a running server
+  hextrail --help                    Show this help message
+  hextrail --version                 Show CLI version
 
 Start options:
   --port, -p <n>                  Port to listen on (default: 3737)
@@ -60,6 +74,14 @@ Stats options:
                                   Window defaults to the last 24h; --days 1|7|30 label it
                                   24h|7d|30d, any other <n> keeps the "24h" label while cost,
                                   tokens, traces and burn rate cover <n> days.
+
+Skills add options:
+  --to <providers>                Target providers: agents,claude,codex,antigravity,cursor,opencode,
+                                  or all (default: agents)
+  --skill <names>                 Comma-separated skill slugs/names from a multi-skill source
+  --name <slug>                   Override installed folder slug (single skill only)
+  --overwrite                     Replace existing target skill directory (must contain SKILL.md)
+  --dry-run                       Preview installs/skips without modifying disk
 
 Sync options:
   --url <baseUrl>                 Base URL of running Hextrail server (default: http://127.0.0.1:3737)
@@ -117,7 +139,9 @@ function parseFlags(argv) {
           key === "help" ||
           key === "version" ||
           key === "json" ||
-          key === "allow-insecure-bind"
+          key === "allow-insecure-bind" ||
+          key === "overwrite" ||
+          key === "dry-run"
         ) {
           flags[key] = true;
         } else {
@@ -1306,11 +1330,8 @@ function collectAntigravitySkillDirs(home) {
   return dirs;
 }
 
-function runSkills() {
-  const home = homedir();
-  const cwd = process.cwd();
-
-  const specs = [
+function getProviderSpecs(home, cwd) {
+  return [
     {
       id: "claude",
       label: "Claude Code",
@@ -1374,6 +1395,12 @@ function runSkills() {
       ],
     },
   ];
+}
+
+function runSkills() {
+  const home = homedir();
+  const cwd = process.cwd();
+  const specs = getProviderSpecs(home, cwd);
 
   const skillMap = new Map();
   const providers = [];
@@ -1493,6 +1520,796 @@ function runSkills() {
   console.log("");
 }
 
+const TARGET_PROVIDER_IDS = [
+  "agents",
+  "claude",
+  "codex",
+  "antigravity",
+  "cursor",
+  "opencode",
+];
+
+const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const MAX_SKILL_SLUG_LENGTH = 80;
+
+function getTargetSkillsRoot(target, home = homedir()) {
+  switch (target) {
+    case "agents":
+      return join(home, ".agents", "skills");
+    case "claude":
+      return join(home, ".claude", "skills");
+    case "codex":
+      return join(home, ".codex", "skills");
+    case "antigravity":
+      return join(home, ".gemini", "config", "skills");
+    case "cursor":
+      return join(home, ".cursor", "skills");
+    case "opencode":
+      return join(home, ".config", "opencode", "skills");
+    default:
+      throw new Error(`Unsupported target provider "${target}".`);
+  }
+}
+
+function lstatOrNull(targetPath) {
+  try {
+    return lstatSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function resolveCanonicalPath(targetPath) {
+  const abs = resolve(targetPath);
+  if (existsSync(abs)) {
+    return realpathSync(abs);
+  }
+  const missingSegments = [];
+  let current = abs;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) {
+      return abs;
+    }
+    missingSegments.unshift(basename(current));
+    current = parent;
+  }
+  return join(realpathSync(current), ...missingSegments);
+}
+
+function isStrictlyInsideRoot(root, candidate) {
+  const canonicalRoot = resolveCanonicalPath(root);
+  const canonicalCandidate = resolveCanonicalPath(candidate);
+  const rel = relative(canonicalRoot, canonicalCandidate);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function hasDirectSkillMarkdown(dir) {
+  try {
+    const stat = lstatSync(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const entries = readdirSync(dir);
+    const skillEntry = entries.find((e) => e.toLowerCase() === "skill.md");
+    if (!skillEntry) return false;
+    const entryStat = lstatSync(join(dir, skillEntry));
+    return !entryStat.isSymbolicLink() && entryStat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+function slugifySkillName(raw) {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[-_]+|-+$/g, "")
+    .slice(0, MAX_SKILL_SLUG_LENGTH)
+    .replace(/-+$/g, "");
+}
+
+function isValidSkillSlug(slug) {
+  return (
+    typeof slug === "string" &&
+    slug.length >= 1 &&
+    slug.length <= MAX_SKILL_SLUG_LENGTH &&
+    SKILL_SLUG_RE.test(slug)
+  );
+}
+
+function detectTargetProviders(home) {
+  const specs = getProviderSpecs(home, process.cwd()).filter(
+    (s) => s.id !== "workspace",
+  );
+  const detected = specs
+    .filter((spec) => {
+      const hasExistingRoot = spec.skillDirs.some((d) => existsSync(d) && isDir(d));
+      const hasDetectDir = spec.detectDirs.some((d) => existsSync(d) && isDir(d));
+      return hasExistingRoot || hasDetectDir;
+    })
+    .map((spec) => spec.id);
+  return detected.length > 0 ? detected : ["agents"];
+}
+
+function parseTargetProviders(rawTo, home) {
+  if (rawTo === undefined) {
+    return ["agents"];
+  }
+  const tokens = String(rawTo)
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.length === 0) {
+    throw new Error(
+      `Invalid --to value "${rawTo}". Choose from: ${TARGET_PROVIDER_IDS.join(", ")}, or all.`,
+    );
+  }
+  const out = [];
+  const seen = new Set();
+  for (const token of tokens) {
+    if (token === "all") {
+      for (const pid of detectTargetProviders(home)) {
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          out.push(pid);
+        }
+      }
+      continue;
+    }
+    if (!TARGET_PROVIDER_IDS.includes(token)) {
+      throw new Error(
+        `Unknown target provider "${token}". Valid providers: ${TARGET_PROVIDER_IDS.join(", ")}, all.`,
+      );
+    }
+    if (!seen.has(token)) {
+      seen.add(token);
+      out.push(token);
+    }
+  }
+  return out;
+}
+
+function isGitSource(source) {
+  if (/^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/i.test(source)) {
+    return true;
+  }
+  if (source.toLowerCase().endsWith(".git") && !existsSync(resolve(source))) {
+    return true;
+  }
+  return false;
+}
+
+function deriveRepoSlugFromUrl(source) {
+  const trimmed = source.replace(/\/+$/, "");
+  const lastSeg = trimmed.split(/[/:]/).filter(Boolean).pop() ?? "";
+  return slugifySkillName(lastSeg.replace(/\.git$/i, ""));
+}
+
+function shouldSkipWalkEntry(entry) {
+  return (
+    entry === "node_modules" ||
+    entry === ".git" ||
+    entry === ".trash" ||
+    entry.startsWith(".hx-stage-") ||
+    entry.startsWith(".hx-backup-")
+  );
+}
+
+function findSkillFilesWithinRoot(sourceRoot, maxDepth = 4) {
+  let canonicalRoot;
+  try {
+    if (!statSync(sourceRoot).isDirectory()) return [];
+    canonicalRoot = realpathSync(sourceRoot);
+  } catch {
+    return [];
+  }
+
+  const results = [];
+  const visitedDirs = new Set();
+
+  function walk(dir, depth) {
+    if (depth > maxDepth) return;
+    let canonicalDir;
+    try {
+      canonicalDir = realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (
+      canonicalDir !== canonicalRoot &&
+      !isStrictlyInsideRoot(canonicalRoot, canonicalDir)
+    ) {
+      return;
+    }
+    if (visitedDirs.has(canonicalDir)) return;
+    visitedDirs.add(canonicalDir);
+
+    const entries = safeReaddir(dir).sort();
+    const skillEntry = entries.find((e) => e.toLowerCase() === "skill.md");
+    if (skillEntry) {
+      const fullSkill = join(dir, skillEntry);
+      const lst = lstatOrNull(fullSkill);
+      if (lst && !lst.isSymbolicLink() && lst.isFile()) {
+        results.push({ skillFile: fullSkill, skillDir: canonicalDir });
+        return;
+      }
+    }
+
+    if (depth >= maxDepth) return;
+
+    for (const entry of entries) {
+      if (shouldSkipWalkEntry(entry)) continue;
+      const full = join(dir, entry);
+      const lst = lstatOrNull(full);
+      if (!lst) continue;
+
+      let targetStat = lst;
+      if (lst.isSymbolicLink()) {
+        try {
+          const realTarget = realpathSync(full);
+          if (!isStrictlyInsideRoot(canonicalRoot, realTarget)) continue;
+          targetStat = statSync(full);
+        } catch {
+          continue;
+        }
+      }
+
+      if (targetStat.isDirectory()) {
+        walk(full, depth + 1);
+      }
+    }
+  }
+
+  walk(canonicalRoot, 0);
+  return results;
+}
+
+function buildDiscoveredSkill({ sourceKind, sourceFile, sourceDir, fallbackSlug }) {
+  const content = readFileSync(sourceFile, "utf8");
+  const folderName = basename(sourceDir);
+  const frontmatterName = parseSkillName(content, "");
+  const frontmatterSlug = slugifySkillName(frontmatterName);
+  const folderSlug = slugifySkillName(fallbackSlug ?? folderName);
+  const slug = folderSlug || frontmatterSlug;
+  return {
+    sourceKind,
+    sourceFile,
+    sourceDir,
+    folderName,
+    folderSlug,
+    frontmatterName: frontmatterName || folderName,
+    frontmatterSlug,
+    slug,
+  };
+}
+
+function discoverSkillsFromSource(resolvedPath, { fallbackRootSlug = null } = {}) {
+  const lst = lstatOrNull(resolvedPath);
+  if (!lst) {
+    throw new Error(`Source path does not exist: ${resolvedPath}`);
+  }
+
+  let st;
+  let canonicalPath;
+  try {
+    st = statSync(resolvedPath);
+    canonicalPath = realpathSync(resolvedPath);
+  } catch {
+    throw new Error(`Unable to read source path: ${resolvedPath}`);
+  }
+
+  if (st.isFile()) {
+    if (basename(resolvedPath).toLowerCase() !== "skill.md") {
+      throw new Error(
+        `Expected a skill directory or SKILL.md file, got: ${resolvedPath}`,
+      );
+    }
+    const parentDir = dirname(canonicalPath);
+    const content = readFileSync(canonicalPath, "utf8");
+    const frontmatterName = parseSkillName(content, "");
+    const frontmatterSlug = slugifySkillName(frontmatterName);
+    const parentSlug = slugifySkillName(basename(parentDir));
+    const slug = frontmatterSlug || parentSlug;
+    return [
+      {
+        sourceKind: "file",
+        sourceFile: canonicalPath,
+        sourceDir: parentDir,
+        folderName: basename(parentDir),
+        folderSlug: parentSlug,
+        frontmatterName: frontmatterName || basename(parentDir),
+        frontmatterSlug,
+        slug,
+      },
+    ];
+  }
+
+  if (!st.isDirectory()) {
+    throw new Error(`Source path is not a file or directory: ${resolvedPath}`);
+  }
+
+  if (hasDirectSkillMarkdown(canonicalPath)) {
+    const entries = safeReaddir(canonicalPath);
+    const skillEntry = entries.find((e) => e.toLowerCase() === "skill.md");
+    const content = readFileSync(join(canonicalPath, skillEntry), "utf8");
+    const frontmatterSlug = slugifySkillName(parseSkillName(content, ""));
+    const effectiveFallback = fallbackRootSlug
+      ? frontmatterSlug || fallbackRootSlug
+      : basename(canonicalPath);
+    return [
+      buildDiscoveredSkill({
+        sourceKind: "dir",
+        sourceFile: join(canonicalPath, skillEntry),
+        sourceDir: canonicalPath,
+        fallbackSlug: effectiveFallback,
+      }),
+    ];
+  }
+
+  const found = findSkillFilesWithinRoot(canonicalPath, 4);
+  return found.map(({ skillFile, skillDir }) =>
+    buildDiscoveredSkill({
+      sourceKind: "dir",
+      sourceFile: skillFile,
+      sourceDir: skillDir,
+    }),
+  );
+}
+
+function installSkillToProvider({ skill, targetProvider, home, overwrite, dryRun }) {
+  const rawTargetRoot = resolve(getTargetSkillsRoot(targetProvider, home));
+
+  if (!isValidSkillSlug(skill.slug)) {
+    return {
+      skill: skill.slug || skill.frontmatterName,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetRoot,
+      message: `Invalid skill slug "${skill.slug}". Must match ${SKILL_SLUG_RE} (max ${MAX_SKILL_SLUG_LENGTH} chars).`,
+    };
+  }
+
+  if (!isStrictlyInsideRoot(home, rawTargetRoot)) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetRoot,
+      message: `Target skills root escapes home directory: ${rawTargetRoot}`,
+    };
+  }
+
+  const targetRootStat = lstatOrNull(rawTargetRoot);
+  if (targetRootStat?.isSymbolicLink()) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetRoot,
+      message: `Target skills root is a symbolic link: ${rawTargetRoot}`,
+    };
+  }
+  if (targetRootStat && !targetRootStat.isDirectory()) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetRoot,
+      message: `Target skills root is not a directory: ${rawTargetRoot}`,
+    };
+  }
+
+  const targetRoot = resolveCanonicalPath(rawTargetRoot);
+  const targetPrefix = targetRoot.endsWith(sep) ? targetRoot : `${targetRoot}${sep}`;
+  const rawTargetDir = resolve(targetRoot, skill.slug);
+
+  if (!rawTargetDir.startsWith(targetPrefix)) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetDir,
+      message: "Target path escapes skills root.",
+    };
+  }
+
+  const targetStat = lstatOrNull(rawTargetDir);
+  if (targetStat?.isSymbolicLink()) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: rawTargetDir,
+      message: `Refusing to operate on symbolic link "${rawTargetDir}".`,
+    };
+  }
+
+  const targetDir = targetStat ? realpathSync(rawTargetDir) : rawTargetDir;
+  if (!isStrictlyInsideRoot(targetRoot, targetDir)) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: targetDir,
+      message: "Target path escapes skills root.",
+    };
+  }
+
+  if (
+    skill.sourceKind === "dir" &&
+    resolveCanonicalPath(skill.sourceDir) === resolveCanonicalPath(targetDir)
+  ) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: overwrite ? "error" : "exists",
+      path: targetDir,
+      message: overwrite ? "Source and target directories are identical." : undefined,
+    };
+  }
+
+  if (targetStat) {
+    if (!overwrite) {
+      return {
+        skill: skill.slug,
+        provider: targetProvider,
+        status: "exists",
+        path: targetDir,
+      };
+    }
+    if (!hasDirectSkillMarkdown(targetDir)) {
+      return {
+        skill: skill.slug,
+        provider: targetProvider,
+        status: "error",
+        path: targetDir,
+        message: `Refusing to overwrite "${targetDir}" because it does not directly contain SKILL.md.`,
+      };
+    }
+  }
+
+  if (dryRun) {
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: targetStat ? "would-overwrite" : "would-install",
+      path: targetDir,
+    };
+  }
+
+  let finalTargetDir = targetDir;
+  let stagingDir = null;
+  let backupDir = null;
+  let movedOldToBackup = false;
+
+  try {
+    mkdirSync(rawTargetRoot, { recursive: true });
+    const canonicalTargetRoot = realpathSync(rawTargetRoot);
+    if (!isStrictlyInsideRoot(home, canonicalTargetRoot)) {
+      return {
+        skill: skill.slug,
+        provider: targetProvider,
+        status: "error",
+        path: canonicalTargetRoot,
+        message: `Target skills root escapes home directory: ${canonicalTargetRoot}`,
+      };
+    }
+    const canonicalPrefix = canonicalTargetRoot.endsWith(sep)
+      ? canonicalTargetRoot
+      : `${canonicalTargetRoot}${sep}`;
+    finalTargetDir = targetStat
+      ? resolve(targetDir)
+      : resolve(canonicalTargetRoot, skill.slug);
+
+    if (!finalTargetDir.startsWith(canonicalPrefix)) {
+      return {
+        skill: skill.slug,
+        provider: targetProvider,
+        status: "error",
+        path: finalTargetDir,
+        message: "Target path escapes skills root.",
+      };
+    }
+
+    const uniqueSuffix = `${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    stagingDir = join(canonicalTargetRoot, `.hx-stage-${uniqueSuffix}`);
+    backupDir = join(canonicalTargetRoot, `.hx-backup-${uniqueSuffix}`);
+
+    if (skill.sourceKind === "file") {
+      mkdirSync(stagingDir, { recursive: true });
+      copyFileSync(skill.sourceFile, join(stagingDir, "SKILL.md"));
+    } else {
+      cpSync(skill.sourceDir, stagingDir, {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+        filter: (src) => {
+          if (src === skill.sourceDir) return true;
+          const name = basename(src);
+          if (shouldSkipWalkEntry(name)) return false;
+          const st = lstatOrNull(src);
+          if (!st || st.isSymbolicLink()) return false;
+          return true;
+        },
+      });
+    }
+
+    if (targetStat) {
+      renameSync(finalTargetDir, backupDir);
+      movedOldToBackup = true;
+      renameSync(stagingDir, finalTargetDir);
+      stagingDir = null;
+      try {
+        rmSync(backupDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort backup cleanup after atomic replacement succeeded.
+      }
+      backupDir = null;
+      return {
+        skill: skill.slug,
+        provider: targetProvider,
+        status: "overwritten",
+        path: finalTargetDir,
+      };
+    }
+
+    renameSync(stagingDir, finalTargetDir);
+    stagingDir = null;
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "installed",
+      path: finalTargetDir,
+    };
+  } catch (err) {
+    if (
+      movedOldToBackup &&
+      backupDir &&
+      existsSync(backupDir) &&
+      !lstatOrNull(finalTargetDir)
+    ) {
+      try {
+        renameSync(backupDir, finalTargetDir);
+      } catch {
+        // Best-effort rollback.
+      }
+    }
+    if (stagingDir) {
+      try {
+        rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort staging cleanup.
+      }
+    }
+    return {
+      skill: skill.slug,
+      provider: targetProvider,
+      status: "error",
+      path: finalTargetDir,
+      message: err instanceof Error ? err.message : "Failed to install skill.",
+    };
+  }
+}
+
+function runSkillsAdd(args, flags) {
+  const source = args[0];
+  if (!source) {
+    console.error(
+      "Missing <source> for `hextrail skills add <source>`.\nRun `hextrail --help` for usage.",
+    );
+    process.exit(1);
+  }
+  if (args.length > 1) {
+    console.error(
+      `Unexpected extra argument(s) for \`hextrail skills add\`: ${args.slice(1).join(" ")}`,
+    );
+    process.exit(1);
+  }
+
+  const overwrite = flags.overwrite === true || flags.overwrite === "true";
+  const dryRun = flags["dry-run"] === true || flags["dry-run"] === "true";
+  const nameOverride = flags.name !== undefined ? String(flags.name) : null;
+
+  if (nameOverride !== null && !isValidSkillSlug(nameOverride)) {
+    console.error(
+      `Invalid --name "${nameOverride}". Must match ${SKILL_SLUG_RE} and be at most ${MAX_SKILL_SLUG_LENGTH} characters.`,
+    );
+    process.exit(1);
+  }
+
+  const home = homedir();
+  let targetProviders;
+  try {
+    targetProviders = parseTargetProviders(flags.to, home);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+
+  let requestedSkills = null;
+  if (flags.skill !== undefined) {
+    requestedSkills = String(flags.skill)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (requestedSkills.length === 0) {
+      console.error("Invalid --skill value: expected one or more skill names.");
+      process.exit(1);
+    }
+  }
+
+  let tempCloneParent = null;
+  let exitCode = 0;
+  let discovered = [];
+  try {
+    let localSourcePath;
+    let fallbackRootSlug = null;
+
+    if (isGitSource(source)) {
+      tempCloneParent = mkdtempSync(join(tmpdir(), "hextrail-skill-clone-"));
+      const cloneDir = join(tempCloneParent, "repo");
+      try {
+        execFileSync(
+          "git",
+          ["-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--", source, cloneDir],
+          {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            timeout: 60_000,
+          },
+        );
+      } catch (err) {
+        const stderr = err?.stderr ? String(err.stderr).trim() : "";
+        const msg = stderr || (err instanceof Error ? err.message : String(err));
+        console.error(`Failed to clone git source "${source}":\n${msg}`);
+        exitCode = 1;
+        return;
+      }
+      localSourcePath = cloneDir;
+      fallbackRootSlug = deriveRepoSlugFromUrl(source) || "skill";
+    } else {
+      localSourcePath = resolve(source);
+    }
+
+    try {
+      discovered = discoverSkillsFromSource(localSourcePath, { fallbackRootSlug });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      exitCode = 1;
+      return;
+    }
+
+    if (discovered.length === 0) {
+      console.error(`No skills (SKILL.md) found in "${source}".`);
+      exitCode = 1;
+      return;
+    }
+
+    let selectedSkills = discovered;
+    if (requestedSkills !== null) {
+      const missing = [];
+      const chosen = [];
+      const seenIdx = new Set();
+      for (const req of requestedSkills) {
+        const reqLower = req.toLowerCase();
+        const idx = discovered.findIndex(
+          (s) =>
+            s.slug.toLowerCase() === reqLower ||
+            s.folderSlug.toLowerCase() === reqLower ||
+            s.frontmatterName.toLowerCase() === reqLower ||
+            (s.frontmatterSlug && s.frontmatterSlug === reqLower),
+        );
+        if (idx === -1) {
+          missing.push(req);
+        } else if (!seenIdx.has(idx)) {
+          seenIdx.add(idx);
+          chosen.push(discovered[idx]);
+        }
+      }
+      if (missing.length > 0) {
+        const available = discovered.map((s) => s.slug).join(", ");
+        console.error(
+          `Requested skill(s) not found in "${source}": ${missing.join(", ")}\nAvailable skills: ${available}`,
+        );
+        exitCode = 1;
+        return;
+      }
+      selectedSkills = chosen;
+    }
+
+    if (nameOverride !== null) {
+      if (selectedSkills.length !== 1) {
+        console.error(
+          `--name can only be used when installing a single skill (selected ${selectedSkills.length} skills).`,
+        );
+        exitCode = 1;
+        return;
+      }
+      selectedSkills = [{ ...selectedSkills[0], slug: nameOverride }];
+    }
+
+    const results = [];
+    for (const skill of selectedSkills) {
+      for (const targetProvider of targetProviders) {
+        results.push(
+          installSkillToProvider({
+            skill,
+            targetProvider,
+            home,
+            overwrite,
+            dryRun,
+          }),
+        );
+      }
+    }
+
+    console.log("");
+    console.log(`Hextrail Skills Add (${source})`);
+    if (dryRun) {
+      console.log("  Dry run: no files were modified.");
+    }
+    console.log("");
+    printTable(
+      ["Skill", "Provider", "Status", "Path"],
+      results.map((r) => [r.skill, r.provider, r.status, r.path]),
+    );
+
+    const installedCount = results.filter(
+      (r) => r.status === "installed" || r.status === "would-install",
+    ).length;
+    const overwrittenCount = results.filter(
+      (r) => r.status === "overwritten" || r.status === "would-overwrite",
+    ).length;
+    const existsCount = results.filter((r) => r.status === "exists").length;
+    const errorResults = results.filter((r) => r.status === "error");
+
+    console.log("");
+    console.log("Summary:");
+    if (dryRun) {
+      console.log(`  Would install:   ${installedCount}`);
+      console.log(`  Would overwrite: ${overwrittenCount}`);
+    } else {
+      console.log(`  Installed:   ${installedCount}`);
+      console.log(`  Overwritten: ${overwrittenCount}`);
+    }
+    console.log(`  Skipped:     ${existsCount}`);
+    console.log(`  Errors:      ${errorResults.length}`);
+    console.log("");
+
+    if (errorResults.length > 0) {
+      for (const err of errorResults) {
+        console.error(
+          `Error [${err.skill} -> ${err.provider}]: ${err.message ?? "Unknown error"}`,
+        );
+      }
+      exitCode = 1;
+    }
+  } finally {
+    if (tempCloneParent) {
+      rmSync(tempCloneParent, { recursive: true, force: true });
+    }
+    if (exitCode !== 0) {
+      process.exit(exitCode);
+    }
+  }
+}
+
+function runSkillsCommand(args, flags) {
+  const subcommand = args[0];
+  if (subcommand === undefined || subcommand === "list") {
+    runSkills();
+    return;
+  }
+  if (subcommand === "add") {
+    runSkillsAdd(args.slice(1), flags);
+    return;
+  }
+  console.error(
+    `Unknown skills subcommand: ${subcommand}\nRun \`hextrail --help\` for usage.`,
+  );
+  process.exit(1);
+}
+
 async function runSync(flags) {
   const baseUrl = String(
     flags.url ?? process.env.HEXTRAIL_BASE_URL ?? "http://127.0.0.1:3737",
@@ -1573,7 +2390,7 @@ async function main() {
       await runStats(flags);
       break;
     case "skills":
-      runSkills();
+      runSkillsCommand(positionals.slice(1), flags);
       break;
     case "sync":
       await runSync(flags);

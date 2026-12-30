@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .section {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+  }
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .sec-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .pill {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border, rgba(255,255,255,0.15));
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .pill.green {
+    color: var(--success, #22c55e);
+    border-color: var(--success, #22c55e);
+  }
+  .pill.amber {
+    color: var(--warning, #f59e0b);
+    border-color: var(--warning, #f59e0b);
+  }
+  .pill.blue {
+    color: var(--info, #3b82f6);
+    border-color: var(--info, #3b82f6);
+  }
+
+  /* Architecture Grid */
+  .arch-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 0.7fr 1.15fr;
+    gap: 12px;
+    align-items: stretch;
+  }
+  @media (max-width: 620px) {
+    .arch-grid { grid-template-columns: 1fr; }
+  }
+  .col-box {
+    background: var(--secondary, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .col-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground, #f3f4f6);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .node {
+    background: var(--code-background, rgba(0,0,0,0.22));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .node-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground, #f3f4f6);
+  }
+  .node-sub {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+    font-family: var(--font-mono, monospace);
+    margin-top: 2px;
+  }
+  .mid-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    text-align: center;
+  }
+  .pipe {
+    border: 1px dashed var(--border, rgba(255,255,255,0.25));
+    border-radius: 8px;
+    padding: 8px;
+    background: var(--accent-surface, rgba(59,130,246,0.08));
+  }
+  .pipe.opt {
+    background: transparent;
+    opacity: 0.85;
+  }
+  .pipe-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--foreground, #f3f4f6);
+  }
+  .pipe-sub {
+    font-size: 10px;
+    font-family: var(--font-mono, monospace);
+    color: var(--muted-foreground, #9ca3af);
+    margin-top: 2px;
+  }
+
+  /* QR Pairing Steps */
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 620px) {
+    .steps { grid-template-columns: repeat(2, 1fr); }
+  }
+  .step {
+    background: var(--secondary, rgba(255,255,255,0.04));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .step-num {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    color: var(--primary, #60a5fa);
+    font-weight: 700;
+  }
+  .step-title {
+    font-size: 12px;
+    font-weight: 600;
+    margin-top: 2px;
+  }
+  .step-desc {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+    margin-top: 4px;
+  }
+
+  /* Widgets + Mobile Preview */
+  .ui-grid {
+    display: grid;
+    grid-template-columns: 165px 1fr 1fr;
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 640px) {
+    .ui-grid { grid-template-columns: 1fr; }
+  }
+  .widget-small {
+    background: var(--secondary, rgba(255,255,255,0.05));
+    border: 1px solid var(--warning, #f59e0b);
+    border-radius: 18px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 158px;
+  }
+  .widget-med {
+    background: var(--secondary, rgba(255,255,255,0.05));
+    border: 1px solid var(--border, rgba(255,255,255,0.15));
+    border-radius: 18px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 158px;
+  }
+  .w-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 4px;
+  }
+  .dot.green { background: var(--success, #22c55e); }
+  .dot.amber { background: var(--warning, #f59e0b); }
+  .dot.blue { background: var(--info, #3b82f6); }
+  .w-hero {
+    margin: 8px 0;
+  }
+  .w-hero-big {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--warning, #f59e0b);
+  }
+  .w-hero-sub {
+    font-size: 11px;
+    color: var(--foreground, #f3f4f6);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .w-foot {
+    font-size: 10px;
+    font-family: var(--font-mono, monospace);
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .w-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--code-background, rgba(0,0,0,0.22));
+    font-size: 11px;
+    gap: 6px;
+  }
+  .w-row.alert {
+    border: 1px solid var(--warning, #f59e0b);
+    background: var(--warning-surface, rgba(245,158,11,0.1));
+  }
+  .w-row-title {
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .w-row-tag {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    color: var(--muted-foreground, #9ca3af);
+    flex-shrink: 0;
+  }
+
+  /* Approval Card Mockup */
+  .approval-card {
+    background: var(--secondary, rgba(255,255,255,0.05));
+    border: 1px solid var(--border, rgba(255,255,255,0.15));
+    border-radius: 14px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 158px;
+  }
+  .cmd-box {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    background: var(--code-background, rgba(0,0,0,0.3));
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: 6px;
+    padding: 7px 8px;
+    color: var(--foreground, #f3f4f6);
+    overflow-wrap: break-word;
+  }
+  .btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr;
+    gap: 8px;
+    margin-top: auto;
+  }
+  .btn {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 7px;
+  }
+  .btn.reject {
+    border: 1px solid var(--destructive, #ef4444);
+    color: var(--destructive, #ef4444);
+  }
+  .btn.approve {
+    background: var(--primary, #3b82f6);
+    color: var(--primary-foreground, #ffffff);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- 1. System Architecture -->
+  <div class="section">
+    <div class="sec-head">
+      <span class="sec-title">1. Local-First Control Plane Architecture</span>
+      <span class="pill green">100% Local Execution</span>
+    </div>
+    <div class="arch-grid">
+      <div class="col-box">
+        <div class="col-label">
+          <span>Host Machine (agentd)</span>
+          <span class="pill">Trust Anchor</span>
+        </div>
+        <div class="node">
+          <div class="node-title">HTTP + WSS Server</div>
+          <div class="node-sub">TLS 1.3 · SPKI Pin · DPoP Auth · Policy</div>
+        </div>
+        <div class="node">
+          <div class="node-title">Session Supervisor + SQLite WAL</div>
+          <div class="node-sub">threads · events(seq) · approvals · devices</div>
+        </div>
+        <div class="node">
+          <div class="node-title">Agent Adapters (pgid isolated)</div>
+          <div class="node-sub">Claude Code · Codex · OpenCode · PTY</div>
+        </div>
+      </div>
+
+      <div class="mid-col">
+        <div class="pipe">
+          <div class="pipe-title">Tailscale WireGuard</div>
+          <div class="pipe-sub">100.64/10 · Default<br/>No public ports</div>
+        </div>
+        <div class="pipe">
+          <div class="pipe-title">LAN + mDNS</div>
+          <div class="pipe-sub">RFC1918 · Opt-in<br/>Same Wi-Fi</div>
+        </div>
+        <div class="pipe opt">
+          <div class="pipe-title">Push Worker (Opt.)</div>
+          <div class="pipe-sub">{wake: true} only<br/>Zero code / logs</div>
+        </div>
+      </div>
+
+      <div class="col-box">
+        <div class="col-label">
+          <span>Single Paired Phone</span>
+          <span class="pill blue">Thin Client</span>
+        </div>
+        <div class="node">
+          <div class="node-title">Companion App (WSS /ws)</div>
+          <div class="node-sub">Threads · Live Stream · Diff · Approve</div>
+        </div>
+        <div class="node">
+          <div class="node-title">Home Screen Widgets</div>
+          <div class="node-sub">GET /api/summary · status:read token</div>
+        </div>
+        <div class="node">
+          <div class="node-title">Keychain / Keystore</div>
+          <div class="node-sub">Device Key · Bearer · SPKI Pin</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. QR Pairing Flow -->
+  <div class="section">
+    <div class="sec-head">
+      <span class="sec-title">2. Single-Device QR Pairing Flow</span>
+      <span class="pill amber">60s TTL · Single-Use</span>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="step-num">STEP 01</div>
+        <div class="step-title">Generate QR</div>
+        <div class="step-desc">Host prints QR with Tailscale/LAN URLs, SPKI hash, 60s token.</div>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 02</div>
+        <div class="step-title">Scan &amp; Pin TLS</div>
+        <div class="step-desc">Phone probes LAN + Tailscale and verifies SPKI fingerprint.</div>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 03</div>
+        <div class="step-title">4-Digit Confirm</div>
+        <div class="step-desc">Desktop confirms 4-digit SAS code; old device auto-revoked.</div>
+      </div>
+      <div class="step">
+        <div class="step-num">STEP 04</div>
+        <div class="step-title">Scoped Tokens</div>
+        <div class="step-desc">Keychain stores signed bearer + read-only widget token.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Widgets & Approval UI Mockups -->
+  <div class="section">
+    <div class="sec-head">
+      <span class="sec-title">3. Home Screen Widgets &amp; Approval Bar</span>
+      <span class="pill">Redacted Lock Screen</span>
+    </div>
+    <div class="ui-grid">
+      <div class="widget-small">
+        <div class="w-top">
+          <span><span class="dot green"></span>MBP-Work</span>
+          <span>TS</span>
+        </div>
+        <div class="w-hero">
+          <div class="w-hero-big">1 APPROVAL</div>
+          <div class="w-hero-sub">Fix auth middleware</div>
+        </div>
+        <div class="w-foot">2 running · 1m ago</div>
+      </div>
+
+      <div class="widget-med">
+        <div class="w-top">
+          <span><span class="dot green"></span>ocgt-mbp · 1 Approval · 2 Running</span>
+          <span>1m</span>
+        </div>
+        <div class="w-row alert">
+          <span class="w-row-title"><span class="dot amber"></span>Fix auth middleware</span>
+          <span class="w-row-tag">Review</span>
+        </div>
+        <div class="w-row">
+          <span class="w-row-title"><span class="dot blue"></span>Add widget ETag cache</span>
+          <span class="w-row-tag">Running</span>
+        </div>
+        <div class="w-row">
+          <span class="w-row-title"><span class="dot green"></span>SQLite WAL migration</span>
+          <span class="w-row-tag">Done</span>
+        </div>
+      </div>
+
+      <div class="approval-card">
+        <div class="w-top">
+          <span>Approval Gate · High Risk</span>
+          <span class="pill amber">Hash-Bound</span>
+        </div>
+        <div class="cmd-box">$ pnpm test --filter auth &amp;&amp; git status</div>
+        <div class="w-foot">cwd: ~/Desktop/hextrail · Biometric confirm</div>
+        <div class="btn-row">
+          <div class="btn reject">Reject</div>
+          <div class="btn approve">Approve</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

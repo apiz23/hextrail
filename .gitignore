@@ -31,3 +31,6 @@ pnpm-debug.log*
 # Verification scratch files.
 *.tmp.mjs
 *.tmp.cjs
+
+# Expo local state
+.expo

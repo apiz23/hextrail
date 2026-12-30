@@ -276,17 +276,17 @@ describe("buildWidgetSnapshot", () => {
     });
     expect(snap.providers).toEqual([
       { name: "codex", costUsd: 0.9, tokens: 150, sharePct: 90 },
-      { name: "claude", costUsd: 0.1, tokens: 12_340, sharePct: 10 },
+      { name: "claude", costUsd: 0.1, tokens: 12_000, sharePct: 10 },
     ]);
     expect(snap.models).toEqual([
-      { name: "pricey-model", costUsd: 0.9, tokens: 150, sharePct: 90 },
-      { name: "cheap-model", costUsd: 0.1, tokens: 12_340, sharePct: 10 },
+      { name: "pricey-model", costUsd: 0.9, tokens: 150, sharePct: 90, provider: "codex" },
+      { name: "cheap-model", costUsd: 0.1, tokens: 12_000, sharePct: 10, provider: "claude" },
     ]);
     expect(snap.series).toHaveLength(8);
     expect(snap.series[7]).toMatchObject({
       costUsd: 1,
       traces: 2,
-      tokens: 12_490,
+      tokens: 12_150,
     });
     expect(snap.syncedAt).toBe(syncedAt);
     expect(snap.stale).toBe(false);
@@ -472,13 +472,13 @@ describe("buildWidgetSnapshot", () => {
     expect(result.data.providers[0]).toEqual({
       name: "p-top",
       costUsd: 0.5,
-      tokens: 1_500,
+      tokens: 1_000,
       sharePct: 50,
     });
     expect(result.data.providers[3]).toEqual({
       name: "p-cheap",
       costUsd: 0.05,
-      tokens: 60_000,
+      tokens: 50_000,
       sharePct: 5,
     });
 
@@ -491,8 +491,9 @@ describe("buildWidgetSnapshot", () => {
     ]);
     expect(result.data.models[0]).toEqual({
       name: "m-top",
+      provider: "p-top",
       costUsd: 0.5,
-      tokens: 1_500,
+      tokens: 1_000,
       sharePct: 50,
     });
   });

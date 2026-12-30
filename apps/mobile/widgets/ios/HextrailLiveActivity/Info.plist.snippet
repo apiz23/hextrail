@@ -1,0 +1,28 @@
+<!--
+  HextrailLiveActivity — Info.plist & Extension Target Settings Snippets.
+  The Expo config plugin (`apps/mobile/plugins/withHextrailWidgets.cjs`) sets
+  `NSSupportsLiveActivities` = true in the main app Info.plist and copies the
+  Swift scaffold into `ios/HextrailLiveActivity/`.
+-->
+
+<!-- 1. Main App Info.plist (required for ActivityKit Live Activities) -->
+<key>NSSupportsLiveActivities</key>
+<true/>
+<!--
+  Optional: Keep `NSSupportsLiveActivitiesFrequentUpdates` unset or false unless
+  explicit high-frequency APNs push-to-update budgets are required.
+<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+<false/>
+-->
+
+<!--
+  2. Widget Extension Target Info.plist (shared `HextrailWidgetExtension` or dedicated `HextrailLiveActivityExtension`):
+  - Ensure `NSExtensionPointIdentifier` is `com.apple.widgetkit-extension`.
+  - Set iOS Deployment Target to `16.2` or higher (shared `HextrailWidgetExtension` uses `16.4+`).
+  - No `NSSupportsLiveActivities` key is needed inside the extension Info.plist; it belongs on the main app target.
+-->
+<key>NSExtension</key>
+<dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.widgetkit-extension</string>
+</dict>

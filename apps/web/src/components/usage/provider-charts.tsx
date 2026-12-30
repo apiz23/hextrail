@@ -24,23 +24,33 @@ import {
   providerLabel,
 } from "@/components/usage/provider-colors";
 import type { ProviderUsagePoint } from "@/lib/queries/types";
+import { totalTokens, uncachedInputTokens } from "@/lib/tokens";
+
+/** Strength of the provider hue for each token type, bottom of the stack first. */
+const TOKEN_STRENGTH = { cacheRead: 1, cacheWrite: 0.65, output: 0.4, input: 0.25 } as const;
+
+const TOKEN_KEYS = ["cacheRead", "cacheWrite", "output", "input"] as const;
+
+function legendShade(strength: number): string {
+  return `color-mix(in oklab, var(--foreground) ${strength * 100}%, transparent)`;
+}
 
 const tokenMixConfig = {
   input: {
-    label: "Input",
-    color: "var(--chart-1)",
+    label: "Fresh input",
+    color: legendShade(TOKEN_STRENGTH.input),
   },
   output: {
     label: "Output",
-    color: "var(--chart-2)",
+    color: legendShade(TOKEN_STRENGTH.output),
   },
   cacheRead: {
     label: "Cache read",
-    color: "var(--chart-3)",
+    color: legendShade(TOKEN_STRENGTH.cacheRead),
   },
   cacheWrite: {
     label: "Cache write",
-    color: "var(--chart-4)",
+    color: legendShade(TOKEN_STRENGTH.cacheWrite),
   },
 } satisfies ChartConfig;
 
@@ -66,15 +76,6 @@ export function formatTokenCount(n: number): string {
 
 export function formatProviderName(raw: string): string {
   return providerLabel(raw);
-}
-
-function providerCombinedTokens(point: ProviderUsagePoint): number {
-  return (
-    point.inputTokens +
-    point.outputTokens +
-    point.cacheReadTokens +
-    point.cacheWriteTokens
-  );
 }
 
 function truncateLabel(value: string, maxLength: number): string {
@@ -105,9 +106,9 @@ export function SpendByProviderCard({
     const rows = data.map((item) => ({
       key: item.provider,
       provider: formatProviderName(item.provider),
-      value: metric === "cost" ? item.costUsd : providerCombinedTokens(item),
+      value: metric === "cost" ? item.costUsd : totalTokens(item),
       costUsd: item.costUsd,
-      tokens: providerCombinedTokens(item),
+      tokens: totalTokens(item),
     }));
 
     rows.sort((a, b) => b.value - a.value);
@@ -122,8 +123,8 @@ export function SpendByProviderCard({
     () => data.reduce((sum, item) => sum + item.costUsd, 0),
     [data],
   );
-  const totalTokens = useMemo(
-    () => data.reduce((sum, item) => sum + providerCombinedTokens(item), 0),
+  const tokenSum = useMemo(
+    () => data.reduce((sum, item) => sum + totalTokens(item), 0),
     [data],
   );
 
@@ -137,7 +138,7 @@ export function SpendByProviderCard({
               ? "Compare estimated cost and token volume across providers."
               : metric === "cost"
                 ? `${formatUsd(totalCost)} across ${data.length} provider${data.length === 1 ? "" : "s"}, sorted highest first.`
-                : `${formatTokenCount(totalTokens)} tokens across ${data.length} provider${data.length === 1 ? "" : "s"}, sorted highest first.`}
+                : `${formatTokenCount(tokenSum)} tokens across ${data.length} provider${data.length === 1 ? "" : "s"}, sorted highest first.`}
           </CardDescription>
         </div>
         <Tabs
@@ -241,11 +242,11 @@ export function TokenMixByProviderCard({
   const chartData = useMemo(
     () =>
       [...data]
-        .sort((a, b) => providerCombinedTokens(b) - providerCombinedTokens(a))
+        .sort((a, b) => totalTokens(b) - totalTokens(a))
         .map((item) => ({
           key: item.provider,
           provider: formatProviderName(item.provider),
-          input: item.inputTokens,
+          input: uncachedInputTokens(item),
           output: item.outputTokens,
           cacheRead: item.cacheReadTokens,
           cacheWrite: item.cacheWriteTokens,
@@ -258,7 +259,7 @@ export function TokenMixByProviderCard({
       <CardHeader className="pb-2">
         <CardTitle>Token mix by provider</CardTitle>
         <CardDescription>
-          Input, output, cache read, and cache write tokens stacked per provider.
+          Each provider in its own color. Solid to faint: cache read, cache write, output, fresh input.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1 pt-2">
@@ -318,34 +319,25 @@ export function TokenMixByProviderCard({
                 }
               />
               <ChartLegend content={<ChartLegendContent />} />
-              <Bar
-                dataKey="input"
-                stackId="tokens"
-                fill="var(--color-input)"
-                radius={0}
-                maxBarSize={48}
-              />
-              <Bar
-                dataKey="output"
-                stackId="tokens"
-                fill="var(--color-output)"
-                radius={0}
-                maxBarSize={48}
-              />
-              <Bar
-                dataKey="cacheRead"
-                stackId="tokens"
-                fill="var(--color-cacheRead)"
-                radius={0}
-                maxBarSize={48}
-              />
-              <Bar
-                dataKey="cacheWrite"
-                stackId="tokens"
-                fill="var(--color-cacheWrite)"
-                radius={0}
-                maxBarSize={48}
-              />
+              {TOKEN_KEYS.map((key) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="tokens"
+                  fill={`var(--color-${key})`}
+                  stroke="var(--card)"
+                  strokeWidth={1}
+                  maxBarSize={48}
+                >
+                  {chartData.map((entry) => (
+                    <Cell
+                      key={entry.key}
+                      fill={providerChartColor(entry.key)}
+                      fillOpacity={TOKEN_STRENGTH[key]}
+                    />
+                  ))}
+                </Bar>
+              ))}
             </BarChart>
           </ChartContainer>
         )}

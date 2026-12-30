@@ -243,3 +243,24 @@ jobs:
 
       - name: Audit production dependencies
         run: pnpm audit --prod --audit-level high
+
+  # ---------------------------------------------------------------------------
+  # Static zero-egress & privacy audit. Runs with Node 22 built-ins only (no
+  # pnpm install needed) and fails on analytics/telemetry dependencies, tracking
+  # APIs/domains, or unrecognized hardcoded external URLs in shipped source.
+  # ---------------------------------------------------------------------------
+  privacy:
+    name: Privacy & zero-egress audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run zero-egress privacy audit
+        run: node scripts/privacy-check.mjs
+
+      - name: Run privacy audit self-tests
+        run: node --test scripts/privacy-check.test.mjs

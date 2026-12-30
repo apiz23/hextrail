@@ -1,0 +1,8 @@
+{
+  "name": "hextrail-widget-bridge",
+  "version": "0.1.0",
+  "description": "Local Expo module bridging paired Hextrail widget configuration to iOS App Group/Keychain and Android SharedPreferences/Keystore.",
+  "license": "MIT",
+  "private": true,
+  "main": "index.ts"
+}

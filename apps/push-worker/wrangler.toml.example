@@ -1,0 +1,18 @@
+# Copy to wrangler.toml before deploying:
+#   cp wrangler.toml.example wrangler.toml
+#
+# Never commit real secrets to wrangler.toml. Set secrets via Wrangler:
+#   npx wrangler secret put PUSH_WORKER_TOKEN
+#   npx wrangler secret put PUSH_UPSTREAM_TOKEN
+
+name = "hextrail-push-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Zero logging / observability disabled to prevent accidental metadata retention.
+[observability]
+enabled = false
+
+[vars]
+# Replace with your HTTPS push gateway endpoint (APNs/FCM bridge or relay).
+PUSH_UPSTREAM_URL = "https://push-gateway.example.com/v1/wake"

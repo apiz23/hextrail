@@ -1,6 +1,6 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   Card,
   CardContent,
@@ -10,33 +10,20 @@ import {
 } from "@/components/ui/card";
 import {
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
-  type ChartConfig,
 } from "@/components/ui/chart";
+import { stackByProvider } from "@/components/usage/provider-stack";
 import type { SpanKindPoint } from "@/lib/queries/types";
-
-const KIND_COLORS: Record<string, string> = {
-  llm: "var(--chart-1)",
-  tool: "var(--chart-2)",
-  retriever: "var(--chart-3)",
-  agent: "var(--chart-4)",
-  chain: "var(--chart-5)",
-  custom: "var(--muted-foreground)",
-};
-
-const chartConfig = {
-  count: {
-    label: "Spans",
-    color: "var(--chart-1)",
-  },
-} satisfies ChartConfig;
 
 export function SpanKindChart({
   data,
 }: {
   data: readonly SpanKindPoint[];
 }) {
+  const { keys, config, data: rows } = stackByProvider(data);
   const total = data.reduce((sum, item) => sum + item.count, 0);
 
   return (
@@ -55,9 +42,9 @@ export function SpanKindChart({
             No span telemetry in range
           </div>
         ) : (
-          <ChartContainer config={chartConfig} className="h-52 w-full">
+          <ChartContainer config={config} className="h-52 w-full">
             <BarChart
-              data={[...data]}
+              data={rows}
               margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
             >
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
@@ -71,7 +58,7 @@ export function SpanKindChart({
               <YAxis
                 tickLine={false}
                 axisLine={false}
-                width={32}
+                width={44}
                 allowDecimals={false}
                 fontSize={11}
               />
@@ -79,14 +66,18 @@ export function SpanKindChart({
                 cursor={{ fill: "var(--muted)", opacity: 0.35 }}
                 content={<ChartTooltipContent />}
               />
-              <Bar dataKey="count" radius={0} maxBarSize={44}>
-                {data.map((entry) => (
-                  <Cell
-                    key={entry.kind}
-                    fill={KIND_COLORS[entry.kind] ?? "var(--chart-1)"}
-                  />
-                ))}
-              </Bar>
+              <ChartLegend content={<ChartLegendContent />} />
+              {keys.map((key) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="providers"
+                  fill={`var(--color-${key})`}
+                  stroke="var(--card)"
+                  strokeWidth={1}
+                  maxBarSize={44}
+                />
+              ))}
             </BarChart>
           </ChartContainer>
         )}
