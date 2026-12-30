@@ -45,11 +45,14 @@ price match.
 - Includes `stats` = today's `StatsTotals` (same aggregation as `GET /api/stats?days=1`
   totals: tokens, cache hit rate, turns, reported/estimated/total cost, toolCalls,
   approvalRequests, errors) computed over the last 24h (`now - 86_400_000`).
-- ETag state hash includes `host`, `counts`, `items`, and `stats` so token/cost
+- Includes `tokensByDay` = `{ lastDay: "YYYY-MM-DD", totals: number[], byProvider?: { provider, totals: number[] }[] }`: total tokens for
+  the last 7 UTC calendar days, oldest first, ending on `lastDay`. Widgets draw the 7-day
+  chart from it and keep it on the phone.
+- ETag state hash includes `host`, `counts`, `items`, `stats`, and `tokensByDay` so token/cost
   changes invalidate widgets. The size trim loop removes `items` from the end until
   JSON < 1536 bytes; stats stays (compact numeric fields).
 - No raw prompts/code/paths/commands/tools lists in `/api/summary`; only the aggregate
-  `stats` numbers. Widgets display `Today $0.42 · 1.2M tok · 68% cache` (small:
+  `stats` and `tokensByDay` numbers. Widgets display `Today $0.42 · 1.2M tok · 68% cache` (small:
   compact line/footer; medium: stats strip) with existing status hero/rows.
 
 ### Endpoint
@@ -60,6 +63,8 @@ price match.
 - `Cache-Control: no-store`; response is JSON `StatsResponse` (`ts` = now,
   `windowDays`, `windowStart = now - days * 86_400_000`, totals, statusCounts,
   byProvider, byModel, byTool, daily, unpricedModels).
+- Each `daily` row may carry `byProvider` (`{ provider, totalTokens }[]`), which sums to the row's
+  `totalTokens`. Clients must accept rows without it (older daemons).
 - `daily` has one row per UTC day from `windowStart` through now (at most 30 rows,
   zero-filled, ascending by day).
 - Deterministic sorting: `byProvider`/`byModel` by `totalTokens` desc then
@@ -100,6 +105,24 @@ Events are read from SQLite (`events` joined to `threads` for provider/model) wh
 - Model resolution: event payload `model` if non-empty string, else thread `model`,
   else `'unknown'`. Provider from thread `provider` (fall back `'shell'` if
   unexpected? validate against protocol Provider).
+
+### Sessions imported by the web dashboard
+
+`agentd start` also reads the dashboard's SQLite file (`HEXTRAIL_DB_PATH`, default
+`~/.hextrail/hextrail.db`; `--dashboard-db <path>` overrides, `--no-dashboard` turns
+it off). Without it, agents started outside `agentd` never appear on the phone.
+
+- The file is opened read-only per request. A missing or unreadable file adds nothing.
+- Only counts, costs, model names and tool names are read, never trace names,
+  workspaces or span content.
+- A session belongs to the time it started, as in the dashboard, so the phone's
+  `Today` equals the dashboard's `Last 24 hours` for tokens and cost.
+- Stored input tokens include cache tokens; they are subtracted here. The dashboard
+  cost is added to `estimatedCostUsd`.
+- Sessions whose id matches a daemon thread's `provider_session_id` are skipped.
+- Agents without a protocol provider (Antigravity, Gemini CLI) are sent as `shell`,
+  because installed apps reject unknown providers.
+- `statusCounts`, threads and approvals still cover daemon threads only.
 
 ### Files
 
