@@ -2,6 +2,7 @@ package dev.hextrail.mobile.widget
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Network
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -127,6 +128,8 @@ data class WidgetConfig(
  *
  * - Authenticates with `Authorization: Bearer <widgetToken>` (`status:read`).
  * - Supports `ETag` / `If-None-Match` (`304 Not Modified`).
+ * - Sends requests only over the Wi-Fi or Ethernet network the host is attached to
+ *   ([LocalNetwork]); anywhere else widgets keep the last saved summary.
  * - Requires HTTPS and verifies leaf SPKI SHA-256 fingerprint when configured.
  * - Fails closed on missing token or `401`/`403` (clears cached thread data).
  */
@@ -134,8 +137,9 @@ class SummaryRepository(
     context: Context,
     private val tokenStore: WidgetTokenStore = KeystoreWidgetTokenStore(context),
 ) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(
+        appContext.getSharedPreferences(
             HextrailWidgetConfigKeys.PREFS_NAME,
             Context.MODE_PRIVATE,
         )
@@ -151,6 +155,7 @@ class SummaryRepository(
             return WidgetSnapshot.unconfigured(hostName)
         }
         val cached = readCachedSummary()
+        val offNetwork = prefs.getBoolean(HextrailWidgetConfigKeys.KEY_OFF_NETWORK, false)
         return if (cached != null) {
             WidgetSnapshot(
                 summary = cached.first,
@@ -158,9 +163,11 @@ class SummaryRepository(
                 lastFetchedAtMs = cached.second,
                 connectionRefused = false,
                 authRequired = false,
+                offNetwork = offNetwork,
             )
         } else {
             WidgetSnapshot.hostAsleep(cached = null, fallbackHostName = hostName, lastFetchedAtMs = null)
+                .copy(offNetwork = offNetwork)
         }
     }
 
@@ -171,23 +178,26 @@ class SummaryRepository(
 
             val cached = readCachedSummary()
             val etag = prefs.getString(HextrailWidgetConfigKeys.KEY_ETAG, null)
-            val endpoints = buildList {
-                if (!config.lanUrl.isNullOrBlank()) {
-                    add(config.lanUrl to LAN_TIMEOUT_MS)
-                }
-                add(config.tsUrl to TS_TIMEOUT_MS)
+            val endpoints = listOfNotNull(config.lanUrl, config.tsUrl).distinct().mapNotNull { url ->
+                LocalNetwork.findFor(appContext, URL(url).host)?.let { network -> url to network }
+            }
+            prefs.edit()
+                .putBoolean(HextrailWidgetConfigKeys.KEY_OFF_NETWORK, endpoints.isEmpty())
+                .apply()
+            if (endpoints.isEmpty()) {
+                return@withContext loadCachedSnapshot()
             }
 
             var sawConnectionRefused = false
 
-            for ((baseUrl, timeoutMs) in endpoints) {
+            for ((baseUrl, network) in endpoints) {
                 when (
                     val outcome = requestSummary(
                         baseUrl = baseUrl,
                         token = config.widgetToken,
                         spkiFingerprint = config.spkiFingerprint,
                         etag = etag,
-                        timeoutMs = timeoutMs,
+                        network = network,
                     )
                 ) {
                     is FetchOutcome.Fresh -> {
@@ -337,16 +347,16 @@ class SummaryRepository(
         token: String,
         spkiFingerprint: String?,
         etag: String?,
-        timeoutMs: Int,
+        network: Network,
     ): FetchOutcome {
         val summaryUrl = buildSummaryUrl(baseUrl) ?: return FetchOutcome.TransientFailure
         var conn: HttpsURLConnection? = null
         return try {
-            conn = (summaryUrl.openConnection() as? HttpsURLConnection)
+            conn = (network.openConnection(summaryUrl) as? HttpsURLConnection)
                 ?: return FetchOutcome.TransientFailure
             conn.requestMethod = "GET"
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
+            conn.connectTimeout = LAN_TIMEOUT_MS
+            conn.readTimeout = LAN_TIMEOUT_MS
             conn.useCaches = false
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Authorization", "Bearer $token")
@@ -450,13 +460,19 @@ class SummaryRepository(
             )
         }
         val stats = WidgetStats.fromJson(root.optJSONObject("stats"))
-        return SummaryResponse(ts = ts, host = host, counts = counts, items = items, stats = stats)
+        return SummaryResponse(
+            ts = ts,
+            host = host,
+            counts = counts,
+            items = items,
+            stats = stats,
+            tokensByDay = TokensByDay.fromJson(root.optJSONObject("tokensByDay")),
+        )
     }
 
     companion object {
         private const val MAX_SUMMARY_BODY_BYTES = 2048
         private const val LAN_TIMEOUT_MS = 2_500
-        private const val TS_TIMEOUT_MS = 7_000
     }
 }
 

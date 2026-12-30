@@ -277,3 +277,13 @@ export function extractDiffsFromEvents(events: readonly ServerEventFrame[]): Dif
 
   return Array.from(byPath.values());
 }
+
+/** Monospace columns a line needs: tabs count as 8, CJK and other wide glyphs as 2. */
+export function monoCells(text: string): number {
+  let cells = 0;
+  for (const char of text) {
+    if (char === '\t') cells += 8;
+    else cells += (char.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1;
+  }
+  return cells;
+}

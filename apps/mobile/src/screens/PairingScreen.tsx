@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Icon } from '../components/Icon.js';
+import { Banner, Button, Card } from '../components/ui.js';
 import { generateDeviceKeyPair } from '../lib/dpop.js';
 import {
   exchangePairingToken,
@@ -19,9 +22,10 @@ import {
   pollUntilPaired,
 } from '../lib/pairing-client.js';
 import { parsePairingUri, type PairingPayload } from '../lib/pairing-uri.js';
+import { getDaemonTransport } from '../lib/pinned-transport.js';
 import { probeDaemonEndpoints, ProbeError, type ProbeResult } from '../lib/probe.js';
 import type { PairedCredentials } from '../lib/storage.js';
-import { COLORS, MONO_FONT } from '../theme.js';
+import { COLORS, CONTENT_MAX_WIDTH, FONTS, RADIUS, TOUCH_TARGET, TYPE } from '../theme.js';
 
 export interface PairingScreenProps {
   onPaired: (credentials: PairedCredentials, probe: ProbeResult) => Promise<void> | void;
@@ -51,6 +55,7 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
   const [phase, setPhase] = useState<PairingPhase>({ stage: 'idle' });
   const abortRef = useRef<AbortController | null>(null);
   const scanLockedRef = useRef(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   const cancelInFlight = useCallback(() => {
     abortRef.current?.abort();
@@ -64,9 +69,17 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
     };
   }, [cancelInFlight]);
 
+  // Errors and the confirmation code render at the top, so bring them into view.
+  useEffect(() => {
+    if (phase.stage === 'error' || phase.stage === 'awaiting_sas') {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [phase.stage]);
+
   const startPairing = useCallback(
     async (rawUri: string) => {
       cancelInFlight();
+      Keyboard.dismiss();
       const trimmed = rawUri.trim();
       let payload: PairingPayload;
       try {
@@ -84,11 +97,15 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
       setScannerOpen(false);
       setPhase({ stage: 'probing', payload });
 
+      const transport = getDaemonTransport();
+      const fetchImpl = transport.fetchFor(payload.spkiFp);
       try {
         const probe = await probeDaemonEndpoints({
           tsUrl: payload.tsUrl,
           lanUrl: payload.lanUrl,
           expectedSpkiFp: payload.spkiFp,
+          probeFn: transport.probeFn,
+          requireVerifiedSpki: transport.pinned,
         });
         if (controller.signal.aborted) return;
 
@@ -100,6 +117,7 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
           pairToken: payload.pairToken,
           deviceName: safeName,
           devicePubKey: keyPair.publicKey,
+          fetchImpl,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -117,6 +135,7 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
           requestId: exchange.requestId,
           pairToken: payload.pairToken,
           expiresAt: exchange.expiresAt,
+          fetchImpl,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -197,94 +216,90 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
     setPhase({ stage: 'idle' });
   }, [cancelInFlight]);
 
-  const connectDisabled = phase.stage === 'probing' || manualUri.trim().length === 0;
+  const probing = phase.stage === 'probing';
+  // One primary action at a time: scanning, until a URI has been entered.
+  const hasUri = manualUri.trim().length > 0;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          <View style={styles.headerBlock}>
-            <View style={styles.headerRow}>
-              <View style={styles.headerTitleCol}>
-                <Text style={styles.eyebrow}>HEXTRAIL READ-ONLY MONITOR</Text>
-                <Text style={styles.title}>Pair Host Daemon</Text>
-              </View>
-              {onCancel ? (
-                <Pressable
-                  onPress={onCancel}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel pairing"
-                  style={({ pressed }) => [
-                    styles.ghostButton,
-                    pressed && styles.secondaryButtonPressed,
-                  ]}
-                >
-                  <Text style={styles.ghostButtonText}>Cancel</Text>
-                </Pressable>
-              ) : null}
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.brandRow}>
+            <View style={styles.brandMark}>
+              <Icon name="hexagon" size={18} color={COLORS.primaryForeground} />
             </View>
+            <Text style={styles.brandName}>hextrail</Text>
+            {onCancel ? (
+              <Button
+                label="Cancel"
+                variant="outline"
+                onPress={onCancel}
+                accessibilityLabel="Cancel pairing"
+              />
+            ) : null}
+          </View>
 
-            <Text style={styles.subtitle}>
-              Run <Text style={styles.inlineCode}>agentd pair</Text> on your host machine, then scan
-              the QR code or paste the <Text style={styles.inlineCode}>t3pair://v1</Text> URI to pair
-              this view-only monitor (no remote control).
+          <View style={styles.intro}>
+            <Text style={TYPE.title} accessibilityRole="header">
+              Pair Host Daemon
+            </Text>
+            <Text style={[TYPE.body, styles.muted]}>
+              Run <Text style={styles.code}>agentd pair</Text> on your host machine, then scan the QR
+              code or paste the <Text style={styles.code}>t3pair://v1</Text> URI to pair this
+              view-only monitor (no remote control).
             </Text>
           </View>
 
-          {notice ? (
-            <View style={styles.noticeBanner}>
-              <Text style={styles.noticeText}>{notice}</Text>
-            </View>
+          {phase.stage === 'error' ? (
+            <Banner tone="destructive" title="Pairing failed" body={phase.message} />
+          ) : notice ? (
+            <Banner tone="warning" body={notice} />
           ) : null}
 
           {phase.stage === 'awaiting_sas' ? (
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>CONFIRM CODE ON HOST</Text>
-              <Text style={styles.sasCode}>{phase.sasCode.split('').join(' ')}</Text>
-              <Text style={styles.sasHint}>
+            <Card title="Confirm code on host">
+              <Text
+                style={styles.sasCode}
+                accessibilityLabel={`Confirmation code ${phase.sasCode.split('').join(' ')}`}
+              >
+                {phase.sasCode}
+              </Text>
+              <Text style={[TYPE.body, styles.muted]}>
                 Verify this 4-digit code matches the host terminal, then run{' '}
-                <Text style={styles.inlineCode}>agentd pair approve {phase.requestId}</Text>.
+                <Text style={styles.code} selectable>
+                  agentd pair approve {phase.requestId}
+                </Text>
+                .
               </Text>
 
               <View style={styles.metaRow}>
-                <Text style={styles.metaKey}>Transport</Text>
-                <Text style={styles.metaVal}>
+                <Text style={[TYPE.body, styles.muted]}>Transport</Text>
+                <Text style={TYPE.label}>
                   {phase.probe.kind === 'lan' ? 'LAN' : 'Tailscale'} ({phase.probe.latencyMs} ms)
                 </Text>
               </View>
-              <View style={styles.metaRow}>
-                <Text style={styles.metaKey}>TLS Pin</Text>
-                <Text style={styles.metaMono} numberOfLines={1} ellipsizeMode="middle">
+              <View>
+                <Text style={[TYPE.body, styles.muted]}>TLS pin</Text>
+                <Text style={TYPE.mono} selectable>
                   {phase.probe.expectedSpkiFp}
                 </Text>
               </View>
 
-              <View style={styles.pollingRow}>
-                <ActivityIndicator size="small" color={COLORS.accent} />
-                <Text style={styles.pollingText}>Waiting for host confirmation…</Text>
+              <View style={styles.pollingRow} accessibilityLiveRegion="polite">
+                <ActivityIndicator size="small" color={COLORS.foreground} />
+                <Text style={TYPE.label}>Waiting for host confirmation…</Text>
               </View>
 
-              <Pressable
-                onPress={handleReset}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel Pairing"
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  pressed && styles.secondaryButtonPressed,
-                ]}
-              >
-                <Text style={styles.secondaryButtonText}>Cancel Pairing</Text>
-              </Pressable>
-            </View>
+              <Button label="Cancel Pairing" variant="outline" onPress={handleReset} />
+            </Card>
           ) : (
             <>
-              <View style={styles.card}>
-                <Text style={styles.cardLabel}>QR SCANNER</Text>
-                {scannerOpen ? (
+              {scannerOpen ? (
+                <Card title="Scan QR code">
                   <View style={styles.scannerBox}>
                     <CameraView
                       style={styles.camera}
@@ -292,98 +307,69 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
                       barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                       onBarcodeScanned={handleBarcodeScanned}
                     />
-                    <Pressable
-                      onPress={() => setScannerOpen(false)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Close Camera"
-                      style={({ pressed }) => [
-                        styles.closeScannerButton,
-                        pressed && styles.secondaryButtonPressed,
-                      ]}
-                    >
-                      <Text style={styles.closeScannerText}>Close Camera</Text>
-                    </Pressable>
                   </View>
-                ) : (
-                  <Pressable
-                    onPress={() => void handleOpenScanner()}
-                    accessibilityRole="button"
-                    accessibilityLabel="Scan Pairing QR Code"
-                    style={({ pressed }) => [
-                      styles.primaryButton,
-                      pressed && styles.primaryButtonPressed,
-                    ]}
-                  >
-                    <Text style={styles.primaryButtonText}>Scan Pairing QR Code</Text>
-                  </Pressable>
-                )}
-              </View>
-
-              <View style={styles.card}>
-                <Text style={styles.cardLabel}>MANUAL URI FALLBACK</Text>
-
-                <Text style={styles.inputLabel}>Device Name</Text>
-                <TextInput
-                  style={styles.input}
-                  value={deviceName}
-                  onChangeText={setDeviceName}
-                  placeholder="My Phone"
-                  placeholderTextColor={COLORS.textMuted}
-                  maxLength={64}
-                  autoCapitalize="words"
+                  <Button
+                    label="Close Camera"
+                    variant="outline"
+                    onPress={() => setScannerOpen(false)}
+                  />
+                </Card>
+              ) : (
+                <Button
+                  label="Scan Pairing QR Code"
+                  icon="qr-code"
+                  variant={hasUri ? 'outline' : 'primary'}
+                  onPress={() => void handleOpenScanner()}
+                  disabled={probing}
                 />
+              )}
 
-                <Text style={styles.inputLabel}>Pairing URI</Text>
-                <TextInput
-                  style={[styles.input, styles.uriInput]}
-                  value={manualUri}
-                  onChangeText={setManualUri}
-                  placeholder="t3pair://v1?ts=https://...&fp=sha256:...&tok=..."
-                  placeholderTextColor={COLORS.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  multiline
-                />
+              <Card title="Pair with a URI">
+                <View style={styles.field}>
+                  <Text style={TYPE.label}>Device name</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={deviceName}
+                    onChangeText={setDeviceName}
+                    accessibilityLabel="Device name"
+                    placeholder="My Phone"
+                    placeholderTextColor={COLORS.mutedForeground}
+                    selectionColor={COLORS.controlBorder}
+                    cursorColor={COLORS.foreground}
+                    maxLength={64}
+                    autoCapitalize="words"
+                  />
+                </View>
 
-                <Pressable
+                <View style={styles.field}>
+                  <Text style={TYPE.label}>Pairing URI</Text>
+                  <TextInput
+                    style={[styles.input, styles.uriInput]}
+                    value={manualUri}
+                    onChangeText={setManualUri}
+                    accessibilityLabel="Pairing URI"
+                    placeholder="t3pair://v1?ts=https://...&fp=sha256:...&tok=..."
+                    placeholderTextColor={COLORS.mutedForeground}
+                    selectionColor={COLORS.controlBorder}
+                    cursorColor={COLORS.foreground}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    multiline
+                  />
+                </View>
+
+                <Button
+                  label={probing ? 'Probing Tailscale & LAN…' : 'Connect & Pair'}
+                  icon="link"
+                  variant={hasUri ? 'primary' : 'outline'}
                   onPress={() => void startPairing(manualUri)}
-                  disabled={connectDisabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    phase.stage === 'probing' ? 'Probing Tailscale and LAN' : 'Connect and Pair'
-                  }
-                  accessibilityState={{ disabled: connectDisabled, busy: phase.stage === 'probing' }}
-                  style={({ pressed }) => [
-                    styles.primaryButton,
-                    connectDisabled && styles.buttonDisabled,
-                    pressed && !connectDisabled && styles.primaryButtonPressed,
-                  ]}
-                >
-                  {phase.stage === 'probing' ? (
-                    <View style={styles.inlineRow}>
-                      <ActivityIndicator size="small" color={COLORS.textPrimary} />
-                      <Text style={styles.buttonDisabledText}>Probing Tailscale & LAN…</Text>
-                    </View>
-                  ) : (
-                    <Text
-                      style={
-                        connectDisabled ? styles.buttonDisabledText : styles.primaryButtonText
-                      }
-                    >
-                      Connect & Pair
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
+                  disabled={!hasUri}
+                  busy={probing}
+                  accessibilityLabel={probing ? 'Probing Tailscale and LAN' : 'Connect and Pair'}
+                />
+              </Card>
             </>
           )}
-
-          {phase.stage === 'error' ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorTitle}>Pairing failed</Text>
-              <Text style={styles.errorText}>{phase.message}</Text>
-            </View>
-          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -393,258 +379,106 @@ export function PairingScreen({ onPaired, onCancel, notice }: PairingScreenProps
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.background,
   },
   flex: {
     flex: 1,
   },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 24,
+  content: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 12,
     paddingBottom: 32,
     gap: 16,
   },
-  headerBlock: {
+  brandRow: {
+    minHeight: TOUCH_TARGET,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
   },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 12,
+  brandMark: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.primary,
   },
-  headerTitleCol: {
+  brandName: {
     flex: 1,
-    minWidth: 0,
+    color: COLORS.foreground,
+    fontFamily: FONTS.semibold,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: -0.3,
   },
-  eyebrow: {
-    color: COLORS.accentText,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.4,
+  intro: {
+    gap: 6,
     marginBottom: 4,
   },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 26,
-    fontWeight: '700',
+  muted: {
+    color: COLORS.mutedForeground,
   },
-  subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
-  },
-  inlineCode: {
-    fontFamily: MONO_FONT,
-    color: COLORS.textPrimary,
+  code: {
+    color: COLORS.foreground,
+    fontFamily: FONTS.mono,
     fontSize: 13,
-  },
-  noticeBanner: {
-    backgroundColor: COLORS.warningDim,
-    borderColor: COLORS.warning,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-  },
-  noticeText: {
-    color: COLORS.warningText,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 16,
-    gap: 12,
-  },
-  cardLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.1,
   },
   scannerBox: {
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: '#000',
+    backgroundColor: COLORS.background,
   },
   camera: {
     width: '100%',
-    height: 260,
+    height: 280,
   },
-  closeScannerButton: {
-    minHeight: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingVertical: 12,
-  },
-  closeScannerText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  inputLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
+  field: {
+    gap: 6,
   },
   input: {
-    minHeight: 46,
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.borderStrong,
+    minHeight: TOUCH_TARGET,
+    backgroundColor: COLORS.muted,
+    borderColor: COLORS.controlBorder,
     borderWidth: 1,
-    borderRadius: 10,
-    color: COLORS.textPrimary,
-    paddingHorizontal: 12,
+    borderRadius: RADIUS.md,
+    color: COLORS.foreground,
+    fontFamily: FONTS.regular,
+    fontSize: 15,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    fontSize: 14,
   },
   uriInput: {
-    fontFamily: MONO_FONT,
-    fontSize: 12,
-    minHeight: 84,
+    fontFamily: FONTS.mono,
+    fontSize: 13,
+    minHeight: 88,
     textAlignVertical: 'top',
   },
-  primaryButton: {
-    minHeight: 48,
-    backgroundColor: COLORS.primary,
-    borderRadius: 12,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryButtonPressed: {
-    backgroundColor: COLORS.primaryPressed,
-  },
-  buttonDisabled: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-  },
-  primaryButtonText: {
-    color: COLORS.primaryText,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  buttonDisabledText: {
-    color: COLORS.textMuted,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    minHeight: 48,
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.borderStrong,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryButtonPressed: {
-    backgroundColor: COLORS.surfaceHover,
-  },
-  secondaryButtonText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  ghostButton: {
-    minHeight: 40,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-  },
-  ghostButtonText: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  inlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   sasCode: {
-    color: COLORS.textPrimary,
-    fontFamily: MONO_FONT,
-    fontSize: 40,
-    fontWeight: '800',
-    letterSpacing: 6,
+    color: COLORS.foreground,
+    fontFamily: FONTS.monoMedium,
+    fontSize: 44,
+    lineHeight: 56,
+    letterSpacing: 12,
     textAlign: 'center',
-    paddingVertical: 14,
-    backgroundColor: COLORS.bg,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.accent,
-  },
-  sasHint: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    lineHeight: 19,
+    paddingVertical: 12,
+    paddingLeft: 12,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.muted,
+    overflow: 'hidden',
   },
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: 12,
-  },
-  metaKey: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-  },
-  metaVal: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  metaMono: {
-    color: COLORS.textSecondary,
-    fontFamily: MONO_FONT,
-    fontSize: 12,
-    flex: 1,
-    textAlign: 'right',
   },
   pollingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 10,
-    paddingVertical: 6,
-  },
-  pollingText: {
-    color: COLORS.accentText,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  errorBanner: {
-    backgroundColor: COLORS.dangerDim,
-    borderColor: COLORS.danger,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    gap: 4,
-  },
-  errorTitle: {
-    color: COLORS.dangerText,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  errorText: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    lineHeight: 19,
   },
 });

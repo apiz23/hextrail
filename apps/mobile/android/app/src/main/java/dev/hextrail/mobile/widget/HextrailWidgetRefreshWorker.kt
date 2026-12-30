@@ -1,7 +1,6 @@
 package dev.hextrail.mobile.widget
 
 import android.content.Context
-import androidx.glance.appwidget.updateAll
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -16,6 +15,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Periodic WorkManager worker polling `GET /api/summary` (with `ETag` / `If-None-Match`)
  * every 15 minutes (Android's minimum periodic interval) and re-rendering all Glance widgets.
+ * [SummaryRepository] sends nothing unless the phone is on the host's local network.
  */
 class HextrailWidgetRefreshWorker(
     appContext: Context,
@@ -25,7 +25,7 @@ class HextrailWidgetRefreshWorker(
     override suspend fun doWork(): Result {
         val repository = SummaryRepository(applicationContext)
         repository.refresh()
-        HextrailGlanceWidget().updateAll(applicationContext)
+        HextrailWidgets.updateAll(applicationContext)
         return Result.success()
     }
 

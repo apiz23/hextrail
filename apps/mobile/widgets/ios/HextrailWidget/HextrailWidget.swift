@@ -137,16 +137,16 @@ public struct HextrailTimelineProvider: TimelineProvider {
 // MARK: - Design Tokens (aligned with `apps/mobile/src/theme.ts`)
 
 private enum WidgetPalette {
-    static let bg = Color(red: 0x0B / 255.0, green: 0x0E / 255.0, blue: 0x14 / 255.0)
-    static let surface = Color(red: 0x13 / 255.0, green: 0x18 / 255.0, blue: 0x22 / 255.0)
-    static let border = Color(red: 0x25 / 255.0, green: 0x2E / 255.0, blue: 0x42 / 255.0)
-    static let textPrimary = Color(red: 0xF3 / 255.0, green: 0xF6 / 255.0, blue: 0xFC / 255.0)
-    static let textSecondary = Color(red: 0x9A / 255.0, green: 0xA7 / 255.0, blue: 0xBD / 255.0)
-    static let textMuted = Color(red: 0x69 / 255.0, green: 0x75 / 255.0, blue: 0x8B / 255.0)
-    static let accent = Color(red: 0x5B / 255.0, green: 0x8D / 255.0, blue: 0xEF / 255.0)
-    static let success = Color(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0)
-    static let warning = Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0)
-    static let danger = Color(red: 0xF8 / 255.0, green: 0x71 / 255.0, blue: 0x71 / 255.0)
+    static let bg = Color(red: 0x0E / 255.0, green: 0x0E / 255.0, blue: 0x0E / 255.0)
+    static let surface = Color(red: 0x17 / 255.0, green: 0x17 / 255.0, blue: 0x17 / 255.0)
+    static let border = Color(red: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0)
+    static let textPrimary = Color(red: 0xFA / 255.0, green: 0xFA / 255.0, blue: 0xFA / 255.0)
+    static let textSecondary = Color(red: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xA1 / 255.0)
+    static let textMuted = Color(red: 0x8A / 255.0, green: 0x8A / 255.0, blue: 0x8A / 255.0)
+    static let accent = Color(red: 0xE5 / 255.0, green: 0xE5 / 255.0, blue: 0xE5 / 255.0)
+    static let success = Color(red: 0x3E / 255.0, green: 0xCB / 255.0, blue: 0x82 / 255.0)
+    static let warning = Color(red: 0xF1 / 255.0, green: 0xBA / 255.0, blue: 0x4B / 255.0)
+    static let danger = Color(red: 0xFF / 255.0, green: 0x64 / 255.0, blue: 0x67 / 255.0)
 
     static func color(for tone: HeroTone) -> Color {
         switch tone {

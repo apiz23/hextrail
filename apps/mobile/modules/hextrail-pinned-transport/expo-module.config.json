@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HextrailPinnedTransportModule"]
+  },
+  "android": {
+    "modules": ["dev.hextrail.mobile.pinnedtransport.HextrailPinnedTransportModule"]
+  }
+}

@@ -10,6 +10,7 @@ const {
   withDangerousMod,
   withEntitlementsPlist,
   withInfoPlist,
+  withProjectBuildGradle,
   withStringsXml,
 } = require('expo/config-plugins');
 
@@ -21,10 +22,28 @@ const IOS_KEYCHAIN_ACCESS_GROUP = '$(AppIdentifierPrefix)group.dev.hextrail.mobi
 const IOS_URL_NAME = 'dev.hextrail.mobile';
 const DEEP_LINK_SCHEME = 't3app';
 
-const ANDROID_WIDGET_RECEIVER = 'dev.hextrail.mobile.widget.HextrailWidgetReceiver';
-const ANDROID_WIDGET_LABEL = 'Hextrail';
-const ANDROID_WIDGET_DESCRIPTION_KEY = 'hextrail_widget_description';
-const ANDROID_WIDGET_DESCRIPTION_VALUE = 'Read-only status summary for local coding agents';
+const ANDROID_WIDGET_PACKAGE = 'dev.hextrail.mobile.widget';
+/** One entry per widget in the Android picker. `resource` prefixes its XML and string names. */
+const ANDROID_WIDGETS = [
+  {
+    receiver: 'HextrailWidgetReceiver',
+    resource: 'hextrail_widget',
+    label: 'Hextrail',
+    description: 'Spend, tokens, cache and turns over the last 24 hours',
+  },
+  {
+    receiver: 'TodaySpendWidgetReceiver',
+    resource: 'hextrail_spend_widget',
+    label: 'Spend today',
+    description: 'Cost and tokens over the last 24 hours',
+  },
+  {
+    receiver: 'WeeklyTokensWidgetReceiver',
+    resource: 'hextrail_tokens_widget',
+    label: 'Tokens, 7 days',
+    description: 'Total tokens per day for the last 7 days',
+  },
+];
 
 const ANDROID_GRADLE_DEPENDENCIES = [
   {
@@ -36,6 +55,12 @@ const ANDROID_GRADLE_DEPENDENCIES = [
     coordinate: 'androidx.work:work-runtime-ktx:2.10.0',
   },
 ];
+
+// Glance widgets are `@Composable`, and Kotlin 2.x needs the Compose compiler
+// Gradle plugin to compile them. The classpath entry has no version on purpose:
+// the Kotlin Gradle plugin's BOM aligns it with the project's Kotlin version.
+const COMPOSE_COMPILER_CLASSPATH = 'org.jetbrains.kotlin:compose-compiler-gradle-plugin';
+const COMPOSE_COMPILER_PLUGIN_ID = 'org.jetbrains.kotlin.plugin.compose';
 
 function appendUnique(existing, value) {
   const list = Array.isArray(existing) ? [...existing] : [];
@@ -93,6 +118,39 @@ function ensureGradleDependencies(contents, language) {
 
   const suffix = contents.endsWith('\n') ? '' : '\n';
   return `${contents}${suffix}\ndependencies {\n${lines.join('\n')}\n}\n`;
+}
+
+function insertAfter(contents, pattern, line, description) {
+  const match = contents.match(pattern);
+  if (!match || typeof match.index !== 'number') {
+    throw new Error(`${PLUGIN_NAME}: could not find ${description} to enable the Compose compiler`);
+  }
+  const insertAt = match.index + match[0].length;
+  return `${contents.slice(0, insertAt)}\n${line}${contents.slice(insertAt)}`;
+}
+
+function ensureComposeClasspath(contents) {
+  if (contents.includes(COMPOSE_COMPILER_CLASSPATH)) {
+    return contents;
+  }
+  return insertAfter(
+    contents,
+    /^[ \t]*classpath\(.*org\.jetbrains\.kotlin:kotlin-gradle-plugin.*$/m,
+    `    classpath('${COMPOSE_COMPILER_CLASSPATH}')`,
+    'the kotlin-gradle-plugin classpath in android/build.gradle',
+  );
+}
+
+function ensureComposePlugin(contents) {
+  if (contents.includes(COMPOSE_COMPILER_PLUGIN_ID)) {
+    return contents;
+  }
+  return insertAfter(
+    contents,
+    /^apply plugin: ["']org\.jetbrains\.kotlin\.android["'].*$/m,
+    `apply plugin: "${COMPOSE_COMPILER_PLUGIN_ID}"`,
+    'the Kotlin Android plugin in android/app/build.gradle',
+  );
 }
 
 function copyMatchingFiles(srcDir, destDir, predicate) {
@@ -164,6 +222,34 @@ function withHextrailIosWidgetFiles(config) {
   ]);
 }
 
+function buildReceiverEntry(widget) {
+  return {
+    $: {
+      'android:name': `${ANDROID_WIDGET_PACKAGE}.${widget.receiver}`,
+      'android:exported': 'true',
+      'android:label': `@string/${widget.resource}_label`,
+    },
+    'intent-filter': [
+      { action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } }] },
+    ],
+    'meta-data': [
+      {
+        $: {
+          'android:name': 'android.appwidget.provider',
+          'android:resource': `@xml/${widget.resource}_info`,
+        },
+      },
+    ],
+  };
+}
+
+function widgetStringItems() {
+  return ANDROID_WIDGETS.flatMap((widget) => [
+    { $: { name: `${widget.resource}_label` }, _: widget.label },
+    { $: { name: `${widget.resource}_description` }, _: widget.description },
+  ]);
+}
+
 function withHextrailAndroidManifest(config) {
   return withAndroidManifest(config, (mod) => {
     const mainApplication = AndroidConfig.Manifest.getMainApplication(mod.modResults);
@@ -175,40 +261,17 @@ function withHextrailAndroidManifest(config) {
       mainApplication.receiver = [];
     }
 
-    const receiverEntry = {
-      $: {
-        'android:name': ANDROID_WIDGET_RECEIVER,
-        'android:exported': 'true',
-        'android:label': ANDROID_WIDGET_LABEL,
-      },
-      'intent-filter': [
-        {
-          action: [
-            {
-              $: {
-                'android:name': 'android.appwidget.action.APPWIDGET_UPDATE',
-              },
-            },
-          ],
-        },
-      ],
-      'meta-data': [
-        {
-          $: {
-            'android:name': 'android.appwidget.provider',
-            'android:resource': '@xml/hextrail_widget_info',
-          },
-        },
-      ],
-    };
-
-    const existingIndex = mainApplication.receiver.findIndex(
-      (item) => item && item.$ && item.$['android:name'] === ANDROID_WIDGET_RECEIVER,
-    );
-    if (existingIndex >= 0) {
-      mainApplication.receiver[existingIndex] = receiverEntry;
-    } else {
-      mainApplication.receiver.push(receiverEntry);
+    for (const widget of ANDROID_WIDGETS) {
+      const receiverEntry = buildReceiverEntry(widget);
+      const name = receiverEntry.$['android:name'];
+      const existingIndex = mainApplication.receiver.findIndex(
+        (item) => item?.$?.['android:name'] === name,
+      );
+      if (existingIndex >= 0) {
+        mainApplication.receiver[existingIndex] = receiverEntry;
+      } else {
+        mainApplication.receiver.push(receiverEntry);
+      }
     }
 
     return mod;
@@ -217,15 +280,14 @@ function withHextrailAndroidManifest(config) {
 
 function withHextrailAndroidStrings(config) {
   return withStringsXml(config, (mod) => {
-    mod.modResults = AndroidConfig.Strings.setStringItem(
-      [
-        {
-          $: { name: ANDROID_WIDGET_DESCRIPTION_KEY },
-          _: ANDROID_WIDGET_DESCRIPTION_VALUE,
-        },
-      ],
-      mod.modResults,
-    );
+    mod.modResults = AndroidConfig.Strings.setStringItem(widgetStringItems(), mod.modResults);
+    return mod;
+  });
+}
+
+function withHextrailAndroidProjectGradle(config) {
+  return withProjectBuildGradle(config, (mod) => {
+    mod.modResults.contents = ensureComposeClasspath(mod.modResults.contents);
     return mod;
   });
 }
@@ -235,9 +297,8 @@ function withHextrailAndroidGradle(config) {
     if (!mod.modResults || typeof mod.modResults.contents !== 'string') {
       return mod;
     }
-    mod.modResults.contents = ensureGradleDependencies(
-      mod.modResults.contents,
-      mod.modResults.language,
+    mod.modResults.contents = ensureComposePlugin(
+      ensureGradleDependencies(mod.modResults.contents, mod.modResults.language),
     );
     return mod;
   });
@@ -278,19 +339,11 @@ function withHextrailAndroidWidgetFiles(config) {
       );
       copyMatchingFiles(ktSrcDir, ktDestDir, (name) => name.endsWith('.kt'));
 
-      const xmlSrcFile = path.join(
-        projectRoot,
-        'widgets',
-        'android',
-        'res',
-        'xml',
-        'hextrail_widget_info.xml',
+      copyMatchingFiles(
+        path.join(projectRoot, 'widgets', 'android', 'res', 'xml'),
+        path.join(androidRoot, 'app', 'src', 'main', 'res', 'xml'),
+        (name) => ANDROID_WIDGETS.some((widget) => name === `${widget.resource}_info.xml`),
       );
-      if (fs.existsSync(xmlSrcFile)) {
-        const xmlDestDir = path.join(androidRoot, 'app', 'src', 'main', 'res', 'xml');
-        fs.mkdirSync(xmlDestDir, { recursive: true });
-        fs.copyFileSync(xmlSrcFile, path.join(xmlDestDir, 'hextrail_widget_info.xml'));
-      }
 
       return mod;
     },
@@ -303,9 +356,15 @@ function withHextrailWidgets(config) {
   config = withHextrailIosWidgetFiles(config);
   config = withHextrailAndroidManifest(config);
   config = withHextrailAndroidStrings(config);
+  config = withHextrailAndroidProjectGradle(config);
   config = withHextrailAndroidGradle(config);
   config = withHextrailAndroidWidgetFiles(config);
   return config;
 }
 
 module.exports = createRunOncePlugin(withHextrailWidgets, PLUGIN_NAME, PLUGIN_VERSION);
+module.exports.ensureComposeClasspath = ensureComposeClasspath;
+module.exports.ensureComposePlugin = ensureComposePlugin;
+module.exports.ANDROID_WIDGETS = ANDROID_WIDGETS;
+module.exports.buildReceiverEntry = buildReceiverEntry;
+module.exports.widgetStringItems = widgetStringItems;

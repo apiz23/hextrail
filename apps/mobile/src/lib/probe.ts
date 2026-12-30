@@ -85,8 +85,8 @@ function isHttpsUrl(value: string): boolean {
 /**
  * Default HTTPS reachability probe using Fetch API.
  * Any HTTP response `< 500` (including 401 from `/api/summary`) confirms the
- * daemon is listening on HTTPS. If a native TLS bridge attaches an SPKI
- * fingerprint header (`x-hextrail-spki-fp`), it is extracted for verification.
+ * daemon is listening on HTTPS. This does not verify the SPKI fingerprint by
+ * itself; the pinned transport (`pinned-transport.ts`) does so natively.
  */
 export async function defaultProbeFetch(
   baseUrl: string,
@@ -95,20 +95,19 @@ export async function defaultProbeFetch(
     expectedSpkiFp: string;
     kind: TransportKind;
   },
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response> = fetch,
 ): Promise<ProbeResponse> {
   const probeUrl = `${normalizeBaseUrl(baseUrl)}/api/summary`;
-  const res = await fetch(probeUrl, {
+  const res = await fetchImpl(probeUrl, {
     method: 'GET',
     signal: options.signal,
     headers: {
       Accept: 'application/json',
     },
   });
-  const headerFp = res.headers.get('x-hextrail-spki-fp') ?? undefined;
   return {
     ok: res.status > 0 && res.status < 500,
     status: res.status,
-    ...(headerFp ? { spkiFp: headerFp } : {}),
   };
 }
 
@@ -247,9 +246,13 @@ export async function probeDaemonEndpoints(options: DualProbeOptions): Promise<P
   const now = options.now ?? (() => Date.now());
   const requireVerifiedSpki = options.requireVerifiedSpki ?? false;
 
-  const targets: Array<{ kind: TransportKind; url: string }> = [
-    { kind: 'tailscale', url: options.tsUrl },
-  ];
+  // `agentd pair --lan-url` alone fills both fields with the LAN address.
+  const lanOnly =
+    options.lanUrl !== undefined &&
+    normalizeBaseUrl(options.lanUrl) === normalizeBaseUrl(options.tsUrl);
+  const targets: Array<{ kind: TransportKind; url: string }> = lanOnly
+    ? []
+    : [{ kind: 'tailscale', url: options.tsUrl }];
   if (options.lanUrl) {
     targets.push({ kind: 'lan', url: options.lanUrl });
   }

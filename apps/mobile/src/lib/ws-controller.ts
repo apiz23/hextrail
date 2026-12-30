@@ -273,11 +273,18 @@ export interface WebSocketLike {
   close(code?: number, reason?: string): void;
 }
 
-export type WebSocketFactory = (url: string, headers: Record<string, string>) => WebSocketLike;
+export type WebSocketFactory = (
+  url: string,
+  headers: Record<string, string>,
+  spkiFp: string,
+) => WebSocketLike;
 
 const WS_OPEN = 1;
 
-function defaultWebSocketFactory(url: string, headers: Record<string, string>): WebSocketLike {
+export function defaultWebSocketFactory(
+  url: string,
+  headers: Record<string, string>,
+): WebSocketLike {
   // React Native's global WebSocket accepts (url, protocols, { headers }).
   const RNWebSocket = globalThis.WebSocket as unknown as new (
     u: string,
@@ -776,7 +783,7 @@ export class WsController {
 
     let ws: WebSocketLike;
     try {
-      ws = this.wsFactory(descriptor.url, descriptor.headers);
+      ws = this.wsFactory(descriptor.url, descriptor.headers, cfg.spkiFp);
     } catch (err) {
       this.scheduleReconnect(err instanceof Error ? err.message : 'Failed to open WebSocket');
       return;
